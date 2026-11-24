@@ -65,9 +65,9 @@ DEFAULT_RATE_CARD_V1: Dict[str, Any] = {
         "storage_free_gb": 0.5,
     },
     "fixed_monthly_usd": {
-        "vercel": 20.0,  # Pro seat
+        "vercel": 0.0,  # Free tier
         "sentry": 0.0,   # Free tier (or 26.0 Team)
-        "other_gcp": 3.0,  # Artifact Registry, Cloud Build, logging
+        "other_gcp": 0.0,  # Only Cloud Run paid; other GCP is free tier
     },
 }
 
