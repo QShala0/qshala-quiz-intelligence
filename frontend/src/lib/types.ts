@@ -56,6 +56,21 @@ export interface SourceCatalog {
   decks: SourceDeckItem[];
 }
 
+// The existing question a possible duplicate matched: what the review dialog needs to show both sides.
+export interface DuplicateOfDetails {
+  question_text?: string | null;
+  answer?: string | null;
+  options?: string[] | null;
+  question_format?: string | null;
+  question_images?: string[];
+  answer_images?: string[];
+  question_audio?: string[];
+  question_videos?: string[];
+  audio_transcript?: string | null;
+  video_transcript?: string | null;
+  document_title?: string | null;
+}
+
 export interface HistoricalQuestion {
   id: string;
   document_id: string;
@@ -91,6 +106,7 @@ export interface HistoricalQuestion {
   duplicate_of_id?: string | null;
   duplicate_of_text?: string | null;
   duplicate_of_answer?: string | null;
+  duplicate_of_details?: DuplicateOfDetails | null;
   image_refs?: string[];
   question_images?: string[];
   answer_images?: string[];

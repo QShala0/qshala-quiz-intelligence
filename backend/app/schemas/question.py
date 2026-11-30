@@ -69,6 +69,8 @@ class QuestionResponse(QuestionBase):
     slide_number: Optional[int] = None
     duplicate_of_text: Optional[str] = None
     duplicate_of_answer: Optional[str] = None
+    # The existing question a POSSIBLE_DUPLICATE candidate matched: options and media, so the review dialog can show both sides.
+    duplicate_of_details: Optional[Dict[str, Any]] = None
     # v6 tags shown in the list row (the full set is in GET /questions/{id}/detail)
     question_number: Optional[int] = None
     question_label: Optional[str] = None

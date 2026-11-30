@@ -1,6 +1,6 @@
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -113,6 +113,19 @@ def create_upload_batch(payload: CreateBatchRequest, db: Session = Depends(get_d
     }
 
 
+# A batch whose browser tab stopped sending heartbeats for this long is abandoned: its files are gone with the tab.
+BATCH_ABANDONED_AFTER = timedelta(minutes=5)
+
+
+def _batch_is_abandoned(batch: UploadBatch, now: datetime) -> bool:
+    last_seen = batch.last_seen_at or batch.created_at
+    if last_seen is None:
+        return False
+    if last_seen.tzinfo is None:
+        last_seen = last_seen.replace(tzinfo=timezone.utc)
+    return last_seen < now - BATCH_ABANDONED_AFTER
+
+
 @router.post("/upload-batch/{batch_id}/heartbeat")
 def upload_batch_heartbeat(batch_id: str, db: Session = Depends(get_db)):
     """Keep the upload batch active while a client tab is open."""
@@ -130,9 +143,8 @@ def get_active_upload_batch(client_id: Optional[str] = Query(default=None, max_l
 
     With client_id, only that browser's own batches are considered, so one person's open uploads page never adopts (and can
     never cancel) a colleague's batch. Without it, behaviour is as before (any batch), for older clients."""
-    from datetime import timedelta
     now = datetime.now(timezone.utc)
-    abandoned_cutoff = now - timedelta(minutes=5)
+    abandoned_cutoff = now - BATCH_ABANDONED_AFTER
 
     batch_query = db.query(UploadBatch)
     if client_id and client_id.strip():
@@ -193,6 +205,7 @@ def get_upload_batch_status(batch_id: str, db: Session = Depends(get_db)):
             jobs_by_cid[j.client_item_id] = (j, d)
 
     registered_items = batch.items or []
+    abandoned = _batch_is_abandoned(batch, datetime.now(timezone.utc))
     items_out = []
     totals = {
         "total": len(registered_items),
@@ -271,7 +284,8 @@ def get_upload_batch_status(batch_id: str, db: Session = Depends(get_db)):
             # which flag registered-but-unsent items with "cancelled": True in batch.items since
             # there's no job row for them to mark CANCELLED on). Report that flag here so a client
             # that reloads mid-batch sees CANCELLED instead of the file reappearing as WAITING.
-            st = "CANCELLED" if item.get("cancelled") else "WAITING"
+            interrupted = not item.get("cancelled") and abandoned
+            st = "CANCELLED" if (item.get("cancelled") or interrupted) else "WAITING"
             items_out.append({
                 "client_item_id": cid,
                 "filename": fname,
@@ -281,7 +295,8 @@ def get_upload_batch_status(batch_id: str, db: Session = Depends(get_db)):
                 "queue_position": None,
                 "slides": 0,
                 "questions": 0,
-                "step": "Cancelled by user" if st == "CANCELLED" else None,
+                "step": ("Upload interrupted: the browser stopped sending this file" if interrupted
+                         else "Cancelled by user" if st == "CANCELLED" else None),
                 "percentage": 0,
                 "error": None,
                 "size_bytes": item.get("size_bytes", 0),
