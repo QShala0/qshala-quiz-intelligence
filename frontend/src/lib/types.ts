@@ -974,3 +974,18 @@ export function getActiveStageIndex(percentage: number, stepText?: string): numb
   }
   return Math.min(4, Math.floor((Math.max(0, percentage) / 100) * 5));
 }
+
+// GET /questions/anomalies/summary (backend/app/services/ingestion/anomaly_scan.py)
+export interface AnomalyCode {
+  code: string;
+  severity: 'HIGH' | 'MEDIUM' | 'LOW';
+  count: number;
+  examples: { id: string; text: string; detail: string }[];
+}
+export interface AnomalySummary {
+  total: number;
+  rows_with_anomalies: number;
+  rows_with_high: number;
+  codes: AnomalyCode[];
+  top_documents: { document_id: string; title: string; anomalies: number; high: number }[];
+}

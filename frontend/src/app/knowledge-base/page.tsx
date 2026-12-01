@@ -7,6 +7,7 @@ import { AlertTriangle, Eye, RefreshCw, X } from 'lucide-react';
 import { resolveMediaUrl, getFallbackMediaUrl } from '../../lib/api';
 import { HistoricalQuestion } from '../../lib/types';
 import QT from '../../components/ui/QT';
+import AnomalyHealthPanel from '../../components/knowledge-base/AnomalyHealthPanel';
 // Performance backlog item 5 (QSHALA_PERFORMANCE_IDEAS.md): these three only ever render once a
 // user clicks into a slide/tag/media view, but were imported eagerly into the page bundle. All
 // three are already conditionally rendered below ({selected... && <Modal/>}), so swapping to
@@ -210,6 +211,8 @@ function KnowledgeBaseContent() {
           </button>
         </div>
       )}
+
+      {activeTab === 'review' && <AnomalyHealthPanel />}
 
       {/* Professional CMS Data Table */}
       <div className="rounded-xl border border-slate-200/80 bg-white shadow-sm shadow-slate-100/50 overflow-hidden">
