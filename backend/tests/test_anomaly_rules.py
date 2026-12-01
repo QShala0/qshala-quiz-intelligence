@@ -1,0 +1,122 @@
+import uuid
+
+from backend.app.services.ingestion.anomaly_rules import (
+    HIGH, LOW, MEDIUM, anomaly_codes, detect_anomalies, should_flag_for_review)
+
+GOOD_EXTRACTION = {"extraction": {"confidence": 0.95}}
+
+
+def row(**kw):
+    base = {
+        "question_format": "STANDARD_QA", "question_text": "Which river flows through Cairo?", "answer": "Nile",
+        "options": None, "format_payload": None, "question_images": [], "answer_images": [],
+        "topic": "Geography", "subtopic": "Rivers",
+    }
+    base.update(kw)
+    return base
+
+
+def test_clean_row_has_no_anomalies():
+    assert detect_anomalies(row(), has_embedding=True) == []
+
+
+def test_answer_classes():
+    assert anomaly_codes(row(answer="")) == {"ANSWER_EMPTY": HIGH}
+    assert anomaly_codes(row(question_format="ARRANGE_ORDER", answer="1", format_payload=GOOD_EXTRACTION))["ANSWER_PLACEHOLDER"] == HIGH
+    assert "ANSWER_PLACEHOLDER" in anomaly_codes(row(answer="Slide 52"))
+    assert "ANSWER_PLACEHOLDER" not in anomaly_codes(row(answer="1"))  # a bare digit is a valid answer elsewhere
+    assert "ANSWER_TOO_SHORT" in anomaly_codes(row(answer="x"))
+    assert "ANSWER_EQUALS_QUESTION" in anomaly_codes(row(question_text="Mahurat trading", answer="Mahurat trading"))
+    assert anomaly_codes(row(answer="A. Net Asset Value", question_format="MCQ", options=["a"]))["ANSWER_MCQ_PREFIX"] == LOW
+    assert "ANSWER_MCQ_PREFIX" not in anomaly_codes(row(answer="C. Krishniah Chetty Jewellers"))  # a name, not an option
+
+
+def test_answer_in_question_and_label():
+    codes = anomaly_codes(row(question_text="Which river, the Nile, flows through Cairo?", answer="Nile river"))
+    assert "ANSWER_IN_QUESTION" not in codes
+    codes = anomaly_codes(row(question_text="The Amazon rainforest is in which country, Brazil country?", answer="Brazil country"))
+    assert codes["ANSWER_IN_QUESTION"] == MEDIUM
+    assert anomaly_codes(row(question_text="Who wrote Hamlet?\nAnswer: Shakespeare"))["ANSWER_LABEL_IN_QUESTION"] == HIGH
+    assert "ANSWER_LABEL_IN_QUESTION" not in anomaly_codes(row(question_text="Answer questions & win prizes today"))
+    # list formats may repeat words from the question
+    assert "ANSWER_IN_QUESTION" not in anomaly_codes(row(question_format="LIST_IT", format_payload=GOOD_EXTRACTION,
+                                                         question_text="Name the Brazil country list", answer="Brazil country"))
+
+
+def test_text_classes():
+    assert anomaly_codes(row(question_text=""))["TEXT_EMPTY"] == HIGH
+    assert anomaly_codes(row(question_text="8."))["TEXT_TOO_SHORT"] == MEDIUM
+    assert "TEXT_TOO_SHORT" not in anomaly_codes(row(question_text="Which movie?", question_images=["https://r2/x.png"]))
+    assert anomaly_codes(row(question_text="Round 2:\nWho wrote Hamlet in 1600?"))["TEXT_SCORING_LINE"] == LOW
+
+
+def test_format_and_payload_classes():
+    assert anomaly_codes(row(question_format="CONNECT_4", format_payload=GOOD_EXTRACTION, question_images=["u"]))["LEGACY_CONNECT_4"] == HIGH
+    assert anomaly_codes(row(question_format="QA"))["NONCANONICAL_FORMAT"] == MEDIUM
+    for display in ("VISUAL_CLUE", "BUZZER", "POTPOURRI", "VIDEO_CLUE", "AUDIO"):
+        assert "NONCANONICAL_FORMAT" not in anomaly_codes(row(question_format=display))
+    assert anomaly_codes(row(question_format="LIST_IT"))["PAYLOAD_NO_EXTRACTION"] == HIGH
+    assert "PAYLOAD_NO_EXTRACTION" not in anomaly_codes(row(question_format="LIST_IT", format_payload=GOOD_EXTRACTION))
+    stepped = {**GOOD_EXTRACTION, "clues": [{"step": 1, "text": "Additional context clue"}]}
+    assert anomaly_codes(row(question_format="STEPPED_CLUE", format_payload=stepped))["STEPPED_PLACEHOLDER_CLUE"] == HIGH
+    assert anomaly_codes(row(options=[]))["OPTIONS_EMPTY_NON_MCQ"] == LOW
+    assert anomaly_codes(row(question_format="MCQ", options=[]))["MCQ_NO_OPTIONS"] == MEDIUM
+
+
+def test_media_classes():
+    assert anomaly_codes(row(question_format="IMAGE_REVEAL", format_payload=GOOD_EXTRACTION))["IMAGE_FORMAT_NO_IMAGES"] == HIGH
+    connect = {**GOOD_EXTRACTION, "items": [{"order": 1, "image": "https://r2/a.png"}]}
+    assert "IMAGE_FORMAT_NO_IMAGES" not in anomaly_codes(row(question_format="CONNECT", format_payload=connect))
+    assert anomaly_codes(row(question_images=["a", {"url": "b"}], answer_images=["b"]))["PICTURE_OVERLAP"] == MEDIUM
+    assert "PICTURE_OVERLAP" not in anomaly_codes(row(question_images=["a"], answer_images=["b"]))
+
+
+def test_topic_and_embedding_classes():
+    assert anomaly_codes(row(topic="THREE CLUES"))["TOPIC_IS_FORMAT_LABEL"] == HIGH
+    assert anomaly_codes(row(subtopic="Round 3"))["TOPIC_IS_FORMAT_LABEL"] == HIGH
+    assert anomaly_codes(row(topic="General Knowledge", subtopic="General Trivia"))["TOPIC_GENERIC"] == MEDIUM
+    assert anomaly_codes(row(topic=""))["TOPIC_MISSING"] == MEDIUM
+    assert anomaly_codes(row(), has_embedding=False)["NO_EMBEDDING"] == MEDIUM
+    assert "NO_EMBEDDING" not in anomaly_codes(row())  # unknown -> not reported
+
+
+def test_review_guard_only_flags_high_and_accepts_objects():
+    assert should_flag_for_review(detect_anomalies(row(answer="")))
+    assert not should_flag_for_review(detect_anomalies(row(options=[], topic="General Knowledge")))
+
+    class Obj:
+        question_text, answer, question_format = "", "", "STANDARD_QA"
+
+    assert anomaly_codes(Obj())["ANSWER_EMPTY"] == HIGH
+    assert detect_anomalies(row(answer=""))[0].severity == HIGH  # most severe first
+
+
+def test_scan_questions_counts_and_is_read_only():
+    from backend.app.database import SessionLocal
+    from backend.app.models.document import Document
+    from backend.app.models.question import Question
+    from backend.app.services.ingestion.anomaly_scan import scan_questions
+
+    db = SessionLocal()
+    doc_id, ids = str(uuid.uuid4()), []
+    try:
+        db.add(Document(id=doc_id, filename="anomaly_scan.pptx", title="Anomaly Scan Deck", file_type="pptx",
+                        storage_path="x"))
+        db.flush()
+        for text, ans in (("Which river flows through Cairo?", "Nile"), ("Who wrote Hamlet?", "")):
+            qid = str(uuid.uuid4())
+            ids.append(qid)
+            db.add(Question(id=qid, content_hash=qid, document_id=doc_id, question_text=text, answer=ans,
+                            topic="Literature", question_format="STANDARD_QA"))
+        db.commit()
+        s = scan_questions(db, document_id=doc_id)
+        assert s["total"] == 2 and s["rows_with_high"] == 1
+        codes = {c["code"]: c for c in s["codes"]}
+        assert codes["ANSWER_EMPTY"]["count"] == 1 and codes["ANSWER_EMPTY"]["examples"][0]["id"] in ids
+        assert s["top_documents"][0]["title"] == "Anomaly Scan Deck"
+    finally:
+        db.rollback()
+        db.query(Question).filter(Question.id.in_(ids)).delete(synchronize_session=False)
+        db.query(Document).filter(Document.id == doc_id).delete(synchronize_session=False)
+        db.commit()
+        db.close()
