@@ -13,6 +13,7 @@ import { getClientId } from '../lib/clientId';
 import { useToast } from '../components/ui';
 import { api, isAbortError, UPLOAD_CHUNK_SIZE, VERCEL_SAFE_CHUNK_SIZE, UploadProgressInfo } from '../lib/api';
 import { clearVaultCache } from '../hooks/useVaultQuestions';
+import { hasLocalUploadWork, shouldAdoptRestoredBatch } from '../lib/uploadBatchState';
 import {
   DocumentItem,
   BatchLocalItem,
@@ -84,6 +85,8 @@ const UploadContext = createContext<UploadContextType | null>(null);
 
 const STORAGE_BATCH_KEY = 'qshala_active_upload_batch';
 const STORAGE_ACTIVE_KEY = 'qshala_active_upload';
+// The batch the user closed the box for: it is not brought back on reload, even while the server still lists it as active.
+const STORAGE_DISMISSED_KEY = 'qshala_dismissed_upload_batch';
 
 function generateClientItemId(prefix = 'deck'): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -125,11 +128,10 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     setUploadReports({});
   }, []);
 
-  // Send batch heartbeat every 20s while activeBatchId is active to prevent abandoned status
-  // It stops once every item is finished (the batch id stays set for the summary screen, but nothing is left to keep alive).
-  const batchHasWork = items.some(
-    (it) => it.phase === 'UPLOADING' || it.phase === 'WAITING' || it.phase === 'PROCESSING' || it.phase === 'QUEUED'
-  );
+  // Send batch heartbeat every 20s while this tab still has files to send, so the server does not call the batch abandoned.
+  // A file that is only "waiting" in a batch restored after a reload has no file in this tab and can never be sent: it must
+  // not keep the batch alive, or the batch would wait for ever. Files already on the server need no heartbeat.
+  const batchHasWork = hasLocalUploadWork(items);
   useEffect(() => {
     if (!activeBatchId || !batchHasWork) return;
     const send = () => {
@@ -216,12 +218,16 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
         const activeRes = await api.getActiveUploadBatch();
         const batchIdToAdopt = activeRes.batch_id || savedBatchId;
+        let dismissedId: string | null = null;
+        try {
+          dismissedId = localStorage.getItem(STORAGE_DISMISSED_KEY);
+        } catch {
+          // ignore
+        }
 
-        if (batchIdToAdopt && isMounted) {
+        if (batchIdToAdopt && batchIdToAdopt !== dismissedId && isMounted) {
           const status = await api.getUploadBatch(batchIdToAdopt);
           if (!isMounted) return;
-          setActiveBatchId(status.batch_id);
-          setBatchTotals(status.totals);
           const mappedItems: BatchLocalItem[] = status.items.map((it) => ({
             clientItemId: it.client_item_id,
             filename: it.filename,
@@ -236,6 +242,18 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             percentage: it.percentage,
             error: it.error,
           }));
+          // Everything finished, failed or was cancelled (an abandoned upload counts): nothing to show, so no box.
+          if (!shouldAdoptRestoredBatch(mappedItems)) {
+            try {
+              localStorage.removeItem(STORAGE_BATCH_KEY);
+              localStorage.removeItem(STORAGE_ACTIVE_KEY);
+            } catch {
+              // ignore
+            }
+            return;
+          }
+          setActiveBatchId(status.batch_id);
+          setBatchTotals(status.totals);
           setItems(mappedItems);
 
           const procItem = status.items.find((it) => it.status === 'PROCESSING');
@@ -874,6 +892,11 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   };
 
   const dismissProgress = () => {
+    try {
+      if (activeBatchId) localStorage.setItem(STORAGE_DISMISSED_KEY, activeBatchId);
+    } catch {
+      // ignore
+    }
     setPipelineProgress(null);
     setTiming(null);
     setActiveFileName(null);

@@ -46,19 +46,47 @@ def _enrich(db: Session, responses: List[QuestionResponse]) -> List[QuestionResp
         r.repeated = reps.get(r.id, [])
         r.repeated_count = len(r.repeated)
 
-    dup_ids = list({r.duplicate_of_id for r in responses if r.duplicate_of_id and not r.duplicate_of_text})
+    dup_ids = list({r.duplicate_of_id for r in responses
+                    if r.duplicate_of_id and (not r.duplicate_of_text or r.duplicate_status == "POSSIBLE_DUPLICATE")})
     if dup_ids:
         orig_map = {
-            q[0]: (q[1], q[2]) for q in db.query(Question.id, Question.question_text, Question.answer)
+            q.id: (q, title)
+            for q, title in db.query(Question, Document.title)
+            .options(defer(Question.embedding))
+            .outerjoin(Document, Question.document_id == Document.id)
             .filter(Question.id.in_(dup_ids)).all()
         }
         for r in responses:
-            if r.duplicate_of_id and r.duplicate_of_id in orig_map:
-                txt, ans = orig_map[r.duplicate_of_id]
-                r.duplicate_of_text = txt
-                r.duplicate_of_answer = ans
+            hit = orig_map.get(r.duplicate_of_id) if r.duplicate_of_id else None
+            if hit is None:
+                continue
+            orig, title = hit
+            if not r.duplicate_of_text:
+                r.duplicate_of_text = orig.question_text
+                r.duplicate_of_answer = orig.answer
+            if r.duplicate_status == "POSSIBLE_DUPLICATE":
+                r.duplicate_of_details = _duplicate_details(orig, title)
 
     return responses
+
+
+def _duplicate_details(orig: Question, document_title: Optional[str]) -> Dict[str, Any]:
+    """What the duplicate review dialog shows for the existing question: its options and media, cleaned the same way
+    as any question in the list (placeholder icons dropped, video fallbacks resolved)."""
+    r = to_question_response(orig, None, None)
+    return {
+        "question_text": r.question_text,
+        "answer": r.answer,
+        "options": r.options,
+        "question_format": r.question_format,
+        "question_images": r.question_images or r.image_refs or [],
+        "answer_images": r.answer_images or [],
+        "question_audio": r.question_audio or r.audio_refs or [],
+        "question_videos": r.question_videos or r.video_refs or [],
+        "audio_transcript": r.audio_transcript,
+        "video_transcript": r.video_transcript,
+        "document_title": document_title,
+    }
 
 
 def _enrich_one(db: Session, response: QuestionResponse) -> QuestionResponse:
