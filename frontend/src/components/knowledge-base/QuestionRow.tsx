@@ -182,11 +182,11 @@ function QuestionRow({
             <button
               type="button"
               onClick={() => setSelectedQuestionForMedia(q)}
-              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-1.5 text-[12px] font-bold text-white shadow-xs hover:bg-slate-800 hover:shadow transition-all cursor-pointer group"
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-1.5 text-[12px] font-bold text-white shadow-xs hover:bg-emerald-700 hover:shadow transition-all cursor-pointer group"
               title="Watch and hear embedded video clue"
             >
-              <div className="flex h-5 w-5 items-center justify-center rounded-full bg-sun/20 group-hover:scale-110 transition-transform">
-                <Play className="h-3 w-3 fill-sun text-sun ml-0.5" />
+              <div className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 group-hover:scale-110 transition-transform">
+                <Play className="h-3 w-3 fill-white text-white ml-0.5" />
               </div>
               <span>Watch Video Clue</span>
             </button>
@@ -262,20 +262,20 @@ function QuestionRow({
             <button
               type="button"
               onClick={() => setSelectedQuestionForMedia(q)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-white hover:bg-amber-50/60 border border-slate-200 hover:border-amber-400 px-2 py-0.5 text-[11px] font-bold text-slate-700 transition-colors cursor-pointer shadow-2xs"
+              className="inline-flex items-center gap-1.5 rounded-md bg-sky-50/80 hover:bg-sky-100 border border-sky-200/90 hover:border-sky-300 px-2 py-0.5 text-[11px] font-bold text-sky-800 transition-colors cursor-pointer shadow-2xs"
               title="Click to view slide images, audio, video & transcripts in a popup"
             >
-              <ImageIcon className="h-3 w-3 text-slate-600" />
+              <ImageIcon className="h-3 w-3 text-sky-600" />
               <span>View Media</span>
               {cleanQImgs.length + cleanAnsImgs.length > 0 && (
-                <span className="rounded-full bg-slate-100 text-slate-700 text-[10px] px-1 py-0.2 font-mono">
+                <span className="rounded-full bg-sky-200/70 text-sky-900 text-[10px] px-1 py-0.2 font-mono">
                   {cleanQImgs.length + cleanAnsImgs.length}
                 </span>
               )}
               {((q.question_audio && q.question_audio.length > 0) || (q.audio_refs && q.audio_refs.length > 0) || q.audio_transcript) && (
-                <Volume2 className="h-2.5 w-2.5 text-slate-500" />
+                <Volume2 className="h-2.5 w-2.5 text-emerald-600" />
               )}
-              {hasVideoClue && <Video className="h-2.5 w-2.5 text-slate-500" />}
+              {hasVideoClue && <Video className="h-2.5 w-2.5 text-sky-600" />}
             </button>
           )}
 
@@ -283,10 +283,10 @@ function QuestionRow({
             <button
               type="button"
               onClick={() => onEditImages(q)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-white hover:bg-amber-50/60 border border-slate-200 hover:border-amber-400 px-2 py-0.5 text-[11px] font-bold text-slate-700 transition-colors cursor-pointer shadow-2xs"
+              className="inline-flex items-center gap-1.5 rounded-md bg-amber-50/75 hover:bg-amber-100 border border-amber-200/90 hover:border-amber-300 px-2 py-0.5 text-[11px] font-bold text-amber-900 transition-colors cursor-pointer shadow-2xs"
               title="Add or remove this question's images"
             >
-              <Pencil className="h-3 w-3 text-slate-600" />
+              <Pencil className="h-3 w-3 text-amber-700" />
               <span>Edit images</span>
             </button>
           )}
@@ -413,14 +413,14 @@ function QuestionRow({
             >
               <span>Resolve</span>
             </button>
-            <div className="flex flex-col items-end gap-0.5">
+            <div className="flex flex-col items-end gap-1">
               <button
                 type="button"
                 onClick={() => handleViewSlide(q)}
-                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[12px] font-semibold text-slate-700 hover:bg-amber-50 hover:text-amber-800 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-sky-200/80 bg-sky-50/80 px-2 py-0.5 text-[12px] font-semibold text-sky-800 hover:border-sky-300 hover:bg-sky-100 transition-colors cursor-pointer"
               >
                 <span>View slide</span>
-                <ExternalLink className="h-3 w-3" />
+                <ExternalLink className="h-3 w-3 text-sky-600" />
               </button>
               <button
                 type="button"
@@ -450,20 +450,20 @@ function QuestionRow({
             )}
             <button
               onClick={() => setSelectedQuestionForTags(q)}
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[12px] font-semibold text-slate-700 hover:bg-amber-50 hover:text-amber-800 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-amber-200/80 bg-amber-50/80 px-2 py-1 text-[12px] font-semibold text-amber-900 hover:border-amber-300 hover:bg-amber-100 transition-colors cursor-pointer"
               title={activeTab === 'review' ? 'Correct the tag (confirms a human label)' : 'View and edit every tag on this question'}
             >
-              <Tag className="h-3 w-3" />
+              <Tag className="h-3 w-3 text-amber-700" />
               <span>{activeTab === 'review' ? 'Correct' : 'Edit tags'}</span>
             </button>
-            <div className="flex flex-col items-end gap-0.5">
+            <div className="flex flex-col items-end gap-1">
               <button
                 type="button"
                 onClick={() => handleViewSlide(q)}
-                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[12px] font-semibold text-slate-700 hover:bg-amber-50 hover:text-amber-800 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-sky-200/80 bg-sky-50/80 px-2 py-0.5 text-[12px] font-semibold text-sky-800 hover:border-sky-300 hover:bg-sky-100 transition-colors cursor-pointer"
               >
                 <span>View slide</span>
-                <ExternalLink className="h-3 w-3" />
+                <ExternalLink className="h-3 w-3 text-sky-600" />
               </button>
               <button
                 type="button"
