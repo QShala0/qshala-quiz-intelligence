@@ -78,6 +78,11 @@ def test_an_abandoned_batch_is_not_adopted_as_active(clean_batches):
 
 # --- duplicate review dialog ------------------------------------------------------------------------------------------
 
+STEPPED = {"type": "STEPPED_CLUE", "scoring_ladder_ok": True, "answer": "Saving",
+           "extraction": {"confidence": 1, "needs_review": False, "route": "accept", "reasons": []},
+           "clues": [{"step": 1, "text": "It is kept", "correct": 3, "wrong": 0, "images": []}]}
+
+
 @pytest.fixture()
 def duplicate_pair():
     doc_a, doc_b = str(uuid.uuid4()), str(uuid.uuid4())
@@ -91,7 +96,8 @@ def duplicate_pair():
         db.add(Question(id=orig_id, document_id=doc_a, topic="Finance", question_text="Which is the first step?",
                         answer="Saving", options=["A. Saving", "B. Investing", "C. Borrowing"],
                         question_images=["/static/slides/x/media/orig.png", "/static/slides/x/media/slide_41_img_1.png"],
-                        question_audio=["/static/slides/x/media/orig.mp3"], video_refs=["/static/slides/x/media/orig.mp4"]))
+                        question_audio=["/static/slides/x/media/orig.mp3"], video_refs=["/static/slides/x/media/orig.mp4"],
+                        question_format="STEPPED_CLUE", format_payload=STEPPED))
         db.add(Question(id=cand_id, document_id=doc_b, topic="Finance", question_text="Which is the very first step?",
                         answer="Saving", duplicate_status="POSSIBLE_DUPLICATE", duplicate_similarity=0.97,
                         duplicate_of_id=orig_id))
@@ -133,3 +139,11 @@ def test_a_normal_question_has_no_duplicate_details(duplicate_pair):
     rows = client.get(f"{API}/questions", params={"document_id": None, "limit": 200}).json()
     row = next((r for r in rows if r["id"] == orig_id), None)
     assert row is None or row["duplicate_of_details"] is None
+
+
+def test_the_existing_questions_format_payload_reaches_the_dialog(duplicate_pair):
+    _, cand_id = duplicate_pair
+    row = next(r for r in client.get(f"{API}/questions/duplicates").json() if r["id"] == cand_id)
+    d = row["duplicate_of_details"]
+    assert d["question_format"] == "STEPPED_CLUE"
+    assert d["format_payload"]["clues"][0]["text"] == "It is kept"

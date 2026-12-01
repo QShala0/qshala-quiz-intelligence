@@ -79,6 +79,7 @@ def _duplicate_details(orig: Question, document_title: Optional[str]) -> Dict[st
         "answer": r.answer,
         "options": r.options,
         "question_format": r.question_format,
+        "format_payload": r.format_payload,
         "question_images": r.question_images or r.image_refs or [],
         "answer_images": r.answer_images or [],
         "question_audio": r.question_audio or r.audio_refs or [],
