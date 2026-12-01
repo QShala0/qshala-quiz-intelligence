@@ -98,7 +98,7 @@ export default function Sidebar() {
       </div>
 
       {/* Navigation */}
-      <nav className={`flex-1 space-y-1 py-4 ${isCollapsed ? 'px-2' : 'px-3'}`} aria-label="Main">
+      <nav className={`flex-1 space-y-1 py-4 pb-4 ${isCollapsed ? 'px-2' : 'px-3'}`} aria-label="Main">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive =
@@ -130,7 +130,7 @@ export default function Sidebar() {
       </nav>
 
       {isCollapsed && (
-        <div className="flex justify-center pb-2">
+        <div className="flex justify-center pb-3">
           <button
             onClick={toggleSidebar}
             type="button"
@@ -142,18 +142,6 @@ export default function Sidebar() {
           </button>
         </div>
       )}
-
-      {/* Footer: a sleepy QT and the tagline */}
-      <div className={`border-t border-slate-200 ${isCollapsed ? 'flex justify-center p-2' : 'flex items-end gap-2 px-4 py-3'}`}>
-        <QT pose="sleepy" height={isCollapsed ? 24 : 38} motion="breathe" interactive={true} speechBubble="Zzz... dreaming of trivia quests..." />
-        {!isCollapsed && (
-          <p className="pb-0.5 text-[11px] font-bold leading-tight text-slate-500">
-            Questions<br />
-            Quriosity<br />
-            Quests
-          </p>
-        )}
-      </div>
     </aside>
   );
 }
