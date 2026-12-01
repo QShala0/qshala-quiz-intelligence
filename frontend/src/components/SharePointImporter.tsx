@@ -220,10 +220,18 @@ export default function SharePointImporter({ onTransferComplete }: { onTransferC
     setLoading(true);
     try {
       const more = await api.spBrowse(driveId, page.folder_id, page.next_url);
+      const mergeUniqueSorted = <T extends { id: string; name?: string | null }>(a: T[], b: T[]): T[] => {
+        const map = new Map<string, T>();
+        for (const item of a) map.set(item.id, item);
+        for (const item of b) map.set(item.id, item);
+        return Array.from(map.values()).sort((x, y) =>
+          (x.name || '').toLowerCase().localeCompare((y.name || '').toLowerCase())
+        );
+      };
       setPage({
         ...more,
-        folders: [...page.folders, ...more.folders],
-        files: [...page.files, ...more.files],
+        folders: mergeUniqueSorted(page.folders, more.folders),
+        files: mergeUniqueSorted(page.files, more.files),
         other_files_hidden: page.other_files_hidden + more.other_files_hidden
       });
     } catch (e) {
@@ -271,6 +279,28 @@ export default function SharePointImporter({ onTransferComplete }: { onTransferC
       setAdminBrowseTrail(trail);
     } catch (e) {
       setAdminError(e instanceof Error ? e.message : 'Could not open folder in admin mode');
+    } finally {
+      setAdminLoading(false);
+    }
+  }
+
+  async function loadMoreAdmin() {
+    if (!adminToken || !adminBrowsePage?.next_url) return;
+    setAdminLoading(true);
+    setAdminError('');
+    try {
+      const more = await api.spAdminBrowse(adminToken, driveId, adminBrowsePage.folder_id, adminBrowsePage.next_url);
+      const map = new Map(adminBrowsePage.folders.map((f) => [f.id, f]));
+      for (const f of more.folders) map.set(f.id, f);
+      const mergedFolders = Array.from(map.values()).sort((a, b) =>
+        (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase())
+      );
+      setAdminBrowsePage({
+        ...more,
+        folders: mergedFolders,
+      });
+    } catch (e) {
+      setAdminError(e instanceof Error ? e.message : 'Could not load more folders in admin mode');
     } finally {
       setAdminLoading(false);
     }
@@ -1205,7 +1235,7 @@ export default function SharePointImporter({ onTransferComplete }: { onTransferC
                   className="w-full border-t border-slate-100 py-2.5 text-[13px] font-semibold text-blue-600 hover:bg-blue-50/50 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-                  <span>Load more decks from SharePoint</span>
+                  <span>Load more folders &amp; decks from SharePoint</span>
                 </button>
               )}
 
@@ -1950,6 +1980,17 @@ export default function SharePointImporter({ onTransferComplete }: { onTransferC
                                 </div>
                               );
                             })
+                          )}
+                          {adminBrowsePage.next_url && (
+                            <button
+                              type="button"
+                              onClick={() => void loadMoreAdmin()}
+                              disabled={adminLoading}
+                              className="w-full py-2.5 text-[13px] font-semibold text-blue-600 hover:bg-blue-50/50 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                            >
+                              <RefreshCw className={`h-3.5 w-3.5 ${adminLoading ? 'animate-spin' : ''}`} />
+                              <span>Load more folders from SharePoint</span>
+                            </button>
                           )}
                         </div>
                       </>

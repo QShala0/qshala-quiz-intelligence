@@ -364,3 +364,73 @@ async def test_subfolder_inheritance_and_access(api_client, db_session, monkeypa
     assert sub["is_allowed"] is True
     assert sub["is_inherited"] is True
     assert sub["inherited_from"] == "Quizzes"
+
+
+def test_browse_auto_paginates_large_folders(api_client, db_session, monkeypatch):
+    """Both /browse and /admin/browse follow @odata.nextLink pages automatically so folders past item 200 show up."""
+    from backend.app.models.auth import AuthUser
+    from backend.app.services.auth.dependencies import require_admin
+    app.dependency_overrides[require_admin] = lambda: AuthUser(
+        id="adm1", display_name="Admin", role="admin", status="active", provider="microsoft"
+    )
+    monkeypatch.setattr(settings, "SHAREPOINT_ADMIN_PASSWORD", "secret123")
+    headers = {"x-admin-token": create_admin_token()}
+
+    class _PagedClient:
+        GRAPH_BASE = "https://graph.microsoft.com/v1.0"
+
+        async def get_item_by_path(self, drive_id, path):
+            return {"id": "root", "name": path}
+
+        async def list_children(self, drive_id, item_id=None, next_url=None):
+            if next_url == "https://graph.microsoft.com/v1.0/drives/D/root/children?page=2":
+                return {
+                    "items": [
+                        {"id": "f_z", "name": "Zonal Finals", "folder": {"childCount": 3}, "parentReference": {"path": "/drives/D/root:"}},
+                        {"id": "f_u", "name": "Uber Quiz", "folder": {"childCount": 1}, "parentReference": {"path": "/drives/D/root:"}},
+                    ],
+                    "next": None,
+                }
+            return {
+                "items": [
+                    {"id": "f_t", "name": "Teach for India (TFI) Quiz", "folder": {"childCount": 2}, "parentReference": {"path": "/drives/D/root:"}},
+                    {"id": "f_a", "name": "Alpha Quiz", "folder": {"childCount": 4}, "parentReference": {"path": "/drives/D/root:"}},
+                ],
+                "next": "https://graph.microsoft.com/v1.0/drives/D/root/children?page=2",
+            }
+
+    monkeypatch.setattr("backend.app.routers.sharepoint.get_sharepoint_client", lambda: _PagedClient())
+
+    admin_res = api_client.get("/api/v1/sharepoint/admin/browse?drive_id=D", headers=headers)
+    assert admin_res.status_code == 200
+    admin_data = admin_res.json()
+    assert [f["name"] for f in admin_data["folders"]] == [
+        "Alpha Quiz",
+        "Teach for India (TFI) Quiz",
+        "Uber Quiz",
+        "Zonal Finals",
+    ]
+    assert admin_data["next_url"] is None
+
+    db_session.add(
+        SharePointAllowedFolder(
+            drive_id="D",
+            folder_id="root_fold",
+            folder_name="Quizzes",
+            folder_path="Quizzes",
+            display_name="Quizzes",
+            is_active=True,
+        )
+    )
+    db_session.commit()
+
+    browse_res = api_client.get("/api/v1/sharepoint/browse?drive_id=D&folder_id=root_fold", headers=headers)
+    assert browse_res.status_code == 200
+    browse_data = browse_res.json()
+    assert [f["name"] for f in browse_data["folders"]] == [
+        "Alpha Quiz",
+        "Teach for India (TFI) Quiz",
+        "Uber Quiz",
+        "Zonal Finals",
+    ]
+    assert browse_data["next_url"] is None
