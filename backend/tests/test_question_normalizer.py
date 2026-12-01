@@ -37,3 +37,14 @@ def test_dict_flags_and_idempotent():
 def test_validate_before_save():
     errs = validate_before_save({"question_text": "x", "answer": "", "question_format": "NOPE", "options": []})
     assert len(errs) == 4
+
+
+def test_option_letter_only_stripped_on_real_multiple_choice():
+    # a person's initial is not an option letter
+    assert normalize_answer("C. Krishniah Chetty Jewellers", "STANDARD_QA") == "C. Krishniah Chetty Jewellers"
+    assert normalize_answer("A. Net Asset Value", "STANDARD_QA", None, "What does NAV stand for?") == "A. Net Asset Value"
+    # but a real MCQ is still cleaned: by format, by options, or by an option list in the text
+    assert normalize_answer("A. Net Asset Value", "MCQ") == "Net Asset Value"
+    assert normalize_answer("B) Joint Accounts", "STANDARD_QA", ["a", "b"]) == "Joint Accounts"
+    q = "Which is correct? A. Net Asset Value B. Net Asset Volume C. None"
+    assert normalize_answer("A. Net Asset Value", "STANDARD_QA", None, q) == "Net Asset Value"
