@@ -24,8 +24,10 @@ export interface DuplicateReviewModalProps {
 
 type Keep = 'EXISTING' | 'CANDIDATE';
 
-function Options({ options, answer, on }: { options: OptionDiff[]; answer: string | null; on: boolean }) {
+function Options({ options, answer, on, tone }: { options: OptionDiff[]; answer: string | null; on: boolean; tone: 'amber' | 'blue' }) {
   if (options.length === 0) return null;
+  const changedBorder = tone === 'amber' ? 'border-amber-300 bg-amber-50/70' : 'border-emerald-300 bg-emerald-50/70';
+  const onlyHereBadge = tone === 'amber' ? 'bg-amber-200 text-amber-900' : 'bg-emerald-200 text-emerald-900';
   return (
     <div>
       <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Options</span>
@@ -34,13 +36,13 @@ function Options({ options, answer, on }: { options: OptionDiff[]; answer: strin
           <li
             key={i}
             className={`flex items-start justify-between gap-2 rounded-md border px-2 py-1 text-[12.5px] ${
-              on && o.status !== 'same' ? 'border-amber-300 bg-amber-50/70' : 'border-slate-200 bg-white/70'
+              on && o.status !== 'same' ? changedBorder : 'border-slate-200 bg-white/70'
             }`}
           >
-            <span className="text-slate-800"><Marked segments={o.segments} on={on} /></span>
+            <span className="text-slate-800"><Marked segments={o.segments} on={on} tone={tone} /></span>
             <span className="flex shrink-0 items-center gap-1">
               {on && o.status === 'only-here' && (
-                <span className="rounded bg-amber-200 px-1 text-[9.5px] font-bold uppercase text-amber-900">Only here</span>
+                <span className={`rounded px-1 text-[9.5px] font-bold uppercase ${onlyHereBadge}`}>Only here</span>
               )}
               {optionIsAnswer(o.text, answer) && (
                 <span className="inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1 text-[9.5px] font-bold uppercase text-emerald-800">
@@ -107,7 +109,7 @@ function Side(p: SideProps) {
         <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Question</span>
         <p className="text-[13.5px] font-medium text-slate-900 mt-0.5 whitespace-pre-line">
           {p.questionText ? (
-            p.questionSegs ? <Marked segments={p.questionSegs} on={p.highlight} /> : p.questionText
+            p.questionSegs ? <Marked segments={p.questionSegs} on={p.highlight} tone={p.tone} /> : p.questionText
           ) : (
             <span className="italic text-slate-400 font-normal">{p.missingQuestion}</span>
           )}
@@ -115,16 +117,16 @@ function Side(p: SideProps) {
       </div>
 
       {p.format ? (
-        <DuplicateFormat summary={p.format.summary} rows={p.format.rows} highlight={p.highlight} src={p.src} onError={p.onMediaError} onEnlarge={p.onEnlarge} />
+        <DuplicateFormat summary={p.format.summary} rows={p.format.rows} highlight={p.highlight} tone={p.tone} src={p.src} onError={p.onMediaError} onEnlarge={p.onEnlarge} />
       ) : (
-        <Options options={p.options} answer={p.answerText} on={p.highlight} />
+        <Options options={p.options} answer={p.answerText} on={p.highlight} tone={p.tone} />
       )}
 
       <div>
         <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Answer</span>
         <p className="text-[13.5px] font-bold text-slate-800 mt-0.5">
           {p.answerText ? (
-            p.answerSegs ? <Marked segments={p.answerSegs} on={p.highlight} /> : p.answerText
+            p.answerSegs ? <Marked segments={p.answerSegs} on={p.highlight} tone={p.tone} /> : p.answerText
           ) : (
             <span className="italic text-slate-400 font-normal">{p.missingAnswer}</span>
           )}

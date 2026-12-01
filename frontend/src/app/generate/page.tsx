@@ -91,21 +91,12 @@ type Draft = {
   curator_status?: 'curated' | 'fallback' | 'empty' | 'disabled';
 };
 
-const GREETINGS = [
-  'Who are we stumping today?',
-  'Ready to ruin someone\u2019s weekend?',
-  'Pick a topic. Pick a victim.',
-  'Quizmaster mode: engaged.',
-  'Let\u2019s make the back row sweat.',
-  'Name a theme. I\u2019ll find the trivia.',
-  'Fastest finger first. What\u2019s the round?',
-  'Somewhere, a team is about to lose on a tiebreaker.',
-  'Your audience thinks they\u2019re clever. Prove them right or wrong.',
-  'Bring snacks. I\u2019ll bring the questions.',
-  'No Googling in the back, please. What\u2019s the quiz?',
-  'Tell me the vibe. I\u2019ll bring the buzzer.',
-];
 const STAGES = ['Reading your brief', 'Searching the archive', 'Weeding out repeats', 'Shaping the order', 'Writing the intro'];
+const FALLBACK_STARTERS = [
+  '10 evergreen questions on Indian startups',
+  'A tough 15-question finals round on banking and money',
+  'Warm-up quiz on brands and logos, no images',
+];
 
 // (format counts: see components/FormatCounts.tsx)
 async function apiFetch<T>(path: string, body?: unknown): Promise<T> {
@@ -144,8 +135,8 @@ async function apiFetch<T>(path: string, body?: unknown): Promise<T> {
 
 export default function QuizzerHome() {
   const router = useRouter();
-  const [greeting, setGreeting] = useState(GREETINGS[0]);
   const [prompt, setPrompt] = useState('');
+  const [starters, setStarters] = useState<string[]>(FALLBACK_STARTERS);
   const [loading, setLoading] = useState(false);
   const [stage, setStage] = useState(0);
   const [error, setError] = useState('');
@@ -216,8 +207,13 @@ export default function QuizzerHome() {
   const area = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- random pick must run after hydration
-    setGreeting(GREETINGS[Math.floor(Math.random() * GREETINGS.length)]);
+    apiFetch<{ starters: string[] }>('/prompt-quiz/starters')
+      .then((d) => {
+        if (Array.isArray(d.starters) && d.starters.length > 0) {
+          setStarters(d.starters.slice(0, 4));
+        }
+      })
+      .catch(() => {});
     apiFetch<SourceCatalog>('/documents/sources').then(setSourceCatalog).catch(() => setSourceCatalog(null));
   }, []);
 
@@ -510,11 +506,8 @@ export default function QuizzerHome() {
   return (
     <div className="min-h-[calc(100vh-4rem)] px-5 pb-24">
       <div className={`mx-auto max-w-2xl transition-all ${draft ? 'pt-8' : 'pt-[16vh]'}`}>
-        <div className="flex items-center justify-center gap-3 pb-2">
-          <h1 className="text-center text-[30px] sm:text-[38px] font-bold leading-tight tracking-tight text-slate-900">
-            {greeting}
-          </h1>
-          {draft && (
+        {draft && (
+          <div className="flex items-center justify-center pb-2">
             <div className="shrink-0 transition-transform duration-300">
               {showCelebration ? (
                 <QTAnim anim="celebrate" fallbackPose="professor" height={64} alt="QT celebrating your new quiz" />
@@ -529,10 +522,10 @@ export default function QuizzerHome() {
                 />
               )}
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
-        <div className="relative mt-20 sm:mt-24 rounded-3xl border border-slate-200 bg-white shadow-sm focus-within:border-amber-400 focus-within:ring-4 focus-within:ring-amber-400/20 focus-within:shadow-md transition-all">
+        <div className={`relative ${draft ? 'mt-6' : 'mt-20 sm:mt-24'} rounded-3xl border border-slate-200 bg-white shadow-sm focus-within:border-amber-400 focus-within:ring-4 focus-within:ring-amber-400/20 focus-within:shadow-md transition-all`}>
           {/* While idle or typing: Prominent animator-choreographed Cat playing with green yarn ball */}
           {!draft && !loading && (
             <div className="absolute -top-[68px] right-6 sm:right-8 z-10 select-none">
@@ -602,6 +595,22 @@ export default function QuizzerHome() {
             </div>
           </div>
         </div>
+
+        {!draft && !loading && (
+          <ul className="mt-6 space-y-1.5 text-center">
+            {starters.map((s) => (
+              <li key={s}>
+                <button
+                  type="button"
+                  onClick={() => { setPrompt(s); run(s); }}
+                  className="text-[14px] text-slate-500 underline-offset-4 hover:text-slate-900 hover:underline cursor-pointer"
+                >
+                  {s}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
 
         {loading && (
           <div className="mt-8 flex flex-col items-center justify-center text-center" role="status" aria-live="polite">

@@ -222,6 +222,35 @@ def admin_verify(
     return {"success": True, "token": token, "expires_in": ADMIN_TOKEN_LIFETIME}
 
 
+_MAX_BROWSE_PAGES = 15  # Up to ~3,000 items at 200/page so A-Z folders don't truncate mid-alphabet
+
+
+async def _list_children_paginated(
+    client,
+    drive_id: str,
+    folder_id: Optional[str],
+    next_url: Optional[str] = None,
+    max_pages: int = _MAX_BROWSE_PAGES,
+) -> Dict[str, Any]:
+    """Fetch folder children, following @odata.nextLink across pages up to max_pages."""
+    items: List[Dict[str, Any]] = []
+    seen_ids = set()
+    cur_next = next_url
+    for _ in range(max_pages):
+        page = await client.list_children(drive_id, folder_id, next_url=cur_next)
+        for it in page.get("items", []):
+            it_id = it.get("id")
+            if it_id and it_id in seen_ids:
+                continue
+            if it_id:
+                seen_ids.add(it_id)
+            items.append(it)
+        cur_next = page.get("next")
+        if not cur_next:
+            break
+    return {"items": items, "next": cur_next}
+
+
 @router.get("/admin/browse")
 async def admin_browse(
     drive_id: str,
@@ -235,7 +264,7 @@ async def admin_browse(
     client = get_sharepoint_client()
     try:
         eff = None if not folder_id or folder_id == "root" else folder_id
-        page = await client.list_children(drive_id, eff, next_url=next_url)
+        page = await _list_children_paginated(client, drive_id, eff, next_url=next_url)
     except Exception as e:
         raise _graph_error(e)
 
@@ -605,7 +634,7 @@ async def sharepoint_browse(
             )
             if not valid_prefix:
                 raise ValueError("That page link does not belong to the allowed folder")
-        page = await client.list_children(drive_id, eff, next_url=next_url)
+        page = await _list_children_paginated(client, drive_id, eff, next_url=next_url)
     except Exception as e:
         raise _graph_error(e)
     folders, cands, other = [], [], 0

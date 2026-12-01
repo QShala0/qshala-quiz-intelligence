@@ -122,7 +122,17 @@ function HighlightText({ text, query }: { text: string; query: string }) {
 type Picked = { id: string; kind: 'file' | 'folder'; name: string };
 type Crumb = { id: string | null; name: string };
 
-export default function SharePointImporter({ onTransferComplete }: { onTransferComplete?: () => void } = {}) {
+export default function SharePointImporter({
+  onTransferComplete,
+  onCheckFiles,
+  checkingFiles = false,
+  notImportedCount = null,
+}: {
+  onTransferComplete?: () => void;
+  onCheckFiles?: () => void;
+  checkingFiles?: boolean;
+  notImportedCount?: number | null;
+} = {}) {
   const router = useRouter();
   const toast = useToast();
   const [cfg, setCfg] = useState<SpConfig | null>(null);
@@ -220,10 +230,18 @@ export default function SharePointImporter({ onTransferComplete }: { onTransferC
     setLoading(true);
     try {
       const more = await api.spBrowse(driveId, page.folder_id, page.next_url);
+      const mergeUniqueSorted = <T extends { id: string; name?: string | null }>(a: T[], b: T[]): T[] => {
+        const map = new Map<string, T>();
+        for (const item of a) map.set(item.id, item);
+        for (const item of b) map.set(item.id, item);
+        return Array.from(map.values()).sort((x, y) =>
+          (x.name || '').toLowerCase().localeCompare((y.name || '').toLowerCase())
+        );
+      };
       setPage({
         ...more,
-        folders: [...page.folders, ...more.folders],
-        files: [...page.files, ...more.files],
+        folders: mergeUniqueSorted(page.folders, more.folders),
+        files: mergeUniqueSorted(page.files, more.files),
         other_files_hidden: page.other_files_hidden + more.other_files_hidden
       });
     } catch (e) {
@@ -271,6 +289,28 @@ export default function SharePointImporter({ onTransferComplete }: { onTransferC
       setAdminBrowseTrail(trail);
     } catch (e) {
       setAdminError(e instanceof Error ? e.message : 'Could not open folder in admin mode');
+    } finally {
+      setAdminLoading(false);
+    }
+  }
+
+  async function loadMoreAdmin() {
+    if (!adminToken || !adminBrowsePage?.next_url) return;
+    setAdminLoading(true);
+    setAdminError('');
+    try {
+      const more = await api.spAdminBrowse(adminToken, driveId, adminBrowsePage.folder_id, adminBrowsePage.next_url);
+      const map = new Map(adminBrowsePage.folders.map((f) => [f.id, f]));
+      for (const f of more.folders) map.set(f.id, f);
+      const mergedFolders = Array.from(map.values()).sort((a, b) =>
+        (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase())
+      );
+      setAdminBrowsePage({
+        ...more,
+        folders: mergedFolders,
+      });
+    } catch (e) {
+      setAdminError(e instanceof Error ? e.message : 'Could not load more folders in admin mode');
     } finally {
       setAdminLoading(false);
     }
@@ -735,6 +775,23 @@ export default function SharePointImporter({ onTransferComplete }: { onTransferC
               <FileText className="h-3.5 w-3.5" />
               <span>Preview Whole Folder</span>
             </button>
+
+            {onCheckFiles && (
+              <button
+                type="button"
+                onClick={onCheckFiles}
+                disabled={checkingFiles}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-[12.5px] font-semibold text-slate-700 shadow-xs hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <Search className={`h-3.5 w-3.5 text-slate-500 ${checkingFiles ? 'animate-pulse' : ''}`} />
+                <span>{checkingFiles ? 'Checking...' : 'Check files'}</span>
+                {notImportedCount !== null && (
+                  <span className="rounded-full bg-slate-100 border border-slate-200 px-1.5 py-0.2 text-[10.5px] font-bold text-slate-700">
+                    {notImportedCount}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
         </div>
 
@@ -1205,7 +1262,7 @@ export default function SharePointImporter({ onTransferComplete }: { onTransferC
                   className="w-full border-t border-slate-100 py-2.5 text-[13px] font-semibold text-blue-600 hover:bg-blue-50/50 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-                  <span>Load more decks from SharePoint</span>
+                  <span>Load more folders &amp; decks from SharePoint</span>
                 </button>
               )}
 
@@ -1950,6 +2007,17 @@ export default function SharePointImporter({ onTransferComplete }: { onTransferC
                                 </div>
                               );
                             })
+                          )}
+                          {adminBrowsePage.next_url && (
+                            <button
+                              type="button"
+                              onClick={() => void loadMoreAdmin()}
+                              disabled={adminLoading}
+                              className="w-full py-2.5 text-[13px] font-semibold text-blue-600 hover:bg-blue-50/50 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                            >
+                              <RefreshCw className={`h-3.5 w-3.5 ${adminLoading ? 'animate-spin' : ''}`} />
+                              <span>Load more folders from SharePoint</span>
+                            </button>
                           )}
                         </div>
                       </>

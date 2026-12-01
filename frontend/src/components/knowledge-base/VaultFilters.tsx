@@ -77,6 +77,25 @@ export default function VaultFilters({
     [effectiveCatalog]
   );
 
+  const activeFilterCount = [
+    query,
+    topic,
+    subtopic,
+    tagFilter,
+    difficulty,
+    formatFilter,
+    slotFilter,
+    gradeMin,
+    selectedDeckIds.length > 0 ? 'decks' : '',
+  ].filter(Boolean).length;
+
+  const selectClass = (active: boolean) =>
+    `h-[32px] rounded-md border px-2 py-1 text-[12px] focus:outline-none cursor-pointer transition-colors ${
+      active
+        ? 'border-amber-400 bg-amber-50/70 text-slate-900 font-medium'
+        : 'border-slate-200 bg-white text-slate-700 font-normal'
+    }`;
+
   return (
     <div className="rounded-xl border border-slate-200/80 bg-white p-3 sm:p-3.5 shadow-sm shadow-slate-100/50 space-y-2.5">
       <form ref={formRef} onSubmit={onSearchSubmit} className="flex gap-2">
@@ -87,7 +106,7 @@ export default function VaultFilters({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search questions, answers, topics, or presentation deck name..."
-            className="w-full h-[34px] rounded-lg border border-slate-200 bg-white py-1.5 pl-9 pr-9 text-[13px] font-normal text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-full h-[34px] rounded-lg border border-slate-200 bg-white py-1.5 pl-9 pr-9 text-[13px] font-normal text-slate-900 placeholder:text-slate-400"
           />
           <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center">
             <VoiceInputButton
@@ -194,7 +213,7 @@ export default function VaultFilters({
             setTopic(e.target.value);
             setSubtopic('');
           }}
-          className="h-[32px] rounded-md border border-slate-200 bg-white px-2 py-1 text-[12px] font-normal text-slate-700 focus:outline-none cursor-pointer"
+          className={selectClass(Boolean(topic))}
         >
           <option value="">All Topics ({topicsList.reduce((a, b) => a + b.count, 0)})</option>
           {topicsList.map((t) => (
@@ -209,7 +228,7 @@ export default function VaultFilters({
           <select
             value={subtopic}
             onChange={(e) => setSubtopic(e.target.value)}
-            className="h-[32px] rounded-md border border-slate-200 bg-white px-2 py-1 text-[12px] font-normal text-slate-700 focus:outline-none cursor-pointer"
+            className={selectClass(Boolean(subtopic))}
           >
             <option value="">All Subtopics</option>
             {availableSubtopics.map((sub) => (
@@ -224,7 +243,7 @@ export default function VaultFilters({
         <select
           value={difficulty}
           onChange={(e) => setDifficulty(e.target.value)}
-          className="h-[32px] rounded-md border border-slate-200 bg-white px-2 py-1 text-[12px] font-normal text-slate-700 focus:outline-none cursor-pointer"
+          className={selectClass(Boolean(difficulty))}
         >
           <option value="">All Difficulties</option>
           <option value="Easy">Easy</option>
@@ -236,7 +255,7 @@ export default function VaultFilters({
         <select
           value={formatFilter}
           onChange={(e) => setFormatFilter(e.target.value)}
-          className="h-[32px] rounded-md border border-slate-200 bg-white px-2 py-1 text-[12px] font-normal text-slate-700 focus:outline-none cursor-pointer"
+          className={selectClass(Boolean(formatFilter))}
         >
           <option value="">All Formats</option>
           {FORMAT_FILTER_OPTIONS.map((o) => (
@@ -252,7 +271,7 @@ export default function VaultFilters({
         <select
           value={slotFilter}
           onChange={(e) => setSlotFilter(e.target.value)}
-          className="h-[32px] rounded-md border border-slate-200 bg-white px-2 py-1 text-[12px] font-normal text-slate-700 focus:outline-none cursor-pointer"
+          className={selectClass(Boolean(slotFilter))}
           aria-label="Slot"
         >
           <option value="">Live + Reserve + Example</option>
@@ -263,13 +282,17 @@ export default function VaultFilters({
 
         {/* Tag Filter */}
         <div className="relative">
-          <Tag className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
+          <Tag className={`absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 ${tagFilter ? 'text-amber-700' : 'text-slate-400'}`} />
           <input
             type="text"
             placeholder="Filter by tag..."
             value={tagFilter}
             onChange={(e) => setTagFilter(e.target.value.replace(/^#+/, ''))}
-            className="h-[32px] rounded-md border border-slate-200 bg-white pl-6 pr-5 py-1 text-[12px] font-normal text-slate-700 placeholder-slate-400 focus:outline-none w-[125px]"
+            className={`h-[32px] rounded-md border pl-6 pr-5 py-1 text-[12px] placeholder-slate-400 focus:outline-none w-[125px] transition-colors ${
+              tagFilter
+                ? 'border-amber-400 bg-amber-50/70 text-slate-900 font-medium'
+                : 'border-slate-200 bg-white text-slate-700 font-normal'
+            }`}
           />
           {tagFilter && (
             <button
@@ -283,7 +306,7 @@ export default function VaultFilters({
           )}
         </div>
 
-        {(query || topic || subtopic || tagFilter || difficulty || formatFilter || slotFilter || gradeMin || selectedDeckIds.length > 0) && (
+        {activeFilterCount > 0 && (
           <button
             type="button"
             onClick={() => {
@@ -297,9 +320,9 @@ export default function VaultFilters({
               setGradeMin('');
               setSelectedDeckIds([]);
             }}
-            className="text-[12px] text-blue-600 hover:underline cursor-pointer font-medium ml-1"
+            className="text-[11.5px] bg-amber-100/80 text-amber-900 hover:bg-amber-200 px-2.5 py-1 rounded-md cursor-pointer font-semibold ml-1 transition-colors"
           >
-            Clear filters
+            Clear filters ({activeFilterCount})
           </button>
         )}
       </div>

@@ -49,9 +49,9 @@ export default function SlideViewerModal({ isOpen, onClose, slide }: Props) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm animate-in fade-in">
       <div className="relative w-full max-w-2xl rounded-xl border border-slate-200 bg-white shadow-xl">
-        {/* Door-peeking mascot on the modal top-right edge */}
+        {/* Door-peeking mascot on the modal top-right edge, spaced away from close button */}
         <div
-          className="pointer-events-auto absolute -top-11 right-8 hidden sm:block z-20 select-none drop-shadow-md cursor-pointer transition-transform duration-200 hover:scale-105 active:scale-95"
+          className="pointer-events-auto absolute -top-14 right-20 hidden sm:block z-20 select-none drop-shadow-md cursor-pointer transition-transform duration-200 hover:scale-105 active:scale-95"
           title="QT is inspecting the original slide!"
         >
           <QT
@@ -92,8 +92,10 @@ export default function SlideViewerModal({ isOpen, onClose, slide }: Props) {
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors cursor-pointer"
+            aria-label="Close"
+            className="relative z-30 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>

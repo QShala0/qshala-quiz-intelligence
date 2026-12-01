@@ -32,7 +32,7 @@ export default function StatsOverview({ stats, loading }: Props) {
       value: loading ? '-' : (stats?.total_questions ?? 0).toLocaleString(),
       sub: 'From historical quizzes',
       icon: HelpCircle,
-      iconBg: 'bg-blue-50 text-blue-600',
+      iconBg: 'bg-sun-100 text-amber-800',
       href: '/knowledge-base',
     },
     {
@@ -53,7 +53,7 @@ export default function StatsOverview({ stats, loading }: Props) {
           <Link
             key={i}
             href={card.href}
-            className="group flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm shadow-slate-100/50 hover:border-slate-300 hover:shadow-md transition-all"
+            className="group flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm shadow-slate-100/50 hover:border-amber-300 hover:bg-amber-50/20 hover:shadow-md transition-all"
           >
             <div>
               {/* Icon */}

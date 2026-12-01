@@ -132,7 +132,7 @@ export default function DashboardPage() {
               </div>
               <Link
                 href="/quizzes"
-                className="flex items-center gap-1 text-[13px] font-semibold text-blue-600 hover:text-blue-700 transition-colors"
+                className="flex items-center gap-1 text-[13px] font-semibold text-amber-700 hover:text-amber-800 transition-colors"
               >
                 <span>View all quizzes</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -145,14 +145,14 @@ export default function DashboardPage() {
                   <Link
                     key={quiz.id}
                     href={`/quizzes/${quiz.id}`}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between p-4 sm:px-5 hover:bg-slate-50/70 transition-colors group gap-3"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between p-4 sm:px-5 hover:bg-amber-50/40 transition-colors group gap-3"
                   >
                     <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white transition-colors">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-100/80 text-amber-800 group-hover:bg-sun group-hover:text-slate-900 transition-colors">
                         <Sparkles className="h-4 w-4" />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-[14px] font-semibold text-slate-900 group-hover:text-blue-600 transition-colors truncate">
+                        <p className="text-[14px] font-semibold text-slate-900 group-hover:text-amber-800 transition-colors truncate">
                           {quiz.title}
                         </p>
                         <div className="flex flex-wrap items-center gap-2 mt-1 text-[12px] text-slate-500">
@@ -180,7 +180,7 @@ export default function DashboardPage() {
                           day: 'numeric',
                         })}
                       </span>
-                      <div className="flex items-center gap-1 text-[12px] font-semibold text-blue-600 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center gap-1 text-[12px] font-semibold text-amber-700 opacity-0 group-hover:opacity-100 transition-opacity">
                         <span>View</span>
                         <ArrowRight className="h-3 w-3" />
                       </div>
@@ -193,7 +193,7 @@ export default function DashboardPage() {
                   <p className="text-[13px] text-slate-500 font-normal mt-2">No quizzes yet. Your first quest starts with one prompt.</p>
                   <Link
                     href="/generate"
-                    className="mt-2 inline-flex items-center gap-1.5 text-[13px] font-semibold text-blue-600 hover:underline"
+                    className="mt-2 inline-flex items-center gap-1.5 text-[13px] font-semibold text-amber-700 hover:underline"
                   >
                     <span>Create your first quiz</span>
                     <ArrowRight className="h-3 w-3" />
@@ -216,7 +216,7 @@ export default function DashboardPage() {
               </div>
               <Link
                 href="/uploads"
-                className="flex items-center gap-1 text-[13px] font-semibold text-blue-600 hover:text-blue-700 transition-colors"
+                className="flex items-center gap-1 text-[13px] font-semibold text-amber-700 hover:text-amber-800 transition-colors"
               >
                 <span>View all uploaded quizzes</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -280,7 +280,7 @@ export default function DashboardPage() {
               </div>
               <Link
                 href="/knowledge-base"
-                className="text-[12px] font-medium text-blue-600 hover:text-blue-700"
+                className="text-[12px] font-semibold text-amber-700 hover:text-amber-800"
               >
                 Browse questions
               </Link>
@@ -292,18 +292,22 @@ export default function DashboardPage() {
                   const maxCount = Math.max(...stats.top_topics.map((item) => item.count), 1);
                   const pct = Math.round((t.count / maxCount) * 100);
                   return (
-                    <div key={t.topic} className="space-y-1.5">
+                    <Link
+                      key={t.topic}
+                      href={`/knowledge-base?topic=${encodeURIComponent(t.topic)}`}
+                      className="block space-y-1.5 group rounded-md -mx-1.5 px-1.5 py-1 hover:bg-amber-50/50 transition-colors"
+                    >
                       <div className="flex items-center justify-between text-[13px]">
-                        <span className="font-medium text-slate-800">{t.topic}</span>
+                        <span className="font-medium text-slate-800 group-hover:text-amber-800 transition-colors">{t.topic}</span>
                         <span className="font-semibold text-slate-600">{t.count} Qs</span>
                       </div>
                       <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-blue-600 transition-all duration-500"
+                          className="h-full rounded-full bg-sun transition-all duration-500"
                           style={{ width: `${pct}%` }}
                         />
                       </div>
-                    </div>
+                    </Link>
                   );
                 })
               ) : (
@@ -321,7 +325,7 @@ export default function DashboardPage() {
             </h3>
             <div className="space-y-2.5 text-[12.5px] text-slate-600">
               <div className="flex items-start gap-2.5">
-                <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600 font-bold text-[11px] mt-0.5">
+                <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sun-100 border border-amber-200 text-amber-900 font-bold text-[11px] mt-0.5">
                   1
                 </div>
                 <div>
@@ -331,7 +335,7 @@ export default function DashboardPage() {
               </div>
 
               <div className="flex items-start gap-2.5">
-                <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600 font-bold text-[11px] mt-0.5">
+                <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sun-100 border border-amber-200 text-amber-900 font-bold text-[11px] mt-0.5">
                   2
                 </div>
                 <div>
@@ -341,7 +345,7 @@ export default function DashboardPage() {
               </div>
 
               <div className="flex items-start gap-2.5">
-                <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600 font-bold text-[11px] mt-0.5">
+                <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sun-100 border border-amber-200 text-amber-900 font-bold text-[11px] mt-0.5">
                   3
                 </div>
                 <div>
@@ -376,7 +380,7 @@ export default function DashboardPage() {
                 </p>
                 <Link
                   href="/uploads"
-                  className="mt-3 inline-flex items-center gap-1 text-[13px] font-semibold text-blue-600 hover:text-blue-700 transition-colors"
+                  className="mt-3 inline-flex items-center gap-1 text-[13px] font-semibold text-amber-800 hover:text-amber-900 transition-colors"
                 >
                   <span>Go to Uploads</span>
                   <ArrowRight className="h-3 w-3" />

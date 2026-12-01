@@ -152,15 +152,15 @@ function KnowledgeBaseContent() {
             onClick={() => setActiveTab('review')}
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11.5px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
               activeTab === 'review'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-indigo-700 hover:text-indigo-800'
+                ? 'bg-sky-600 text-white shadow-xs'
+                : 'text-sky-700 hover:text-sky-800'
             }`}
           >
             <Eye className="h-3 w-3 shrink-0" />
             <span>Needs Review</span>
             {reviewCount > 0 && (
               <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
-                activeTab === 'review' ? 'bg-white text-indigo-600' : 'bg-indigo-200 text-indigo-900'
+                activeTab === 'review' ? 'bg-white text-sky-600' : 'bg-sky-200 text-sky-900'
               }`}>
                 {reviewCount}
               </span>
@@ -219,7 +219,7 @@ function KnowledgeBaseContent() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[920px] table-fixed text-left text-[13px] border-collapse">
               <thead>
-                <tr className="border-b border-slate-100 bg-slate-50/60 font-semibold text-[12px] uppercase tracking-wider text-slate-600">
+                <tr className="border-b border-slate-200/70 bg-slate-100/70 font-semibold text-[12px] uppercase tracking-wider text-slate-600">
                   <th className="py-3 px-4 w-[56%]">Question</th>
                   <th className="py-3 pl-9 pr-4 w-[26%]">Topics</th>
                   <th className="py-3 px-4 w-[18%] text-right">Actions</th>
