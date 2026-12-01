@@ -107,7 +107,20 @@ def _exemplar_block(exemplars: List[Dict[str, str]]) -> str:
 
 # Format labels that must never end up as a keyword on an answer-led item: the model sees them
 # in the FORMAT: line and can otherwise echo them back as if they were content.
-FORMAT_LABEL_KEYWORDS = {"connect 4", "connect", "common link"}
+# A format's own name is never a keyword. Exact matches only: substring matching would also drop real keywords
+# such as "Reserve Bank of India" or "Connectivity".
+FORMAT_LABEL_KEYWORDS = {
+    "connect 4", "connect", "common link", "visual clue", "visual clues", "video clue", "video clues", "audio clue",
+    "audio clues", "audio", "buzzer", "hotspot buzzer", "stepped clue", "stepped clues", "three clues", "list it",
+    "image reveal", "arrange the order", "ticker tangle", "portfolio builder", "potpourri",
+}
+
+
+def strip_format_keywords(paths) -> None:
+    """Remove format names from every topic path's keywords, in place (the model sometimes echoes the FORMAT: line)."""
+    for p in paths:
+        kws = p.get("keywords") or []
+        p["keywords"] = [k for k in kws if (k or "").strip().lower() not in FORMAT_LABEL_KEYWORDS]
 
 # One instruction paragraph, added to the USER prompt only when at least one item in the chunk
 # is answer-led, so the (cached) system-prompt taxonomy block never changes shape.
@@ -209,12 +222,9 @@ def _write_item(db: Session, q: Dict[str, Any], llm_out: Dict[str, Any], model: 
     rules = q["rules"]
     answer_led = bool(q.get("answer_led"))
     paths = _v6_paths(llm_out)
-    if answer_led:
-        # Safety net: strip the format's own name out of keywords even if the model echoed it
-        # back despite the prompt instruction (it saw the FORMAT: line for context, not content).
-        for p in paths:
-            kws = p.get("keywords") or []
-            p["keywords"] = [k for k in kws if k.strip().lower() not in FORMAT_LABEL_KEYWORDS]
+    # Safety net: strip the format's own name out of keywords even if the model echoed it back despite the prompt
+    # instruction (it saw the FORMAT: line for context, not content). Applies to every question, not just answer-led.
+    strip_format_keywords(paths)
     first = paths[0] if paths else {}
     routed = {"fit": llm_out.get("fit", "weak"),
               "india_international": llm_out.get("india_international"),
