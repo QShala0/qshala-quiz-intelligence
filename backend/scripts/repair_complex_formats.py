@@ -58,11 +58,18 @@ def is_old_shape(q) -> bool:
     return FAMILY.get(q.question_format or "") is not None and not (q.format_payload or {}).get("extraction")
 
 
+def new_format(new_q: dict, fallback: str = "") -> str:
+    """The extractor does not always set `question_format`; the ingest pipeline falls back to `_meta.question_format`
+    and then `question_type`, so do the same here (a row without any of them keeps the stored format)."""
+    return (new_q.get("question_format") or (new_q.get("_meta") or {}).get("question_format")
+            or new_q.get("question_type") or fallback or "")
+
+
 def accept_new(family: str, new_q: dict) -> bool:
     """Whatever the new reading calls Arrange the Order replaces an old row even when its order could not be worked out
     (the old answer is wrong anyway: "1", "Slide 52"; the row is then flagged for review). Everything else is replaced
     only when the new reading is clean."""
-    if FAMILY.get(new_q.get("question_format") or "") == "ARRANGE_ORDER":
+    if FAMILY.get(new_format(new_q)) == "ARRANGE_ORDER":
         return True
     ing = new_q.get("_ingest") or {}
     return bool((new_q.get("answer") or "").strip()) and not ing.get("needs_review")
@@ -77,8 +84,8 @@ def plan_row(stored, new_q: dict, rewrite, keep_text: bool = False) -> dict | No
         "question_text": new_q["question_text"],
         "answer": new_q["answer"],
         "explanation": new_q.get("explanation") or "",
-        "question_format": new_q["question_format"],
-        "question_type": new_q.get("question_type") or new_q["question_format"],
+        "question_format": new_format(new_q, stored.question_format),
+        "question_type": new_q.get("question_type") or new_format(new_q, stored.question_format),
         "format_needs_review": bool((new_q.get("_ingest") or {}).get("needs_review")),
         "content_hash": Deduplicator.compute_hash(new_q["question_text"], new_q["answer"]),
         "tags": [t for t in (stored.tags or []) if norm(t) not in FORMAT_TAGS],

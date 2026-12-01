@@ -470,6 +470,9 @@ class JobQueueService:
             if c_idx is not None and 0 <= c_idx < len(embeddings):
                 emb = embeddings[c_idx]
 
+            from backend.app.services.ingestion.anomaly_rules import apply_ingest_guard
+            apply_ingest_guard(q_data, topic=q_data.get("primary_topic"), subtopic=q_data.get("subtopic"),
+                               has_embedding=bool(emb))
             q_obj = Question(
                 id=q_data.get("id") or str(uuid.uuid4()),
                 content_hash=q_data.get("content_hash"),

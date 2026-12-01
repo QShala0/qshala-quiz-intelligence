@@ -35,6 +35,7 @@ import {
   BatchStatusResponse,
   ActiveBatchResponse,
   CancelPendingResponse,
+  AnomalySummary,
 } from './types';
 
 // Module-scoped fetch shadow, applied to every existing fetch() call site in this file with no
@@ -922,6 +923,12 @@ export const api = {
   getReviewCandidates: async (signal?: AbortSignal): Promise<HistoricalQuestion[]> => {
     const res = await fetch(`${getApiBase()}/questions/needs-review`, { cache: 'no-store', signal });
     return handleResponse<HistoricalQuestion[]>(res);
+  },
+
+  // Read-only bank health: anomaly counts per rule with examples and the worst decks.
+  getAnomalySummary: async (signal?: AbortSignal): Promise<AnomalySummary> => {
+    const res = await fetch(`${getApiBase()}/questions/anomalies/summary`, { cache: 'no-store', signal });
+    return handleResponse<AnomalySummary>(res);
   },
 
   getReviewCount: async (): Promise<number> => {

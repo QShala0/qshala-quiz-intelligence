@@ -735,6 +735,13 @@ def list_review_candidates(
     return _enrich(db, [to_question_response(q, doc, slide) for q, doc, slide in items])
 
 
+@router.get("/anomalies/summary", response_model=Dict[str, Any])
+def anomalies_summary(document_id: Optional[str] = None, db: Session = Depends(get_db)):
+    """Read-only bank health: anomaly counts per rule, with examples and the worst decks."""
+    from backend.app.services.ingestion.anomaly_scan import scan_questions
+    return scan_questions(db, document_id=document_id)
+
+
 @router.get("/needs-review/count", response_model=Dict[str, int])
 def review_candidates_count(db: Session = Depends(get_db)):
     needs_review, well_tagged = _needs_review_ids(db)
