@@ -92,8 +92,15 @@ function QuestionRow({
      (q.raw_media_refs && q.raw_media_refs.some(r => (r.endsWith('.mp4') || r.endsWith('.webm') || r.endsWith('.mov')) && !r.toLowerCase().includes('timer') && q.question_format !== 'ARRANGE_ORDER')))
   );
 
+  const rowAccentClass =
+    q.duplicate_status === 'POSSIBLE_DUPLICATE'
+      ? 'border-l-4 border-l-amber-400 bg-amber-50/20 hover:bg-amber-50/40'
+      : q.format_needs_review
+        ? 'border-l-4 border-l-sky-400 bg-sky-50/15 hover:bg-sky-50/30'
+        : 'hover:bg-amber-50/20';
+
   return (
-    <tr className="hover:bg-slate-50/70 transition-colors group">
+    <tr className={`${rowAccentClass} transition-colors group`}>
       <td className="py-3.5 px-4">
         {/* Duplicate Alert Banner */}
         {q.duplicate_status === 'POSSIBLE_DUPLICATE' && (
@@ -161,7 +168,7 @@ function QuestionRow({
                 {playModeLabel(q.play_mode, (q.format_payload as { team?: number | null } | null)?.team)}
               </span>
             )}
-            {q.topic_label && <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-indigo-700">{q.topic_label}</span>}
+            {q.topic_label && <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-slate-700">{q.topic_label}</span>}
           </div>
         ) : null}
 
@@ -175,11 +182,11 @@ function QuestionRow({
             <button
               type="button"
               onClick={() => setSelectedQuestionForMedia(q)}
-              className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 px-3 py-1.5 text-[12px] font-bold text-white shadow-xs hover:from-violet-700 hover:to-indigo-700 hover:shadow transition-all cursor-pointer group"
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-1.5 text-[12px] font-bold text-white shadow-xs hover:bg-slate-800 hover:shadow transition-all cursor-pointer group"
               title="Watch and hear embedded video clue"
             >
-              <div className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 group-hover:scale-110 transition-transform">
-                <Play className="h-3 w-3 fill-white text-white ml-0.5" />
+              <div className="flex h-5 w-5 items-center justify-center rounded-full bg-sun/20 group-hover:scale-110 transition-transform">
+                <Play className="h-3 w-3 fill-sun text-sun ml-0.5" />
               </div>
               <span>Watch Video Clue</span>
             </button>
@@ -194,7 +201,7 @@ function QuestionRow({
                 key={i}
                 type="button"
                 onClick={() => setPreviewImage(imgUrl)}
-                className="relative rounded-md overflow-hidden border border-slate-200 hover:border-blue-400 bg-white transition-all cursor-pointer group shadow-xs"
+                className="relative rounded-md overflow-hidden border border-slate-200 hover:border-amber-400 bg-white transition-all cursor-pointer group shadow-xs"
                 title="Question image: click to view"
               >
                 <img loading="lazy" decoding="async"
@@ -203,7 +210,7 @@ function QuestionRow({
                   alt={`Question image ${i + 1}`}
                   className="h-9 w-13 object-cover group-hover:scale-105 transition-transform"
                 />
-                <span className="absolute inset-x-0 bottom-0 bg-sky-700/80 text-center text-[8px] font-bold uppercase leading-3 text-white">Question</span>
+                <span className="absolute inset-x-0 bottom-0 bg-slate-800/85 text-center text-[8px] font-bold uppercase leading-3 text-white">Question</span>
               </button>
             ))}
             {cleanAnsImgs.slice(0, 2).map((imgUrl, i) => (
@@ -255,20 +262,20 @@ function QuestionRow({
             <button
               type="button"
               onClick={() => setSelectedQuestionForMedia(q)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 text-[11px] font-bold text-blue-700 transition-colors cursor-pointer shadow-2xs"
+              className="inline-flex items-center gap-1.5 rounded-md bg-white hover:bg-amber-50/60 border border-slate-200 hover:border-amber-400 px-2 py-0.5 text-[11px] font-bold text-slate-700 transition-colors cursor-pointer shadow-2xs"
               title="Click to view slide images, audio, video & transcripts in a popup"
             >
-              <ImageIcon className="h-3 w-3 text-blue-600" />
+              <ImageIcon className="h-3 w-3 text-slate-600" />
               <span>View Media</span>
               {cleanQImgs.length + cleanAnsImgs.length > 0 && (
-                <span className="rounded-full bg-blue-200/80 text-blue-800 text-[10px] px-1 py-0.2 font-mono">
+                <span className="rounded-full bg-slate-100 text-slate-700 text-[10px] px-1 py-0.2 font-mono">
                   {cleanQImgs.length + cleanAnsImgs.length}
                 </span>
               )}
               {((q.question_audio && q.question_audio.length > 0) || (q.audio_refs && q.audio_refs.length > 0) || q.audio_transcript) && (
-                <Volume2 className="h-2.5 w-2.5 text-teal-600" />
+                <Volume2 className="h-2.5 w-2.5 text-slate-500" />
               )}
-              {hasVideoClue && <Video className="h-2.5 w-2.5 text-violet-600" />}
+              {hasVideoClue && <Video className="h-2.5 w-2.5 text-slate-500" />}
             </button>
           )}
 
@@ -276,10 +283,10 @@ function QuestionRow({
             <button
               type="button"
               onClick={() => onEditImages(q)}
-              className="inline-flex items-center gap-1.5 rounded-md bg-white hover:bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-bold text-blue-700 transition-colors cursor-pointer shadow-2xs"
+              className="inline-flex items-center gap-1.5 rounded-md bg-white hover:bg-amber-50/60 border border-slate-200 hover:border-amber-400 px-2 py-0.5 text-[11px] font-bold text-slate-700 transition-colors cursor-pointer shadow-2xs"
               title="Add or remove this question's images"
             >
-              <Pencil className="h-3 w-3 text-blue-600" />
+              <Pencil className="h-3 w-3 text-slate-600" />
               <span>Edit images</span>
             </button>
           )}
@@ -288,10 +295,10 @@ function QuestionRow({
             <button
               type="button"
               onClick={() => setSelectedQuestionForMedia(q)}
-              className="inline-flex items-center gap-1 rounded bg-violet-50 hover:bg-violet-100 border border-violet-200 px-1.5 py-0.5 text-[10.5px] font-semibold text-violet-700 max-w-[200px] truncate cursor-pointer"
+              className="inline-flex items-center gap-1 rounded bg-slate-50 hover:bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-700 max-w-[200px] truncate cursor-pointer"
               title={q.video_transcript || "Click to watch embedded video clue"}
             >
-              <Video className="h-2.5 w-2.5 flex-shrink-0" />
+              <Video className="h-2.5 w-2.5 flex-shrink-0 text-slate-500" />
               <span className="truncate">{q.video_transcript ? `Video: ${q.video_transcript}` : 'Text + Video'}</span>
             </button>
           )}
@@ -300,10 +307,10 @@ function QuestionRow({
             <button
               type="button"
               onClick={() => setSelectedQuestionForMedia(q)}
-              className="inline-flex items-center gap-1 rounded bg-teal-50 hover:bg-teal-100 border border-teal-200 px-1.5 py-0.5 text-[10.5px] font-semibold text-teal-700 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded bg-slate-50 hover:bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-700 cursor-pointer"
               title="Click to play audio clue"
             >
-              <Volume2 className="h-2.5 w-2.5" />
+              <Volume2 className="h-2.5 w-2.5 text-slate-500" />
               Text + Audio
             </button>
           )}
@@ -323,10 +330,10 @@ function QuestionRow({
             <button
               type="button"
               onClick={() => setSelectedQuestionForMedia(q)}
-              className="inline-flex items-center gap-1 rounded bg-sky-50 hover:bg-sky-100 border border-sky-200 px-1.5 py-0.5 text-[10.5px] font-semibold text-sky-700 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded bg-slate-50 hover:bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-700 cursor-pointer"
               title="Click to preview slide images"
             >
-              <ImageIcon className="h-2.5 w-2.5" />
+              <ImageIcon className="h-2.5 w-2.5 text-slate-500" />
               {cleanQImgs.length + cleanAnsImgs.length} Images
             </button>
           )}
@@ -334,10 +341,10 @@ function QuestionRow({
           <button
             type="button"
             onClick={() => setSelectedQuestionForMedia(q)}
-            className="inline-flex items-center gap-1 rounded bg-teal-50 hover:bg-teal-100 border border-teal-200 px-1.5 py-0.5 text-[10.5px] font-semibold text-teal-800 max-w-[200px] truncate cursor-pointer"
+            className="inline-flex items-center gap-1 rounded bg-slate-50 hover:bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-700 max-w-[200px] truncate cursor-pointer"
             title={q.audio_transcript}
           >
-            <Volume2 className="h-2.5 w-2.5 flex-shrink-0" />
+            <Volume2 className="h-2.5 w-2.5 flex-shrink-0 text-slate-500" />
             <span className="truncate">{q.audio_transcript}</span>
           </button>
         )}
@@ -373,7 +380,7 @@ function QuestionRow({
                         key={k}
                         type="button"
                         onClick={() => setTagFilter(tagFilter.toLowerCase() === k.toLowerCase() ? '' : k)}
-                        className={`rounded px-1.5 py-0.5 text-[10.5px] font-medium cursor-pointer ${tagFilter.toLowerCase() === k.toLowerCase() ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                        className={`rounded px-1.5 py-0.5 text-[10.5px] font-medium cursor-pointer transition-colors ${tagFilter.toLowerCase() === k.toLowerCase() ? 'bg-sun text-slate-900 font-bold' : 'bg-slate-100 text-slate-600 hover:bg-amber-50 hover:text-amber-900'}`}
                         title={`Filter by ${k}`}
                       >
                         {k}
@@ -397,12 +404,12 @@ function QuestionRow({
     </td>
 
     <td className="py-3.5 px-4 text-right align-top">
-      <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5">
+      <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1.5">
         {q.duplicate_status === 'POSSIBLE_DUPLICATE' ? (
           <>
             <button
               onClick={() => setSelectedDuplicateForReview(q)}
-              className="inline-flex items-center gap-1 rounded bg-amber-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-amber-700 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-md bg-sun px-2.5 py-1 text-[11px] font-bold text-slate-900 hover:bg-amber-400 transition-colors cursor-pointer"
             >
               <span>Resolve</span>
             </button>
@@ -410,7 +417,7 @@ function QuestionRow({
               <button
                 type="button"
                 onClick={() => handleViewSlide(q)}
-                className="inline-flex items-center gap-1 whitespace-nowrap text-[12px] font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[12px] font-semibold text-slate-700 hover:bg-amber-50 hover:text-amber-800 transition-colors cursor-pointer"
               >
                 <span>View slide</span>
                 <ExternalLink className="h-3 w-3" />
@@ -419,11 +426,11 @@ function QuestionRow({
                 type="button"
                 onClick={handleDelete}
                 disabled={isDeleting}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-rose-600 transition-colors cursor-pointer group disabled:opacity-50 pt-0.5"
+                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer group disabled:opacity-50"
                 title="Delete question from question bank"
                 aria-label="Delete question"
               >
-                <Trash2 className="h-3 w-3 text-slate-400 group-hover:text-rose-600 transition-colors" />
+                <Trash2 className="h-3 w-3 text-slate-400 group-hover:text-red-600 transition-colors" />
                 <span className="text-[10px] leading-none">Delete</span>
               </button>
             </div>
@@ -434,7 +441,7 @@ function QuestionRow({
               <button
                 disabled={resolvingId === q.id}
                 onClick={() => handleAcceptReview(q.id)}
-                className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 transition-colors cursor-pointer disabled:opacity-50"
                 title="Confirm the AI tag as-is"
               >
                 <CheckCircle className="h-3 w-3" />
@@ -443,7 +450,7 @@ function QuestionRow({
             )}
             <button
               onClick={() => setSelectedQuestionForTags(q)}
-              className="inline-flex items-center gap-1 whitespace-nowrap text-[12px] font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[12px] font-semibold text-slate-700 hover:bg-amber-50 hover:text-amber-800 transition-colors cursor-pointer"
               title={activeTab === 'review' ? 'Correct the tag (confirms a human label)' : 'View and edit every tag on this question'}
             >
               <Tag className="h-3 w-3" />
@@ -453,7 +460,7 @@ function QuestionRow({
               <button
                 type="button"
                 onClick={() => handleViewSlide(q)}
-                className="inline-flex items-center gap-1 whitespace-nowrap text-[12px] font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[12px] font-semibold text-slate-700 hover:bg-amber-50 hover:text-amber-800 transition-colors cursor-pointer"
               >
                 <span>View slide</span>
                 <ExternalLink className="h-3 w-3" />
@@ -462,11 +469,11 @@ function QuestionRow({
                 type="button"
                 onClick={handleDelete}
                 disabled={isDeleting}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-rose-600 transition-colors cursor-pointer group disabled:opacity-50 pt-0.5"
+                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer group disabled:opacity-50"
                 title="Delete question from question bank"
                 aria-label="Delete question"
               >
-                <Trash2 className="h-3 w-3 text-slate-400 group-hover:text-rose-600 transition-colors" />
+                <Trash2 className="h-3 w-3 text-slate-400 group-hover:text-red-600 transition-colors" />
                 <span className="text-[10px] leading-none">Delete</span>
               </button>
             </div>
