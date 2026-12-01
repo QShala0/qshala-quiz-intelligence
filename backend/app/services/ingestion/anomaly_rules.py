@@ -39,6 +39,14 @@ _BARE_SMALL_NUMBER = re.compile(r"^\d{1,2}$")
 _ANSWER_LABEL = re.compile(r"(?im)(?:^|\s)(?:answer|ans)\s*[:\-]\s*\S")
 
 
+# Deck intro / rules / scoring slides that were stored as if they were questions.
+_INSTRUCTION_SLIDE = re.compile(
+    r"^\s*(?:instructions?\b|introduction\b|scoring\b|varieties of questions\b|example\s*:"
+    r"|round\s*\d+\s*:[^\n]{0,80}\b\d+\s+questions?\b)",
+    re.IGNORECASE,
+)
+
+
 @dataclass(frozen=True)
 class Anomaly:
     code: str
@@ -119,6 +127,8 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
     if not qt:
         add("TEXT_EMPTY", HIGH)
     else:
+        if _INSTRUCTION_SLIDE.match(qt):
+            add("INSTRUCTION_SLIDE", HIGH, qt[:40])
         if _ANSWER_LABEL.search(qt):
             add("ANSWER_LABEL_IN_QUESTION", HIGH)
         if len(qt) < MIN_QUESTION_LEN + 5 and not has_media:
@@ -179,6 +189,40 @@ def worst_severity(anomalies: Iterable[Anomaly]) -> Optional[str]:
 def should_flag_for_review(anomalies: Iterable[Anomaly]) -> bool:
     """Ingest guard: only HIGH anomalies send a row to the review queue (MEDIUM/LOW are reported, not queued)."""
     return any(a.severity == HIGH for a in anomalies)
+
+
+def apply_ingest_guard(
+    q_data: Dict[str, Any], topic: Optional[str] = None, subtopic: Optional[str] = None,
+    has_embedding: Optional[bool] = None,
+) -> List[Anomaly]:
+    """Ingest-time guard, called right before a Question row is built. Never blocks and never raises.
+
+    Records every anomaly code in ``_ingest.anomalies`` (and in ``format_payload.extraction.anomalies`` when the
+    payload already has an extraction block). HIGH anomalies also set ``_ingest.needs_review`` so the row lands in
+    the review queue (``format_needs_review``) and stays out of generated quizzes.
+    """
+    import logging
+
+    try:
+        found = detect_anomalies({**q_data, "topic": topic or q_data.get("topic"),
+                                  "subtopic": subtopic if subtopic is not None else q_data.get("subtopic")},
+                                 has_embedding)
+        if not found:
+            return []
+        codes = [a.code for a in found]
+        ingest = q_data.setdefault("_ingest", {})
+        ingest["anomalies"] = codes
+        if should_flag_for_review(found):
+            ingest["needs_review"] = True
+            reasons = ingest.setdefault("review_reasons", [])
+            reasons.extend(a.code for a in found if a.severity == HIGH and a.code not in reasons)
+        payload = q_data.get("format_payload")
+        if isinstance(payload, dict) and isinstance(payload.get("extraction"), dict):
+            payload["extraction"]["anomalies"] = codes
+        return found
+    except Exception:  # tracking must never break ingestion
+        logging.getLogger(__name__).warning("anomaly guard failed", exc_info=True)
+        return []
 
 
 def anomaly_codes(row: Any, has_embedding: Optional[bool] = None) -> Dict[str, str]:

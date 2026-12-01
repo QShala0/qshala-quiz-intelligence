@@ -840,6 +840,8 @@ class IngestionPipeline:
                 q_fmt = q_data["question_format"]
                 for _err in validate_before_save(q_data):
                     logger.warning("question validation: %s (deck %s)", _err, doc.id)
+                from backend.app.services.ingestion.anomaly_rules import apply_ingest_guard
+                apply_ingest_guard(q_data, topic=final_topic, subtopic=final_subtopic, has_embedding=bool(emb))
                 q_obj = Question(
                     id=q_data.get("id") or generate_uuid(),
                     content_hash=q_data["content_hash"],

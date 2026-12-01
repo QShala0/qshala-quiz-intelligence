@@ -120,3 +120,31 @@ def test_scan_questions_counts_and_is_read_only():
         db.query(Document).filter(Document.id == doc_id).delete(synchronize_session=False)
         db.commit()
         db.close()
+
+
+def test_instruction_slides_flagged_but_real_questions_not():
+    for txt in ("Instructions 6 questions. 1 question per team", "Scoring Correct main answer: +10 points",
+                "Example: Answer: Penguin Possible associated words", "ROUND 1: POTPOURRI 6 questions clockwise.",
+                "Introduction Most of the time when we answer questions"):
+        assert anomaly_codes(row(question_text=txt))["INSTRUCTION_SLIDE"] == HIGH, txt
+    for txt in ("Which instruction set does an ARM chip use?", "Who introduced the Mughal land revenue system?"):
+        assert "INSTRUCTION_SLIDE" not in anomaly_codes(row(question_text=txt)), txt
+
+
+def test_ingest_guard_flags_high_records_codes_and_never_raises():
+    from backend.app.services.ingestion.anomaly_rules import apply_ingest_guard
+
+    q = {"question_format": "STEPPED_CLUE", "question_text": "Which company is this clue about, long enough?",
+         "answer": "Slide 12", "format_payload": {"extraction": {"confidence": 0.9}}}
+    found = apply_ingest_guard(q, topic="Business", subtopic="Startups", has_embedding=False)
+    assert found and q["_ingest"]["needs_review"] is True
+    assert "ANSWER_PLACEHOLDER" in q["_ingest"]["review_reasons"]
+    assert "NO_EMBEDDING" in q["format_payload"]["extraction"]["anomalies"]
+
+    medium_only = {"question_format": "STANDARD_QA", "question_text": "Which river flows through Cairo?",
+                   "answer": "Nile"}
+    apply_ingest_guard(medium_only, topic="General Knowledge", subtopic="General Trivia", has_embedding=True)
+    assert medium_only["_ingest"]["anomalies"] == ["TOPIC_GENERIC"]
+    assert "needs_review" not in medium_only["_ingest"]
+
+    assert apply_ingest_guard(None) == []  # a bad input never raises
