@@ -446,96 +446,15 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
         </div>
       )}
 
-      {/* Sync Overview Card */}
-      <div className="rounded-xl border border-slate-200/80 bg-white p-6 shadow-sm shadow-slate-100/50 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-100 pb-4">
-          <div className="flex items-center gap-2.5">
-            <Cloud className="h-5 w-5 text-blue-600" />
-            <div>
-              <h2 className="text-[16px] font-bold text-slate-900">SharePoint Sync</h2>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              disabled={loadingSync}
-              onClick={handleTriggerSync}
-              className="rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-3.5 py-2 text-[13px] font-semibold text-white transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm shadow-blue-500/10"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loadingSync ? 'animate-spin' : ''}`} />
-              <span>{loadingSync ? 'Syncing...' : 'Sync Now'}</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-[13px]">
-          <div className="rounded-lg border border-slate-100 bg-slate-50/50 p-3.5 space-y-1">
-            <span className="text-[12px] font-semibold text-slate-500">Status</span>
-            <div className="flex items-center gap-1.5 font-bold text-[18px] text-slate-900">
-              {syncStatus?.status === 'SYNCING' ? (
-                <span className="text-blue-600 flex items-center gap-1">
-                  <RefreshCw className="h-4 w-4 animate-spin" /> Syncing
-                </span>
-              ) : syncStatus?.status === 'FAILED' ? (
-                <span className="text-red-600 flex items-center gap-1">
-                  <AlertCircle className="h-4 w-4" /> Failed
-                </span>
-              ) : (
-                <span className="text-emerald-700 flex items-center gap-1">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-500" /> Idle / Ready
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] text-slate-400">Library: {syncStatus?.drive_id ? syncStatus.drive_id.slice(0, 12) + '...' : 'Default Library'}</p>
-          </div>
-
-          <div className="rounded-lg border border-slate-100 bg-slate-50/50 p-3.5 space-y-1">
-            <span className="text-[12px] font-semibold text-slate-500">Tracked Files</span>
-            <div className="text-[22px] font-bold text-slate-900">
-              {syncStatus?.total_files_tracked ?? files.length}
-            </div>
-            <p className="text-[11px] text-slate-400">Filtered to .pptx and .pdf only</p>
-          </div>
-
-          <div className="rounded-lg border border-slate-100 bg-slate-50/50 p-3.5 space-y-1">
-            <span className="text-[12px] font-semibold text-slate-500">Last synced</span>
-            <div className="text-[14px] font-semibold text-slate-800 mt-1">
-              {syncStatus?.last_sync_at ? new Date(syncStatus.last_sync_at).toLocaleString() : 'Never'}
-            </div>
-          </div>
-        </div>
-
-        {/* Not in platform yet */}
-        <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-[13px]">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-700">Not in platform yet</span>
-            {notImportedData !== null && (
-              <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-700">
-                {notImportedData.total}
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={handleOpenDrawer}
-            disabled={loadingNotImported}
-            className="rounded-lg border border-slate-200 hover:bg-slate-50 px-3 py-1.5 text-[12px] font-semibold text-slate-700 transition-colors cursor-pointer flex items-center gap-1.5"
-          >
-            {loadingNotImported ? (
-              <>
-                <RefreshCw className="h-3.5 w-3.5 animate-spin text-slate-500" />
-                <span>Checking...</span>
-              </>
-            ) : (
-              <span>Check files</span>
-            )}
-          </button>
-        </div>
-      </div>
-
       {/* SharePoint Folder Tree Importer */}
-      {showImporter && <SharePointImporter onTransferComplete={handleLocalTransferComplete} />}
+      {showImporter && (
+        <SharePointImporter
+          onTransferComplete={handleLocalTransferComplete}
+          onCheckFiles={handleOpenDrawer}
+          checkingFiles={loadingNotImported}
+          notImportedCount={notImportedData ? notImportedData.total : null}
+        />
+      )}
 
       {/* Ingestion Jobs Queue Table */}
       <div ref={queueSectionRef} className="rounded-xl border border-slate-200/80 bg-white shadow-sm shadow-slate-100/50 overflow-hidden space-y-0">
@@ -865,6 +784,79 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
               )}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* Sync Overview Card (placed at bottom of page) */}
+      <div className="rounded-xl border border-slate-200/80 bg-white p-6 shadow-sm shadow-slate-100/50 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-2.5">
+            <Cloud className="h-5 w-5 text-blue-600" />
+            <div>
+              <h2 className="text-[16px] font-bold text-slate-900">SharePoint Sync</h2>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              disabled={loadingSync}
+              onClick={handleTriggerSync}
+              className="rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-3.5 py-2 text-[13px] font-semibold text-white transition-colors cursor-pointer flex items-center gap-1.5 shadow-sm shadow-blue-500/10"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingSync ? 'animate-spin' : ''}`} />
+              <span>{loadingSync ? 'Syncing...' : 'Sync Now'}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-[13px]">
+          <div className="rounded-lg border border-slate-100 bg-slate-50/50 p-3.5 space-y-1">
+            <span className="text-[12px] font-semibold text-slate-500">Status</span>
+            <div className="flex items-center gap-1.5 font-bold text-[18px] text-slate-900">
+              {syncStatus?.status === 'SYNCING' ? (
+                <span className="text-blue-600 flex items-center gap-1">
+                  <RefreshCw className="h-4 w-4 animate-spin" /> Syncing
+                </span>
+              ) : syncStatus?.status === 'FAILED' ? (
+                <span className="text-red-600 flex items-center gap-1">
+                  <AlertCircle className="h-4 w-4" /> Failed
+                </span>
+              ) : (
+                <span className="text-emerald-700 flex items-center gap-1">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-500" /> Idle / Ready
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-400">Library: {syncStatus?.drive_id ? syncStatus.drive_id.slice(0, 12) + '...' : 'Default Library'}</p>
+          </div>
+
+          <div className="rounded-lg border border-slate-100 bg-slate-50/50 p-3.5 space-y-1">
+            <span className="text-[12px] font-semibold text-slate-500">Tracked Files</span>
+            <div className="text-[22px] font-bold text-slate-900">
+              {syncStatus?.total_files_tracked ?? files.length}
+            </div>
+            <p className="text-[11px] text-slate-400">Filtered to .pptx and .pdf only</p>
+          </div>
+
+          <div className="rounded-lg border border-slate-100 bg-slate-50/50 p-3.5 space-y-1">
+            <span className="text-[12px] font-semibold text-slate-500">Last synced</span>
+            <div className="text-[14px] font-semibold text-slate-800 mt-1">
+              {syncStatus?.last_sync_at ? new Date(syncStatus.last_sync_at).toLocaleString() : 'Never'}
+            </div>
+          </div>
+        </div>
+
+        {/* Not in platform yet summary */}
+        <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-[13px]">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-slate-700">Not in platform yet</span>
+            {notImportedData !== null && (
+              <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                {notImportedData.total}
+              </span>
+            )}
+          </div>
         </div>
       </div>
 

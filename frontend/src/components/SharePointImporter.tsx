@@ -122,7 +122,17 @@ function HighlightText({ text, query }: { text: string; query: string }) {
 type Picked = { id: string; kind: 'file' | 'folder'; name: string };
 type Crumb = { id: string | null; name: string };
 
-export default function SharePointImporter({ onTransferComplete }: { onTransferComplete?: () => void } = {}) {
+export default function SharePointImporter({
+  onTransferComplete,
+  onCheckFiles,
+  checkingFiles = false,
+  notImportedCount = null,
+}: {
+  onTransferComplete?: () => void;
+  onCheckFiles?: () => void;
+  checkingFiles?: boolean;
+  notImportedCount?: number | null;
+} = {}) {
   const router = useRouter();
   const toast = useToast();
   const [cfg, setCfg] = useState<SpConfig | null>(null);
@@ -765,6 +775,23 @@ export default function SharePointImporter({ onTransferComplete }: { onTransferC
               <FileText className="h-3.5 w-3.5" />
               <span>Preview Whole Folder</span>
             </button>
+
+            {onCheckFiles && (
+              <button
+                type="button"
+                onClick={onCheckFiles}
+                disabled={checkingFiles}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-[12.5px] font-semibold text-slate-700 shadow-xs hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <Search className={`h-3.5 w-3.5 text-slate-500 ${checkingFiles ? 'animate-pulse' : ''}`} />
+                <span>{checkingFiles ? 'Checking...' : 'Check files'}</span>
+                {notImportedCount !== null && (
+                  <span className="rounded-full bg-slate-100 border border-slate-200 px-1.5 py-0.2 text-[10.5px] font-bold text-slate-700">
+                    {notImportedCount}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
         </div>
 
