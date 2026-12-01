@@ -62,6 +62,7 @@ export interface DuplicateOfDetails {
   answer?: string | null;
   options?: string[] | null;
   question_format?: string | null;
+  format_payload?: unknown;
   question_images?: string[];
   answer_images?: string[];
   question_audio?: string[];

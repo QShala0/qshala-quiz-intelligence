@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 
@@ -241,8 +241,10 @@ def test_rate_card_endpoints():
 def test_all_time_greater_than_or_equal_current_month():
     """All-time headline must always be >= current month, even across historical invoices."""
     client = TestClient(app)
-    curr_period = datetime.now(timezone.utc).strftime("%Y-%m")
-    prev_period = "2026-10"
+    now = datetime.now(timezone.utc)
+    curr_period = now.strftime("%Y-%m")
+    # The month before this one, whatever today is (a fixed month made this test fail from the 1st of the next month on).
+    prev_period = (now.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
 
     # Current month has 100 INR events
     record_event(category="gemini", operation="ingest_vision", cost_inr=100.0, period=curr_period)

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, X, CheckCircle, Copy, Check } from 'lucide-react';
 import { HistoricalQuestion } from '../../lib/types';
-import {
-  diffOptions, diffText, optionIsAnswer, type DiffSegment, type OptionDiff,
-} from '../../lib/textDiff';
+import { diffOptions, diffText, optionIsAnswer, type DiffSegment, type OptionDiff } from '../../lib/textDiff';
+import { diffFormat, formatImages, summarizeFormat, type FormatRowDiff, type FormatSummary } from '../../lib/formatDiff';
+import { formatStyle } from '../../lib/formatPayloads';
+import DuplicateFormat, { Marked } from './DuplicateFormat';
 import DuplicateMedia, {
   hasMedia, mediaCounts, mediaOfDetails, mediaOfQuestion, useMediaSrc, type Enlarged, type MediaSet,
 } from './DuplicateMedia';
@@ -22,20 +23,6 @@ export interface DuplicateReviewModalProps {
 }
 
 type Keep = 'EXISTING' | 'CANDIDATE';
-
-function Marked({ segments, on }: { segments: DiffSegment[]; on: boolean }) {
-  return (
-    <>
-      {segments.map((s, i) =>
-        s.changed && on ? (
-          <mark key={i} className="rounded-sm bg-amber-200/90 px-0.5 text-slate-900">{s.text}</mark>
-        ) : (
-          <span key={i}>{s.text}</span>
-        ),
-      )}
-    </>
-  );
-}
 
 function Options({ options, answer, on }: { options: OptionDiff[]; answer: string | null; on: boolean }) {
   if (options.length === 0) return null;
@@ -81,6 +68,7 @@ interface SideProps {
   answerText: string | null;
   missingAnswer: string;
   options: OptionDiff[];
+  format: { summary: FormatSummary; rows: FormatRowDiff[] } | null;
   media: MediaSet;
   src: (raw: string) => string;
   onMediaError: (raw: string) => void;
@@ -126,7 +114,11 @@ function Side(p: SideProps) {
         </p>
       </div>
 
-      <Options options={p.options} answer={p.answerText} on={p.highlight} />
+      {p.format ? (
+        <DuplicateFormat summary={p.format.summary} rows={p.format.rows} highlight={p.highlight} src={p.src} onError={p.onMediaError} onEnlarge={p.onEnlarge} />
+      ) : (
+        <Options options={p.options} answer={p.answerText} on={p.highlight} />
+      )}
 
       <div>
         <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Answer</span>
@@ -199,8 +191,16 @@ export default function DuplicateReviewModal({
   const existingText = existing?.question_text ?? q.duplicate_of_text ?? null;
   const existingAnswer = existing?.answer ?? q.duplicate_of_answer ?? null;
 
-  const cand = useMemo(() => mediaOfQuestion(q), [q]);
-  const orig = useMemo(() => mediaOfDetails(existing), [existing]);
+  // The format section (clues, items, connect pictures ...) shows its own pictures, so the media strip leaves them out.
+  const fmtA = useMemo(() => summarizeFormat(q.format_payload), [q.format_payload]);
+  const fmtB = useMemo(() => summarizeFormat(existing?.format_payload), [existing?.format_payload]);
+  const fmtDiff = useMemo(() => diffFormat(fmtA, fmtB), [fmtA, fmtB]);
+  const withoutFormatImages = (m: MediaSet, used: string[]): MediaSet => {
+    const skip = new Set(used);
+    return { ...m, questionImages: m.questionImages.filter((u) => !skip.has(u)), answerImages: m.answerImages.filter((u) => !skip.has(u)) };
+  };
+  const cand = useMemo(() => withoutFormatImages(mediaOfQuestion(q), formatImages(fmtA)), [q, fmtA]);
+  const orig = useMemo(() => withoutFormatImages(mediaOfDetails(existing), formatImages(fmtB)), [existing, fmtB]);
 
   const diff = useMemo(() => ({
     question: diffText(q.question_text, existingText),
@@ -211,9 +211,12 @@ export default function DuplicateReviewModal({
   const cc = mediaCounts(cand);
   const oc = mediaCounts(orig);
   const mediaSame = cc.images === oc.images && cc.audio === oc.audio && cc.videos === oc.videos;
-  const hasOptions = diff.options.a.length > 0 || diff.options.b.length > 0;
+  const hasFormat = Boolean(fmtA || fmtB);
+  const formatsDiffer = (q.question_format || existing?.question_format) && q.question_format !== existing?.question_format;
+  // Flat options are the answer choices of an MCQ; the other formats show their own parts instead.
+  const hasOptions = !hasFormat && (diff.options.a.length > 0 || diff.options.b.length > 0);
   const optionsDiffering = diff.options.a.filter((o) => o.status !== 'same').length + diff.options.b.filter((o) => o.status === 'only-here').length;
-  const textSame = diff.question.identical && diff.answer.identical && diff.options.identical;
+  const textSame = diff.question.identical && diff.answer.identical && (hasFormat ? fmtDiff.identical : diff.options.identical);
 
   useEffect(() => {
     if (!enlarged) return;
@@ -283,6 +286,14 @@ export default function DuplicateReviewModal({
                   Options: {diff.options.identical ? 'identical' : differ(Math.max(1, optionsDiffering), 'option')}
                 </Chip>
               )}
+              {hasFormat && (
+                <Chip same={fmtDiff.identical && !formatsDiffer}>
+                  {(fmtA ?? fmtB)?.title ?? 'Format'}:{' '}
+                  {formatsDiffer
+                    ? `${formatStyle(q.question_format).label} vs ${formatStyle(existing?.question_format).label}`
+                    : fmtDiff.identical ? 'identical' : differ(Math.max(1, fmtDiff.differing), 'part')}
+                </Chip>
+              )}
               {(hasMedia(cand) || hasMedia(orig)) && (
                 <Chip same={mediaSame}>
                   Media: {mediaSame ? mediaText(cand) : `new ${mediaText(cand)} / existing ${mediaText(orig)}`}
@@ -312,6 +323,7 @@ export default function DuplicateReviewModal({
               answerSegs={diff.answer.a}
               missingAnswer="[No answer recorded]"
               options={diff.options.a}
+              format={fmtA ? { summary: fmtA, rows: fmtDiff.a } : null}
               media={cand}
               src={src}
               onMediaError={onError}
@@ -333,6 +345,7 @@ export default function DuplicateReviewModal({
               answerSegs={existingAnswer ? diff.answer.b : null}
               missingAnswer="[No answer recorded]"
               options={diff.options.b}
+              format={fmtB ? { summary: fmtB, rows: fmtDiff.b } : null}
               media={orig}
               src={src}
               onMediaError={onError}
