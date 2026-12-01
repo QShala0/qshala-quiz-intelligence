@@ -19,6 +19,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 if (os.environ.get("DATABASE_URL") or "").startswith(("postgres://", "postgresql://")):
     os.environ.setdefault("REQUIRE_POSTGRES", "1")
+# Importing backend.app.database runs the whole-vault repair passes unless this is "off" (the default only on Cloud Run).
+# A read-only report must never trigger them: they rewrite rows.
+os.environ.setdefault("STARTUP_MAINTENANCE_MODE", "off")
 
 
 def main() -> int:
