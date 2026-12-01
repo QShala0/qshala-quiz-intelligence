@@ -372,3 +372,12 @@ def test_golden_mumbai_sports_franchise_owners():
     finally:
         db.close()
         _cleanup(doc_id)
+
+
+def test_format_names_never_stay_as_keywords():
+    from backend.app.services.tagging.qshala_batch import strip_format_keywords
+    paths = [{"keywords": ["Francesco Baracca", "Motorsport", "Visual Clue", "Reserve Bank of India", "Connectivity",
+                           "stepped clues", "Common Link"]}]
+    strip_format_keywords(paths)
+    assert paths[0]["keywords"] == ["Francesco Baracca", "Motorsport", "Reserve Bank of India", "Connectivity"]
+    strip_format_keywords([{"keywords": None}, {}])  # missing keywords never raise
