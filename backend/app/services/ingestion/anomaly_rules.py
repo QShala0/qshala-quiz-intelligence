@@ -119,8 +119,7 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
         if fmt not in _ANSWER_ECHO_SKIP and len(ans) >= 6 and qt and "__" not in qt:
             if re.search(r"(?<!\w)" + re.escape(ans.lower()) + r"(?!\w)", qt.lower()):
                 add("ANSWER_IN_QUESTION", MEDIUM, ans[:40])
-        # Only meaningful on MCQ rows: elsewhere "C. Krishniah ..." is a person's initial, not an option letter.
-        if (fmt == "MCQ" or _get(row, "options")) and normalize_answer(ans, fmt) != ans:
+        if normalize_answer(ans, fmt, _get(row, "options"), qt) != ans:
             add("ANSWER_MCQ_PREFIX", LOW, ans[:40])
 
     # ---- question text ----

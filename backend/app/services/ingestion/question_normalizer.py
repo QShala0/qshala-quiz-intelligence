@@ -82,16 +82,35 @@ def normalize_question_format(fmt: Optional[str]) -> str:
     return mapped
 
 
-def normalize_answer(answer: Optional[str], question_format: str = "STANDARD_QA") -> str:
-    """Strip MCQ letter prefix from the answer field.
+_PAREN_OPTION_PREFIX = re.compile(r"^(?:\([A-D]\)|[A-D]\))\s+")
+# "A. ... B. ..." (or "A) ... B) ...") listed inside the question text: the question really is multiple choice.
+_OPTION_LIST_IN_TEXT = re.compile(r"(?:^|\s)\(?A[.)]\s.*?(?:^|\s)\(?B[.)]\s", re.DOTALL)
+
+
+def looks_multiple_choice(question_format: str, options: Any = None, question_text: Optional[str] = None) -> bool:
+    return (
+        question_format == "MCQ"
+        or (isinstance(options, list) and len(options) > 0)
+        or bool(question_text and _OPTION_LIST_IN_TEXT.search(question_text))
+    )
+
+
+def normalize_answer(
+    answer: Optional[str], question_format: str = "STANDARD_QA", options: Any = None,
+    question_text: Optional[str] = None,
+) -> str:
+    """Strip MCQ letter prefix from the answer field, but only on a real multiple-choice row.
 
     E.g.  ``A. Net Asset Value (NAV)``  →  ``Net Asset Value (NAV)``
           ``A) Joint Accounts``          →  ``Joint Accounts``
-    Only applied when the prefix pattern matches; never trims real single-letter answers.
+    A row counts as multiple choice when its format is MCQ, it has options, or its text lists "A. ... B. ...".
+    Anywhere else the leading letter is part of the answer: ``C. Krishniah Chetty Jewellers`` is a name.
     """
     if not answer:
         return answer or ""
     original = answer.strip()
+    if not looks_multiple_choice(question_format, options, question_text) and not _PAREN_OPTION_PREFIX.match(original):
+        return original  # "A. x" without any sign of options is a name or an initial; "A) x" / "(A) x" is always an option marker
     stripped = _MCQ_ANS_PREFIX.sub("", original, count=1).strip()
     if not stripped or stripped == original:
         return original
@@ -148,7 +167,8 @@ def normalize_question_dict(q: Dict[str, Any]) -> Dict[str, Any]:
     """
     q["question_format"] = normalize_question_format(q.get("question_format"))
     q["question_text"] = normalize_question_text(q.get("question_text"))
-    q["answer"] = normalize_answer(q.get("answer"), q.get("question_format", "STANDARD_QA"))
+    q["answer"] = normalize_answer(q.get("answer"), q.get("question_format", "STANDARD_QA"), q.get("options"),
+                                   q.get("question_text"))
     q["options"] = normalize_options(q.get("options"), q.get("question_format", "STANDARD_QA"))
 
     flags = needs_review_flags(q.get("question_text", ""), q.get("answer", ""))

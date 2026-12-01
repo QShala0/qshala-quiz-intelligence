@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 if (os.environ.get("DATABASE_URL") or "").startswith(("postgres://", "postgresql://")):
     os.environ.setdefault("REQUIRE_POSTGRES", "1")
+# Importing backend.app.database runs whole-vault repair passes unless this is "off"; a data script must not trigger them.
+os.environ.setdefault("STARTUP_MAINTENANCE_MODE", "off")
 
 FIELDS = ("question_format", "question_text", "answer", "options", "format_needs_review")
 
@@ -34,7 +36,7 @@ def compute_changes(q) -> dict:
     new = {
         "question_format": fmt,
         "question_text": normalize_question_text(q.question_text),
-        "answer": normalize_answer(q.answer, fmt),
+        "answer": normalize_answer(q.answer, fmt, q.options, q.question_text),
         "options": normalize_options(q.options, fmt),
     }
     if any(needs_review_flags(new["question_text"], new["answer"]).values()) and not q.format_needs_review:
