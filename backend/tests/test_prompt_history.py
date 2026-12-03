@@ -141,3 +141,17 @@ def test_prompt_history_is_strictly_isolated_per_user():
     assert [item["prompt"] for item in client_b.get("/api/v1/prompt-quiz/history").json()["items"]] == [
         "5 questions on rbi"
     ]
+
+
+def test_prompt_history_records_gemini_engine_when_configured():
+    _, token_a = _make_user_cookie("history_gemini@qshala.com", "history_gemini")
+    client_a = TestClient(app, cookies={SESSION_COOKIE_NAME: token_a}, headers={"Origin": "http://localhost:3000"})
+
+    with patch.object(engine, "_load_bank", lambda db, *a, **k: [dict(r) for r in _sample_bank()]), \
+         patch("backend.app.config.settings.GEMINI_API_KEY", "fake-gemini-key"):
+        res = client_a.post("/api/v1/prompt-quiz/draft", json={"prompt": "5 questions on banking"})
+        assert res.status_code == 200
+
+    hist = client_a.get("/api/v1/prompt-quiz/history").json()["items"]
+    assert len(hist) == 1
+    assert hist[0]["engine_used"] == "gemini"
