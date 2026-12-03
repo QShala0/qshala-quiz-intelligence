@@ -207,10 +207,12 @@ def test_sliding_session_lifecycle():
         db.commit()
         initial_expires = session_record.expires_at
 
-        # Sliding should update expires_at
+        # Sliding should update expires_at and user.last_login_at
         verify_and_slide_session(db, raw_token)
         db.refresh(session_record)
+        db.refresh(user)
         assert session_record.expires_at > initial_expires
+        assert user.last_login_at is not None
     finally:
         db.close()
 

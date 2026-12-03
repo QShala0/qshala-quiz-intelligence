@@ -85,11 +85,16 @@ def verify_and_slide_session(
         db.commit()
         return None
 
-    # Slide session if throttle window passed
+    # Slide session if throttle window passed, and keep user.last_login_at accurate
+    user_last_login = _ensure_utc(user.last_login_at)
     if last_seen_at is None or (now - last_seen_at) >= DB_UPDATE_THROTTLE:
         new_expires_at = min(now + SLIDING_LIFETIME, absolute_max)
         session_record.last_seen_at = now
         session_record.expires_at = new_expires_at
+        user.last_login_at = now
+        db.commit()
+    elif user_last_login is None or user_last_login < last_seen_at:
+        user.last_login_at = last_seen_at
         db.commit()
 
     return user
