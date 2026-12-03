@@ -86,19 +86,31 @@ def get_sharepoint_sync_status(
 @router.get("/files")
 def list_sharepoint_files(
     sync_status: Optional[str] = Query(None, description="Filter by status: DISCOVERED, QUEUED, COMPLETED, FAILED, DELETED"),
+    imported_only: bool = Query(False, description="When true, exclude DISCOVERED/SELECTED/DELETED and return import history only"),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db)
 ):
     """
-    Lists files discovered in SharePoint along with their synchronization and ingestion status.
+    Lists files discovered in SharePoint along with their synchronization and ingestion status,
+    ordered by most recent import/sync activity first.
     """
+    from sqlalchemy import func as sqla_func
+
     query = db.query(SharePointFile)
     if sync_status:
         query = query.filter(SharePointFile.sync_status == sync_status)
+    elif imported_only:
+        query = query.filter(SharePointFile.sync_status.in_(["QUEUED", "TRANSFERRING", "COMPLETED", "FAILED"]))
 
     total = query.count()
-    items = query.order_by(SharePointFile.last_modified_date_time.desc().nullslast()).offset(offset).limit(limit).all()
+    timeline_col = sqla_func.coalesce(
+        SharePointFile.updated_at,
+        SharePointFile.selected_at,
+        SharePointFile.created_at,
+        SharePointFile.last_modified_date_time,
+    )
+    items = query.order_by(timeline_col.desc().nullslast()).offset(offset).limit(limit).all()
 
     return {
         "total": total,
@@ -111,6 +123,7 @@ def list_sharepoint_files(
                 "web_url": f.web_url,
                 "file_size_bytes": f.file_size_bytes,
                 "last_modified_date_time": f.last_modified_date_time.isoformat() if f.last_modified_date_time else None,
+                "imported_at": (f.updated_at or f.selected_at or f.created_at).isoformat() if (f.updated_at or f.selected_at or f.created_at) else None,
                 "blob_url": f.blob_url,
                 "sync_status": f.sync_status,
                 "error_message": f.error_message
