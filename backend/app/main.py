@@ -49,6 +49,7 @@ from backend.app.models.sharepoint_index import (  # noqa: F401
 )
 from backend.app.models.custom_template import CustomPptTemplate  # noqa: F401
 from backend.app.models.auth import AuthTeam, AuthUser, AuthSession, AuthAudit  # noqa: F401
+from backend.app.models.prompt_history import PromptHistory  # noqa: F401
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
