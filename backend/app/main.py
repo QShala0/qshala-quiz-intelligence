@@ -321,17 +321,21 @@ async def require_api_key(request, call_next):
     )
     raw_token = request.cookies.get(SESSION_COOKIE_NAME)
     current_user = None
+    current_user_id = None
     if raw_token:
         try:
             db_session = SessionLocal()
             try:
                 current_user = verify_and_slide_session(db_session, raw_token)
+                if current_user is not None:
+                    current_user_id = current_user.id
             finally:
                 db_session.close()
         except Exception as e:
             logger.warning(f"Error validating session in middleware: {e}")
 
     request.state.user = current_user
+    request.state.user_id = current_user_id
 
     # Determine if request carries a valid X-API-Key
     provided_key = request.headers.get("x-api-key", "")

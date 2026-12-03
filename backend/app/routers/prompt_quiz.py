@@ -190,8 +190,10 @@ def _record_prompt_history(
     if len(prompt_text) < 2 or req.count == 0:
         return
 
+    from backend.app.services.prompt_quiz import llm_breaker
+
     questions = res.get("questions") or []
-    engine_used = "gemini" if (settings.GEMINI_API_KEY and engine.llm_breaker.allow()) else "local"
+    engine_used = "gemini" if (settings.GEMINI_API_KEY and llm_breaker.allow()) else "local"
     try:
         latest = (
             db.query(PromptHistory)

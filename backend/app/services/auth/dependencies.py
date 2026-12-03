@@ -15,10 +15,17 @@ def get_current_user_optional(
 ) -> Optional[AuthUser]:
     """Retrieve the current authenticated user from request state or session cookie if valid,
     bound to the current db session."""
-    user_state = getattr(request.state, "user", None)
-    if user_state and isinstance(user_state, AuthUser):
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        user_state = getattr(request.state, "user", None)
+        if user_state and isinstance(user_state, AuthUser):
+            try:
+                user_id = user_state.id
+            except Exception:
+                user_id = None
+    if user_id:
         # Re-bind to current request db session so modifications (e.g. change password) persist
-        user = db.query(AuthUser).filter(AuthUser.id == user_state.id).first()
+        user = db.query(AuthUser).filter(AuthUser.id == user_id).first()
         if user:
             return user
 
