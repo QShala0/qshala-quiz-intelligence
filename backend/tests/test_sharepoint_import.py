@@ -855,3 +855,51 @@ async def test_collect_candidates_lists_sibling_folders_at_the_same_time():
     got = await importer.collect_candidates(FakeClient(), sel)
     assert len(got["candidates"]) == 40 and not got["truncated"]
     assert 1 < FakeClient.peak <= importer.WALK_CONCURRENCY
+
+
+def test_list_sharepoint_files_orders_by_import_timeline(db):
+    """list_sharepoint_files(imported_only=True) returns most recently imported files first,
+    even when their SharePoint last_modified_date_time is older (e.g. a 2024 deck imported today)."""
+    from datetime import datetime, timedelta, timezone
+    from backend.app.routers.sharepoint import list_sharepoint_files
+
+    now = datetime.now(timezone.utc)
+    # Old 2024 deck imported just now
+    recent_import = SharePointFile(
+        id="sp-valley-2024",
+        name="Valley School Pilot Grade 5 S1.pptx",
+        file_size_bytes=42000,
+        last_modified_date_time=datetime(2024, 6, 14, tzinfo=timezone.utc),
+        sync_status="COMPLETED",
+        selected_at=now,
+        updated_at=now,
+    )
+    # Newer 2026 deck imported 3 days ago
+    older_import = SharePointFile(
+        id="sp-mandya-2026",
+        name="Mandya Govt College 2026.pptx",
+        file_size_bytes=88000,
+        last_modified_date_time=datetime(2026, 11, 30, tzinfo=timezone.utc),
+        sync_status="COMPLETED",
+        selected_at=now - timedelta(days=3),
+        updated_at=now - timedelta(days=3),
+    )
+    # Unimported DISCOVERED row should be excluded when imported_only=True
+    discovered_only = SharePointFile(
+        id="sp-discovered-only",
+        name="NotImportedYet.pptx",
+        file_size_bytes=10000,
+        last_modified_date_time=now,
+        sync_status="DISCOVERED",
+        updated_at=now,
+    )
+    db.add_all([older_import, recent_import, discovered_only])
+    db.commit()
+
+    data = list_sharepoint_files(sync_status=None, imported_only=True, limit=100, offset=0, db=db)
+    names = [f["name"] for f in data["files"]]
+    assert "NotImportedYet.pptx" not in names
+    assert names[0] == "Valley School Pilot Grade 5 S1.pptx"
+    assert names.index("Valley School Pilot Grade 5 S1.pptx") < names.index("Mandya Govt College 2026.pptx")
+    assert data["files"][0]["imported_at"] is not None
+

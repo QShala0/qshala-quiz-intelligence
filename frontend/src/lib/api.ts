@@ -992,8 +992,16 @@ export const api = {
     return handleResponse<SharePointSyncResponse>(res);
   },
 
-  listSharePointFiles: async (sync_status?: string): Promise<{ total: number; files: SharePointFileItem[] }> => {
-    const url = sync_status ? `${getApiBase()}/sharepoint/files?sync_status=${encodeURIComponent(sync_status)}` : `${getApiBase()}/sharepoint/files`;
+  listSharePointFiles: async (
+    sync_status?: string,
+    opts?: { limit?: number; importedOnly?: boolean }
+  ): Promise<{ total: number; files: SharePointFileItem[] }> => {
+    const q = new URLSearchParams();
+    if (sync_status) q.set('sync_status', sync_status);
+    if (opts?.limit) q.set('limit', String(opts.limit));
+    if (opts?.importedOnly) q.set('imported_only', 'true');
+    const qs = q.toString();
+    const url = `${getApiBase()}/sharepoint/files${qs ? `?${qs}` : ''}`;
     const res = await fetch(url, { cache: 'no-store' });
     return handleResponse<{ total: number; files: SharePointFileItem[] }>(res);
   },

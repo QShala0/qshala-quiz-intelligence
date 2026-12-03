@@ -101,7 +101,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
     try {
       const [sStatus, sFiles, sJobs] = await Promise.all([
         api.getSharePointStatus().catch(() => null),
-        api.listSharePointFiles().then((res) => res.files).catch(() => []),
+        api.listSharePointFiles(undefined, { limit: 100, importedOnly: true }).then((res) => res.files).catch(() => []),
         api.getJobs(undefined, 'MANUAL_UPLOAD').then((res) => res.jobs).catch(() => []),
       ]);
       setSyncStatus(sStatus);
@@ -380,7 +380,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
       try {
         const [sStatus, sFiles, sJobs, sNotImported] = await Promise.all([
           api.getSharePointStatus().catch(() => null),
-          api.listSharePointFiles().then((res) => res.files).catch(() => []),
+          api.listSharePointFiles(undefined, { limit: 100, importedOnly: true }).then((res) => res.files).catch(() => []),
           api.getJobs(undefined, 'MANUAL_UPLOAD').then((res) => res.jobs).catch(() => []),
           api.spNotImported(undefined, 1, 0).catch(() => null),
         ]);
@@ -729,7 +729,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
           <div className="flex items-center gap-2">
             <Cloud className="h-4 w-4 text-blue-600" />
             <h3 className="text-[15px] font-bold text-slate-900">
-              Imported from SharePoint ({importedFiles.length})
+              SharePoint History ({importedFiles.length})
             </h3>
           </div>
         </div>
@@ -740,7 +740,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
               <tr className="border-b border-slate-100 bg-slate-50/60 font-semibold text-[12px] uppercase tracking-wider text-slate-600">
                 <th className="py-3 px-4">Filename</th>
                 <th className="py-3 px-4">Size</th>
-                <th className="py-3 px-4">Modified</th>
+                <th className="py-3 px-4">Imported</th>
                 <th className="py-3 px-4">Sync Status</th>
                 <th className="py-3 px-4">File link</th>
                 <th className="py-3 px-4 text-right">Actions</th>
@@ -750,7 +750,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
               {importedFiles.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-slate-400">
-                    Nothing imported from SharePoint yet.
+                    No SharePoint import history yet.
                   </td>
                 </tr>
               ) : (
@@ -762,8 +762,12 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
                     <td className="py-3 px-4 text-slate-600">
                       {(file.file_size_bytes / (1024 * 1024)).toFixed(1)} MB
                     </td>
-                    <td className="py-3 px-4 text-slate-500 text-[12px]">
-                      {file.last_modified_date_time ? new Date(file.last_modified_date_time).toLocaleDateString() : '-'}
+                    <td className="py-3 px-4 text-slate-500 text-[12px] whitespace-nowrap">
+                      {file.imported_at
+                        ? new Date(file.imported_at).toLocaleString()
+                        : file.last_modified_date_time
+                          ? new Date(file.last_modified_date_time).toLocaleDateString()
+                          : '-'}
                     </td>
                     <td className="py-3 px-4">
                       <span className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
