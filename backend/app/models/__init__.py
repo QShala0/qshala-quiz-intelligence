@@ -12,6 +12,7 @@ from backend.app.models.question_meta import DeckMetadata, QuestionTopicPath, Qu
 from backend.app.models.custom_template import CustomPptTemplate
 from backend.app.models.cost import CostEvent, CostRateCard, CostFxRate, CostRefreshRun
 from backend.app.models.auth import AuthTeam, AuthUser, AuthSession, AuthAudit
+from backend.app.models.prompt_history import PromptHistory
 
 __all__ = [
     "Document",
@@ -46,4 +47,5 @@ __all__ = [
     "AuthUser",
     "AuthSession",
     "AuthAudit",
+    "PromptHistory",
 ]

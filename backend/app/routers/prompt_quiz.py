@@ -1,15 +1,16 @@
 import re
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
 from backend.app.database import get_db
 from backend.app.models.auth import AuthUser
+from backend.app.models.prompt_history import PromptHistory, utc_now
 from backend.app.models.question import Question
 from backend.app.models.quiz import Quiz, GeneratedQuestion, RetrievalSource
-from backend.app.services.auth.dependencies import get_current_user_optional
+from backend.app.services.auth.dependencies import get_current_user, get_current_user_optional
 from backend.app.services.prompt_quiz import engine
 
 router = APIRouter(prefix="/prompt-quiz", tags=["Prompt Quiz"])
@@ -176,8 +177,60 @@ def starters():
     return {"starters": STARTERS}
 
 
+def _record_prompt_history(
+    db: Session,
+    current_user: Optional[AuthUser],
+    req: DraftReq,
+    res: Dict[str, Any],
+) -> None:
+    """Persist a prompt history entry scoped strictly to the authenticated user."""
+    if current_user is None:
+        return
+    prompt_text = (req.prompt or "").strip()
+    if len(prompt_text) < 2 or req.count == 0:
+        return
+
+    questions = res.get("questions") or []
+    engine_used = "gemini" if (settings.GEMINI_API_KEY and engine.llm_breaker.allow()) else "local"
+    try:
+        latest = (
+            db.query(PromptHistory)
+            .filter(PromptHistory.user_id == current_user.id)
+            .order_by(PromptHistory.created_at.desc())
+            .first()
+        )
+        if latest and latest.prompt.strip().lower() == prompt_text.lower():
+            latest.created_at = utc_now()
+            latest.question_count = len(questions)
+            latest.is_refinement = bool(req.previous_brief)
+            latest.engine_used = engine_used
+        else:
+            db.add(
+                PromptHistory(
+                    user_id=current_user.id,
+                    prompt=prompt_text,
+                    is_refinement=bool(req.previous_brief),
+                    question_count=len(questions),
+                    engine_used=engine_used,
+                )
+            )
+        db.commit()
+    except Exception:
+        db.rollback()
+
+
 @router.post("/draft")
-def draft(req: DraftReq, db: Session = Depends(get_db)):
+def draft(
+    req: DraftReq,
+    db: Session = Depends(get_db),
+    current_user: Optional[AuthUser] = Depends(get_current_user_optional),
+):
+    res = _build_draft_response(req, db)
+    _record_prompt_history(db, current_user, req, res)
+    return res
+
+
+def _build_draft_response(req: DraftReq, db: Session) -> Dict[str, Any]:
     # 0 questions check:
     if re.search(r"\b(?:0|zero)\s+questions?\b", req.prompt, re.I) or req.count == 0:
         return {
@@ -630,3 +683,67 @@ def save(
 
     db.commit()
     return {"id": quiz.id, "quiz_id": quiz.id, "title": quiz.title, "count": len(ordered_ids)}
+
+
+def _serialize_history_item(row: PromptHistory) -> Dict[str, Any]:
+    return {
+        "id": row.id,
+        "prompt": row.prompt,
+        "is_refinement": bool(row.is_refinement),
+        "question_count": row.question_count or 0,
+        "engine_used": row.engine_used,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+@router.get("/history")
+def list_prompt_history(
+    limit: int = Query(default=30, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: Optional[AuthUser] = Depends(get_current_user_optional),
+):
+    if current_user is None:
+        return {"items": []}
+    rows = (
+        db.query(PromptHistory)
+        .filter(PromptHistory.user_id == current_user.id)
+        .order_by(PromptHistory.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return {"items": [_serialize_history_item(r) for r in rows]}
+
+
+@router.delete("/history/{entry_id}")
+def delete_prompt_history_item(
+    entry_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthUser = Depends(get_current_user),
+):
+    row = (
+        db.query(PromptHistory)
+        .filter(
+            PromptHistory.id == entry_id,
+            PromptHistory.user_id == current_user.id,
+        )
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="History entry not found")
+    db.delete(row)
+    db.commit()
+    return {"ok": True, "id": entry_id}
+
+
+@router.delete("/history")
+def clear_prompt_history(
+    db: Session = Depends(get_db),
+    current_user: AuthUser = Depends(get_current_user),
+):
+    deleted = (
+        db.query(PromptHistory)
+        .filter(PromptHistory.user_id == current_user.id)
+        .delete()
+    )
+    db.commit()
+    return {"ok": True, "deleted": deleted}

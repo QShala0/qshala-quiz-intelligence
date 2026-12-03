@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowUp, Check, Plus, RefreshCw, Sparkles, Trash2, Star, Volume2, Video, Pin } from 'lucide-react';
+import { ArrowUp, Check, History, Play, Plus, RefreshCw, Sparkles, Trash2, Star, Volume2, Video, Pin, X } from 'lucide-react';
 import { getApiBase, resolveMediaUrl } from '../../lib/api';
 import { HistoricalQuestion, SourceCatalog } from '../../lib/types';
 import BankPickerDrawer from '../../components/BankPickerDrawer';
@@ -85,6 +85,31 @@ type EngineStatus = {
   gemini_configured?: boolean;
 };
 
+type PromptHistoryItem = {
+  id: string;
+  prompt: string;
+  is_refinement: boolean;
+  question_count: number;
+  engine_used?: string | null;
+  created_at?: string | null;
+};
+
+function formatRelativeTime(iso?: string | null): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
 type Draft = {
   message: string;
   questions: DraftQ[];
@@ -159,6 +184,8 @@ export default function QuizzerHome() {
   const [isFocused, setIsFocused] = useState(false);
   const [showCelebration, setShowCelebration] = useState(false);
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
+  const [savedHistory, setSavedHistory] = useState<PromptHistoryItem[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   // Mascot celebration when draft completes
   const prevDraftRef = useRef<Draft | null>(null);
@@ -218,6 +245,32 @@ export default function QuizzerHome() {
       .catch(() => {});
   }
 
+  function refreshSavedHistory() {
+    apiFetch<{ items: PromptHistoryItem[] }>('/prompt-quiz/history?limit=30')
+      .then((res) => {
+        if (Array.isArray(res.items)) setSavedHistory(res.items);
+      })
+      .catch(() => {});
+  }
+
+  async function deleteHistoryItem(id: string) {
+    setSavedHistory((prev) => prev.filter((item) => item.id !== id));
+    try {
+      await apiFetch(`/prompt-quiz/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    } catch {
+      refreshSavedHistory();
+    }
+  }
+
+  async function clearSavedHistory() {
+    setSavedHistory([]);
+    try {
+      await apiFetch('/prompt-quiz/history', { method: 'DELETE' });
+    } catch {
+      refreshSavedHistory();
+    }
+  }
+
   useEffect(() => {
     apiFetch<{ starters: string[] }>('/prompt-quiz/starters')
       .then((d) => {
@@ -228,6 +281,7 @@ export default function QuizzerHome() {
       .catch(() => {});
     apiFetch<SourceCatalog>('/documents/sources').then(setSourceCatalog).catch(() => setSourceCatalog(null));
     refreshEngineStatus();
+    refreshSavedHistory();
   }, []);
 
   useEffect(() => {
@@ -291,6 +345,7 @@ export default function QuizzerHome() {
     } finally {
       setLoading(false);
       refreshEngineStatus();
+      refreshSavedHistory();
     }
   }
 
@@ -452,6 +507,7 @@ export default function QuizzerHome() {
     } finally {
       setLoading(false);
       refreshEngineStatus();
+      refreshSavedHistory();
     }
   }
 
@@ -598,6 +654,28 @@ export default function QuizzerHome() {
                 </span>
               );
             })()}
+            <button
+              type="button"
+              onClick={() => {
+                setHistoryOpen((v) => !v);
+                if (!historyOpen) refreshSavedHistory();
+              }}
+              aria-expanded={historyOpen}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-semibold transition ${
+                historyOpen
+                  ? 'border-slate-900 bg-slate-900 text-white'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100'
+              }`}
+              title="View your personal prompt history"
+            >
+              <History size={12} />
+              History
+              {savedHistory.length > 0 && (
+                <span className={`rounded-full px-1.5 py-0 text-[10px] font-bold ${historyOpen ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'}`}>
+                  {savedHistory.length}
+                </span>
+              )}
+            </button>
             <div className="ml-auto flex items-center gap-1.5">
               <VoiceInputButton
                 mode="prompt"
@@ -626,6 +704,117 @@ export default function QuizzerHome() {
             </div>
           </div>
         </div>
+
+        {historyOpen && (
+          <div className="mt-3 rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5 bg-slate-50/70">
+              <div className="flex items-center gap-2">
+                <History size={14} className="text-slate-600" />
+                <span className="text-xs font-semibold text-slate-800">Your Prompt History</span>
+                <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                  Private to your account
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {savedHistory.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={clearSavedHistory}
+                    className="text-[11px] font-semibold text-rose-600 hover:text-rose-700"
+                  >
+                    Clear all
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setHistoryOpen(false)}
+                  aria-label="Close prompt history"
+                  className="rounded-md p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-600"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+            {savedHistory.length === 0 ? (
+              <div className="px-4 py-6 text-center text-xs text-slate-500">
+                No prompts yet. Prompts you run here are saved privately to your account.
+              </div>
+            ) : (
+              <ul className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
+                {savedHistory.map((item) => (
+                  <li
+                    key={item.id}
+                    className="group flex items-center gap-3 px-4 py-2.5 hover:bg-slate-50/80 transition"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPrompt(item.prompt);
+                        setHistoryOpen(false);
+                        area.current?.focus();
+                      }}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <p className="truncate text-sm font-medium text-slate-800 group-hover:text-slate-950">
+                        {item.prompt}
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                        <span className="inline-flex items-center gap-1">
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              item.engine_used === 'local' ? 'bg-amber-500' : 'bg-emerald-500'
+                            }`}
+                          />
+                          {item.engine_used === 'local' ? 'Local' : 'Gemini'}
+                        </span>
+                        <span>•</span>
+                        <span>{item.question_count} Qs</span>
+                        {item.is_refinement && (
+                          <>
+                            <span>•</span>
+                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                              Refinement
+                            </span>
+                          </>
+                        )}
+                        {item.created_at && (
+                          <>
+                            <span>•</span>
+                            <span>{formatRelativeTime(item.created_at)}</span>
+                          </>
+                        )}
+                      </div>
+                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPrompt(item.prompt);
+                          setHistoryOpen(false);
+                          run(item.prompt);
+                        }}
+                        title="Run this prompt now"
+                        aria-label="Run prompt"
+                        className="rounded-lg p-1.5 text-slate-400 opacity-0 group-hover:opacity-100 hover:bg-slate-200/70 hover:text-slate-800 transition"
+                      >
+                        <Play size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteHistoryItem(item.id)}
+                        title="Remove from history"
+                        aria-label="Delete prompt history item"
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {!draft && !loading && (
           <ul className="mt-6 space-y-1.5 text-center">
