@@ -80,6 +80,11 @@ type BriefData = {
   include_example?: boolean;
 };
 
+type EngineStatus = {
+  gemini_breaker_open?: boolean;
+  gemini_configured?: boolean;
+};
+
 type Draft = {
   message: string;
   questions: DraftQ[];
@@ -153,6 +158,7 @@ export default function QuizzerHome() {
   const [bankOpen, setBankOpen] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const [showCelebration, setShowCelebration] = useState(false);
+  const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
 
   // Mascot celebration when draft completes
   const prevDraftRef = useRef<Draft | null>(null);
@@ -206,6 +212,12 @@ export default function QuizzerHome() {
 
   const area = useRef<HTMLTextAreaElement>(null);
 
+  function refreshEngineStatus() {
+    apiFetch<EngineStatus>('/prompt-quiz/metrics')
+      .then((m) => setEngineStatus(m))
+      .catch(() => {});
+  }
+
   useEffect(() => {
     apiFetch<{ starters: string[] }>('/prompt-quiz/starters')
       .then((d) => {
@@ -215,6 +227,7 @@ export default function QuizzerHome() {
       })
       .catch(() => {});
     apiFetch<SourceCatalog>('/documents/sources').then(setSourceCatalog).catch(() => setSourceCatalog(null));
+    refreshEngineStatus();
   }, []);
 
   useEffect(() => {
@@ -277,6 +290,7 @@ export default function QuizzerHome() {
       setError(e instanceof Error ? e.message : 'Something went wrong');
     } finally {
       setLoading(false);
+      refreshEngineStatus();
     }
   }
 
@@ -437,6 +451,7 @@ export default function QuizzerHome() {
       setError(e instanceof Error ? e.message : 'Refinement failed');
     } finally {
       setLoading(false);
+      refreshEngineStatus();
     }
   }
 
@@ -567,6 +582,22 @@ export default function QuizzerHome() {
                 placeholder={`All sources (${sourceCatalog.decks.length})`}
               />
             )}
+            {engineStatus && (() => {
+              const isLocal = Boolean(engineStatus.gemini_breaker_open) || engineStatus.gemini_configured === false;
+              return (
+                <span
+                  title={isLocal ? 'Gemini AI is currently unavailable — using local search & deterministic ranking' : 'Gemini AI is online for prompt understanding and curation'}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-semibold ${
+                    isLocal
+                      ? 'border-amber-200 bg-amber-50 text-amber-900'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  }`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${isLocal ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+                  {isLocal ? 'Local Search (Gemini down)' : 'Gemini AI'}
+                </span>
+              );
+            })()}
             <div className="ml-auto flex items-center gap-1.5">
               <VoiceInputButton
                 mode="prompt"
@@ -833,7 +864,35 @@ export default function QuizzerHome() {
             </div>
           )}
 
-          <p className="text-[15px] text-slate-600">{draft.message}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[15px] text-slate-600">{draft.message}</p>
+            {(() => {
+              const isFallback = draft.curator_status === 'fallback' || draft.brief?.source === 'regex';
+              const isCurated = draft.curator_status === 'curated' || (draft.brief?.source === 'gemini' && !isFallback);
+              return (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold shrink-0 ${
+                    isFallback
+                      ? 'border-amber-200 bg-amber-50 text-amber-900'
+                      : isCurated
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-slate-200 bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      isFallback ? 'bg-amber-500' : isCurated ? 'bg-emerald-500' : 'bg-slate-500'
+                    }`}
+                  />
+                  {isFallback
+                    ? 'Local Search (Gemini unavailable)'
+                    : isCurated
+                    ? 'Curated by Gemini AI'
+                    : 'Local Search'}
+                </span>
+              );
+            })()}
+          </div>
 
           {draft.curator_status === 'fallback' && qs.length > 0 && (
             <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-[12.5px] text-amber-900">

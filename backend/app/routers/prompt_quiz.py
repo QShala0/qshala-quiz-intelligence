@@ -162,7 +162,12 @@ def metrics():
         models = get_status()
     except Exception:
         models = None
-    return {**m.summary(), "gemini_breaker_open": not llm_breaker.allow(), "gemini_models": models}
+    return {
+        **m.summary(),
+        "gemini_breaker_open": not llm_breaker.allow(),
+        "gemini_configured": bool(settings.GEMINI_API_KEY),
+        "gemini_models": models,
+    }
 
 
 @router.get("/starters")

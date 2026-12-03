@@ -427,6 +427,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
     }
   };
 
+  const liveJobs = jobs.filter((j) => j.status === 'PENDING' || j.status === 'PROCESSING');
   const importedFiles = files.filter(
     (f) => f.sync_status === 'QUEUED' || f.sync_status === 'COMPLETED' || f.sync_status === 'FAILED'
   );
@@ -456,13 +457,14 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
         />
       )}
 
-      {/* Ingestion Jobs Queue Table */}
+      {/* Ingestion Jobs Queue Table — shown only while a live ingestion is active */}
+      {(liveJobs.length > 0 || Boolean(justCompletedJob)) && (
       <div ref={queueSectionRef} className="rounded-xl border border-slate-200/80 bg-white shadow-sm shadow-slate-100/50 overflow-hidden space-y-0">
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-blue-600" />
             <h3 className="text-[15px] font-bold text-slate-900">
-              Ingestion Queue ({jobs.length})
+              Ingestion Queue ({liveJobs.length})
             </h3>
           </div>
           <button
@@ -600,14 +602,14 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {jobs.length === 0 ? (
+              {liveJobs.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-slate-400">
-                    No ingestion jobs in queue.
+                    No active ingestion jobs.
                   </td>
                 </tr>
               ) : (
-                jobs.map((job) => (
+                liveJobs.map((job) => (
                   <tr key={job.id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="py-3 px-4 font-semibold text-slate-900">
                       <div className="flex items-center gap-1.5">
@@ -699,6 +701,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
           </table>
         </div>
       </div>
+      )}
 
       {/* SharePoint Files Tracked */}
       <div className="rounded-xl border border-slate-200/80 bg-white shadow-sm shadow-slate-100/50 overflow-hidden space-y-0">
