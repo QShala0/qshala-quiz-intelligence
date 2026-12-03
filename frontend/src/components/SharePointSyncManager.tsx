@@ -22,6 +22,9 @@ import SharePointImporter from '@/components/SharePointImporter';
 import { useToast } from '@/components/ui';
 import QT from '@/components/ui/QT';
 
+const SHAREPOINT_BATCH_MAX = 150;
+const TRANSFER_CHUNK_SIZE = 3;
+
 function getInitialModifiedFilter(): '30d' | '90d' | '1y' | 'older' | 'all' {
   if (typeof window === 'undefined') return '90d';
   try {
@@ -196,7 +199,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
       const activeModified = opts?.modified !== undefined ? opts.modified : drawerModifiedFilter;
 
       const res = await api.spNotImported({
-        limit: 200,
+        limit: SHAREPOINT_BATCH_MAX,
         offset,
         view: activeView,
         includePdf: activeIncludePdf,
@@ -208,7 +211,10 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
         setNotImportedData((prev) => (prev ? { ...res, files: [...prev.files, ...res.files] } : res));
         setSelectedIds((prev) => {
           const next = new Set(prev);
-          res.files.forEach((f) => next.add(f.id));
+          for (const f of res.files) {
+            if (next.size >= SHAREPOINT_BATCH_MAX) break;
+            next.add(f.id);
+          }
           return next;
         });
       } else {
@@ -317,8 +323,12 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
 
   const handleImportSelected = async () => {
     if (!notImportedData || selectedIds.size === 0 || importingDrawer) return;
-    const selectedFiles = notImportedData.files.filter((f) => selectedIds.has(f.id));
-    if (selectedFiles.length === 0) return;
+    const allSelected = notImportedData.files.filter((f) => selectedIds.has(f.id));
+    if (allSelected.length === 0) return;
+    const selectedFiles = allSelected.slice(0, SHAREPOINT_BATCH_MAX);
+    if (allSelected.length > SHAREPOINT_BATCH_MAX) {
+      toast.info(`${SHAREPOINT_BATCH_MAX} of ${allSelected.length} selected, import the rest in the next batch`);
+    }
 
     setImportingDrawer(true);
     const driveId = selectedFiles[0].drive_id;
@@ -332,19 +342,29 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
 
       let remaining = staged.selected;
       let queuedCount = 0;
+      let skippedCount = 0;
+      let failedCount = 0;
       setDrawerImportProgress({ total: staged.selected, remaining });
 
       while (remaining > 0) {
-        const step = await api.spTransferNext(staged.batch_id, 5);
+        const step = await api.spTransferNext(staged.batch_id, TRANSFER_CHUNK_SIZE);
         remaining = step.remaining;
         queuedCount += step.queued;
+        skippedCount += step.skipped_duplicate;
+        failedCount += step.failed;
         setDrawerImportProgress({ total: staged.selected, remaining });
         if (step.queued + step.skipped_duplicate + step.failed === 0) break;
       }
 
-      toast.success(`Import complete! Transferred ${staged.selected} files.`);
-      setDrawerOpen(false);
-      setSelectedIds(new Set());
+      if (failedCount > 0) {
+        toast.error(`Batch finished with ${failedCount} failure(s): ${queuedCount} queued, ${skippedCount} skipped.`);
+      } else if (remaining > 0) {
+        toast.info(`Transfer paused early: ${queuedCount} queued, ${remaining} remaining.`);
+      } else {
+        toast.success(`Import complete! ${queuedCount} queued${skippedCount > 0 ? `, ${skippedCount} duplicate(s) skipped` : ''}.`);
+        setDrawerOpen(false);
+        setSelectedIds(new Set());
+      }
       await handleLocalTransferComplete();
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Import failed');
@@ -1054,18 +1074,22 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
                           type="checkbox"
                           checked={
                             notImportedData.files.length > 0 &&
-                            selectedIds.size === notImportedData.files.length
+                            selectedIds.size === Math.min(notImportedData.files.length, SHAREPOINT_BATCH_MAX)
                           }
                           onChange={(e) => {
                             if (e.target.checked) {
-                              setSelectedIds(new Set(notImportedData.files.map((f) => f.id)));
+                              const capped = notImportedData.files.slice(0, SHAREPOINT_BATCH_MAX);
+                              if (notImportedData.files.length > SHAREPOINT_BATCH_MAX) {
+                                toast.info(`${SHAREPOINT_BATCH_MAX} of ${notImportedData.files.length} selected, import the rest in the next batch`);
+                              }
+                              setSelectedIds(new Set(capped.map((f) => f.id)));
                             } else {
                               setSelectedIds(new Set());
                             }
                           }}
                           className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                         />
-                        <span>Select all</span>
+                        <span>Select all (max {SHAREPOINT_BATCH_MAX})</span>
                       </label>
                       <span>{selectedIds.size} of {notImportedData.files.length} selected</span>
                     </div>
@@ -1080,6 +1104,10 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
                             type="checkbox"
                             checked={selectedIds.has(file.id)}
                             onChange={(e) => {
+                              if (e.target.checked && selectedIds.size >= SHAREPOINT_BATCH_MAX) {
+                                toast.info(`Maximum ${SHAREPOINT_BATCH_MAX} files per batch`);
+                                return;
+                              }
                               setSelectedIds((prev) => {
                                 const next = new Set(prev);
                                 if (e.target.checked) next.add(file.id);
