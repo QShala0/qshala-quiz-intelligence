@@ -163,7 +163,7 @@ class Settings(BaseSettings):
     SHAREPOINT_ROOT_FOLDERS: Optional[str] = None
     SHAREPOINT_PART_MB: int = 32
     SHAREPOINT_MAX_INFLIGHT: int = 4
-    SHAREPOINT_BATCH_MAX: int = 25
+    SHAREPOINT_BATCH_MAX: int = 150
     SHAREPOINT_ADMIN_PASSWORD: str = "qshala-admin"
     
     # AI Provider: 'gemini', 'openai', 'anthropic', or 'local'

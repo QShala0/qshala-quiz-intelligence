@@ -335,7 +335,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
       setDrawerImportProgress({ total: staged.selected, remaining });
 
       while (remaining > 0) {
-        const step = await api.spTransferNext(staged.batch_id, 25);
+        const step = await api.spTransferNext(staged.batch_id, 5);
         remaining = step.remaining;
         queuedCount += step.queued;
         setDrawerImportProgress({ total: staged.selected, remaining });

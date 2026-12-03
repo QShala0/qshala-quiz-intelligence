@@ -2,6 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+
+const SHAREPOINT_BATCH_MAX = 150;
+const TRANSFER_CHUNK_SIZE = 5;
 import {
   AlertTriangle,
   Check,
@@ -481,8 +484,8 @@ export default function SharePointImporter({
       if (next.has(p.id)) {
         next.delete(p.id);
       } else {
-        if (cur.size >= 25) {
-          toast.info('25 of N selected, send the rest in the next batch', { announce: true });
+        if (cur.size >= SHAREPOINT_BATCH_MAX) {
+          toast.info(`${SHAREPOINT_BATCH_MAX} of N selected, send the rest in the next batch`, { announce: true });
           return cur;
         }
         next.set(p.id, p);
@@ -495,7 +498,7 @@ export default function SharePointImporter({
   function selectAllNewInCurrentView() {
     if (!filteredFiles) return;
     const matching = filteredFiles.filter((f) => f.status === 'NEW' || f.status === 'CHANGED' || f.status === 'RETRY');
-    const capped = matching.slice(0, 25);
+    const capped = matching.slice(0, SHAREPOINT_BATCH_MAX);
     setPicked(() => {
       const next = new Map<string, Picked>();
       for (const f of capped) {
@@ -503,15 +506,15 @@ export default function SharePointImporter({
       }
       return next;
     });
-    if (matching.length > 25) {
-      toast.info(`25 of ${matching.length} selected, send the rest in the next batch`, { announce: true });
+    if (matching.length > SHAREPOINT_BATCH_MAX) {
+      toast.info(`${SHAREPOINT_BATCH_MAX} of ${matching.length} selected, send the rest in the next batch`, { announce: true });
     }
     setPlan(null);
   }
 
   function selectAllFiles() {
     if (!filteredFiles) return;
-    const capped = filteredFiles.slice(0, 25);
+    const capped = filteredFiles.slice(0, SHAREPOINT_BATCH_MAX);
     setPicked(() => {
       const next = new Map<string, Picked>();
       for (const f of capped) {
@@ -519,8 +522,8 @@ export default function SharePointImporter({
       }
       return next;
     });
-    if (filteredFiles.length > 25) {
-      toast.info(`25 of ${filteredFiles.length} selected, send the rest in the next batch`, { announce: true });
+    if (filteredFiles.length > SHAREPOINT_BATCH_MAX) {
+      toast.info(`${SHAREPOINT_BATCH_MAX} of ${filteredFiles.length} selected, send the rest in the next batch`, { announce: true });
     }
     setPlan(null);
   }
@@ -531,7 +534,7 @@ export default function SharePointImporter({
   }
 
   function selectionBody(items: Picked[]): SpSelection {
-    const cappedItems = items.slice(0, 25);
+    const cappedItems = items.slice(0, SHAREPOINT_BATCH_MAX);
     return {
       drive_id: driveId,
       items: cappedItems.map((i) => ({ id: i.id, kind: i.kind })),
@@ -609,7 +612,7 @@ export default function SharePointImporter({
       let totalQueued = 0;
       setProgress({ total, remaining });
       while (remaining > 0 && !cancelRef.current) {
-        const step = await api.spTransferNext(batchId, 25);
+        const step = await api.spTransferNext(batchId, TRANSFER_CHUNK_SIZE);
         remaining = step.remaining;
         totalQueued += step.queued;
         setProgress({ total, remaining });
@@ -653,9 +656,9 @@ export default function SharePointImporter({
   async function runImport(items: Picked[]) {
     setError('');
     setRunning(true);
-    const capped = items.slice(0, 25);
-    if (items.length > 25) {
-      toast.info(`25 of ${items.length} selected, send the rest in the next batch`, { announce: true });
+    const capped = items.slice(0, SHAREPOINT_BATCH_MAX);
+    if (items.length > SHAREPOINT_BATCH_MAX) {
+      toast.info(`${SHAREPOINT_BATCH_MAX} of ${items.length} selected, send the rest in the next batch`, { announce: true });
     }
     try {
       const staged = await api.spImport(selectionBody(capped));
@@ -1355,7 +1358,7 @@ export default function SharePointImporter({
 
             {plan.batch_capped && (
               <p className="text-[12.5px] text-amber-800 bg-amber-50 border border-amber-200 p-2.5 rounded-lg">
-                {plan.message || `25 of ${plan.to_import + (plan.leftover ?? 0)} selected, send the rest in the next batch`}
+                {plan.message || `${SHAREPOINT_BATCH_MAX} of ${plan.to_import + (plan.leftover ?? 0)} selected, send the rest in the next batch`}
               </p>
             )}
 
