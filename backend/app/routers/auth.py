@@ -5,11 +5,12 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
 from backend.app.database import get_db
-from backend.app.models.auth import AuthAudit, AuthTeam, AuthUser
+from backend.app.models.auth import AuthAudit, AuthSession, AuthTeam, AuthUser
 from backend.app.services.auth.audit import log_auth_audit
 from backend.app.services.auth.dependencies import (
     get_current_user,
@@ -99,7 +100,21 @@ def is_seeded_user(user: AuthUser) -> bool:
     return False
 
 
-def _serialize_user(user: AuthUser) -> Dict[str, Any]:
+def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _serialize_user(user: AuthUser, last_seen_at: Optional[datetime] = None) -> Dict[str, Any]:
+    last_login_utc = _as_utc(user.last_login_at)
+    last_seen_utc = _as_utc(last_seen_at)
+    effective_last_active = last_login_utc
+    if last_seen_utc and (effective_last_active is None or last_seen_utc > effective_last_active):
+        effective_last_active = last_seen_utc
+
     return {
         "id": user.id,
         "email": user.email,
@@ -113,7 +128,7 @@ def _serialize_user(user: AuthUser) -> Dict[str, Any]:
         "must_change_password": user.must_change_password,
         "failed_logins": user.failed_logins,
         "locked_until": user.locked_until.isoformat() if user.locked_until else None,
-        "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+        "last_login_at": effective_last_active.isoformat() if effective_last_active else None,
         "created_at": user.created_at.isoformat() if user.created_at else None,
         "created_by": user.created_by,
         "is_seeded": is_seeded_user(user),
@@ -551,7 +566,17 @@ def list_users(
         .limit(limit)
         .all()
     )
-    serialized = [_serialize_user(u) for u in users]
+    user_ids = [u.id for u in users]
+    last_seen_by_user: Dict[str, datetime] = {}
+    if user_ids:
+        rows = (
+            db.query(AuthSession.user_id, func.max(AuthSession.last_seen_at))
+            .filter(AuthSession.user_id.in_(user_ids))
+            .group_by(AuthSession.user_id)
+            .all()
+        )
+        last_seen_by_user = {uid: ts for uid, ts in rows if ts is not None}
+    serialized = [_serialize_user(u, last_seen_at=last_seen_by_user.get(u.id)) for u in users]
     return {
         "items": serialized,
         "users": serialized,
