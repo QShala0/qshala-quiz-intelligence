@@ -711,9 +711,6 @@ export default function QuizzerHome() {
               <div className="flex items-center gap-2">
                 <History size={14} className="text-slate-600" />
                 <span className="text-xs font-semibold text-slate-800">Your Prompt History</span>
-                <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] font-medium text-slate-600">
-                  Private to your account
-                </span>
               </div>
               <div className="flex items-center gap-2">
                 {savedHistory.length > 0 && (
