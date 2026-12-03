@@ -40,7 +40,7 @@ MAX_DEPTH = int(os.getenv("SHAREPOINT_MAX_DEPTH", "8"))
 WALK_CONCURRENCY = max(1, int(os.getenv("SHAREPOINT_WALK_CONCURRENCY", "8")))   # folders listed at the same time
 MAX_FILE_BYTES = int(float(os.getenv("SHAREPOINT_MAX_FILE_MB", "1024")) * 1024 * 1024)
 SHAREPOINT_MAX_INFLIGHT = int(os.getenv("SHAREPOINT_MAX_INFLIGHT", getattr(settings, "SHAREPOINT_MAX_INFLIGHT", 4)))
-SHAREPOINT_BATCH_MAX = int(os.getenv("SHAREPOINT_BATCH_MAX", getattr(settings, "SHAREPOINT_BATCH_MAX", 25)))
+SHAREPOINT_BATCH_MAX = int(os.getenv("SHAREPOINT_BATCH_MAX", getattr(settings, "SHAREPOINT_BATCH_MAX", 150)))
 
 class _LoopBoundSemaphore:
     """Module-level semaphore proxy ensuring each asyncio event loop gets its own Semaphore instance,
@@ -420,7 +420,7 @@ async def collect_candidates(client, sel: Selection, db: Optional[Session] = Non
 
 
 def _summarise(cands: List[Dict[str, Any]], sel: Selection, truncated: bool) -> Dict[str, Any]:
-    batch_max = int(os.getenv("SHAREPOINT_BATCH_MAX", getattr(settings, "SHAREPOINT_BATCH_MAX", 25)))
+    batch_max = int(os.getenv("SHAREPOINT_BATCH_MAX", getattr(settings, "SHAREPOINT_BATCH_MAX", 150)))
     counts: Dict[str, int] = {}
     for c in cands:
         counts[c["status"]] = counts.get(c["status"], 0) + 1
@@ -460,7 +460,7 @@ async def stage_import(
     importer_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Mark the wanted files SELECTED under one new batch id. Downloads nothing."""
-    batch_max = int(os.getenv("SHAREPOINT_BATCH_MAX", getattr(settings, "SHAREPOINT_BATCH_MAX", 25)))
+    batch_max = int(os.getenv("SHAREPOINT_BATCH_MAX", getattr(settings, "SHAREPOINT_BATCH_MAX", 150)))
     got = await collect_candidates(client, sel, db=db)
     cands = got["candidates"]
     classify(db, cands)
@@ -577,7 +577,7 @@ async def transfer_next(
     fallback_user_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Transfer up to `limit` SELECTED files concurrently (bounded by SHAREPOINT_MAX_INFLIGHT). Safe to call from several tabs at once."""
-    batch_max = int(os.getenv("SHAREPOINT_BATCH_MAX", getattr(settings, "SHAREPOINT_BATCH_MAX", 25)))
+    batch_max = int(os.getenv("SHAREPOINT_BATCH_MAX", getattr(settings, "SHAREPOINT_BATCH_MAX", 150)))
     limit = max(1, min(int(limit), batch_max))
     now = datetime.now(timezone.utc)
     # a worker that died mid-download leaves TRANSFERRING behind; give those files back
