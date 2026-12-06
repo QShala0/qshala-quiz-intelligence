@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { api } from '../api';
+import { api, getApiBase } from '../api';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -36,5 +36,18 @@ describe('api error handling', () => {
       api.exportQuizDirect({ id: 'q1', title: 't', questions: [] } as never, 'pptx'),
     ).rejects.toThrow(/Export request failed/);
     expect(spy.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
+  });
+
+  it('uses same-origin /api/v1 on custom domains even when NEXT_PUBLIC_API_URL is set', () => {
+    const prevUrl = process.env.NEXT_PUBLIC_API_URL;
+    process.env.NEXT_PUBLIC_API_URL = 'https://qshala-quiz-intelligence-theta.vercel.app/api/v1';
+    vi.stubGlobal('window', { location: { hostname: 'library.qshala.com' } });
+    try {
+      expect(getApiBase()).toBe('/api/v1');
+    } finally {
+      vi.unstubAllGlobals();
+      if (prevUrl === undefined) delete process.env.NEXT_PUBLIC_API_URL;
+      else process.env.NEXT_PUBLIC_API_URL = prevUrl;
+    }
   });
 });

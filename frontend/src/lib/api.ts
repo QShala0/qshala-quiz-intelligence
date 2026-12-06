@@ -125,10 +125,11 @@ const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<
 };
 
 export function getApiBase(): string {
-  // In the browser on Vercel deployments, always use the colocated Vercel backend at /api/v1
-  // via Vercel rewrites, avoiding stale external backends unless explicitly forced.
+  // In the browser on any deployed host (Vercel *.vercel.app or custom domain like library.qshala.com),
+  // always use same-origin /api/v1 via Next.js rewrites so session cookies and CORS work cleanly.
   if (typeof window !== 'undefined') {
-    if (window.location.hostname.includes('vercel.app')) {
+    const host = window.location.hostname;
+    if (host !== 'localhost' && host !== '127.0.0.1') {
       return '/api/v1';
     }
   }
