@@ -5,16 +5,18 @@ import {
   HardDrive,
   Layers,
   Shield,
+  Receipt,
 } from 'lucide-react';
 import { getApiBase } from '@/lib/api';
 import { useIsAdmin } from '@/context/AuthContext';
 import CustomTemplateManager from '@/components/CustomTemplateManager';
 import AccessTab from '@/components/settings/AccessTab';
 import CostPanel from '@/components/CostPanel';
+import CostsLedger from '@/components/CostsLedger';
 
 export default function SettingsPage() {
   const isAdmin = useIsAdmin();
-  const [activeTab, setActiveTab] = useState<'platform' | 'templates' | 'access'>('platform');
+  const [activeTab, setActiveTab] = useState<'platform' | 'templates' | 'access' | 'costing'>('platform');
   const [serverOnline, setServerOnline] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -77,6 +79,21 @@ export default function SettingsPage() {
               <span>Access & Team</span>
             </button>
           )}
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('costing')}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-[13px] font-semibold transition-all cursor-pointer ${
+                activeTab === 'costing'
+                  ? 'bg-[#1E222D] text-[#FFFCF5] shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Receipt className="h-3.5 w-3.5" />
+              <span>Costing</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -114,10 +131,16 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          {isAdmin && <CostPanel />}
         </div>
       ) : activeTab === 'templates' ? (
         <CustomTemplateManager />
+      ) : activeTab === 'costing' ? (
+        isAdmin ? (
+          <div className="space-y-8">
+            <CostPanel />
+            <CostsLedger embedded />
+          </div>
+        ) : null
       ) : (
         <AccessTab />
       )}
