@@ -27,6 +27,7 @@ class SharePointFile(Base):
     etag = Column(String(100), nullable=True)
     c_tag = Column(String(100), nullable=True)
     file_size_bytes = Column(BigInteger, default=0)
+    sp_created_at = Column(DateTime(timezone=True), nullable=True)
     last_modified_date_time = Column(DateTime(timezone=True), nullable=True)
     blob_url = Column(Text, nullable=True)
     # DISCOVERED (delta sync), SELECTED (chosen in the importer, waiting for transfer), TRANSFERRING, QUEUED (job created),

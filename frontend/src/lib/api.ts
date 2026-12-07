@@ -1045,6 +1045,13 @@ export const api = {
     return handleResponse<RequeueResponse>(res);
   },
 
+  backfillSharePointCreatedDates: async (): Promise<{ updated: number; remaining: number }> => {
+    const res = await fetch(`${getApiBase()}/sharepoint/files/backfill-created`, {
+      method: 'POST',
+    });
+    return handleResponse<{ updated: number; remaining: number }>(res);
+  },
+
   getJobs: async (status?: string, sourceType?: string): Promise<{ total: number; jobs: IngestionJobItem[] }> => {
     const params = new URLSearchParams();
     if (status) params.set('status', status);

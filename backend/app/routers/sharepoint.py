@@ -122,6 +122,7 @@ def list_sharepoint_files(
                 "name": f.name,
                 "web_url": f.web_url,
                 "file_size_bytes": f.file_size_bytes,
+                "sp_created_at": f.sp_created_at.isoformat() if f.sp_created_at else None,
                 "last_modified_date_time": f.last_modified_date_time.isoformat() if f.last_modified_date_time else None,
                 "imported_at": (f.updated_at or f.selected_at or f.created_at).isoformat() if (f.updated_at or f.selected_at or f.created_at) else None,
                 "blob_url": f.blob_url,
@@ -131,6 +132,65 @@ def list_sharepoint_files(
             for f in items
         ]
     }
+
+
+@router.post("/files/backfill-created")
+async def backfill_sharepoint_created_dates(
+    limit: int = Query(100, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    """Fetch SharePoint createdDateTime from Graph API for existing rows missing sp_created_at."""
+    import asyncio
+
+    rows = (
+        db.query(SharePointFile)
+        .filter(
+            SharePointFile.sp_created_at.is_(None),
+            SharePointFile.sync_status.in_(["QUEUED", "TRANSFERRING", "COMPLETED", "FAILED"]),
+        )
+        .limit(limit)
+        .all()
+    )
+    if not rows:
+        return {"updated": 0, "remaining": 0}
+
+    client = get_sharepoint_client()
+    if not getattr(client, "is_configured", False):
+        return {"updated": 0, "remaining": len(rows)}
+
+    sync_state = db.query(SharePointSyncState).first()
+    default_drive = getattr(settings, "SHAREPOINT_DRIVE_ID", None) or (sync_state.drive_id if sync_state else None)
+    sem = asyncio.Semaphore(8)
+
+    async def _fetch_one(row: SharePointFile):
+        d_id = row.drive_id or default_drive
+        if not d_id:
+            return row, None
+        async with sem:
+            try:
+                item = await client.get_item(d_id, row.id)
+                return row, importer._parse_dt(item.get("createdDateTime"))
+            except Exception:
+                return row, None
+
+    results = await asyncio.gather(*(_fetch_one(r) for r in rows))
+    updated = 0
+    for row, dt in results:
+        if dt is not None:
+            row.sp_created_at = dt
+            updated += 1
+    if updated:
+        db.commit()
+
+    remaining = (
+        db.query(SharePointFile)
+        .filter(
+            SharePointFile.sp_created_at.is_(None),
+            SharePointFile.sync_status.in_(["QUEUED", "TRANSFERRING", "COMPLETED", "FAILED"]),
+        )
+        .count()
+    )
+    return {"updated": updated, "remaining": remaining}
 
 @router.post("/files/{file_id}/re-queue")
 def requeue_sharepoint_file(

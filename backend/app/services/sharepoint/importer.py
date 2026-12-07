@@ -257,7 +257,9 @@ def candidate_from_item(item: Dict[str, Any], drive_id: str) -> Dict[str, Any]:
     f = item.get("file") or {}
     return {
         "id": item["id"], "name": item.get("name") or "", "size": int(item.get("size") or 0),
-        "etag": item.get("eTag"), "c_tag": item.get("cTag"), "modified": _parse_dt(item.get("lastModifiedDateTime")),
+        "etag": item.get("eTag"), "c_tag": item.get("cTag"),
+        "sp_created_at": _parse_dt(item.get("createdDateTime")),
+        "modified": _parse_dt(item.get("lastModifiedDateTime")),
         "web_url": item.get("webUrl"), "folder_path": _folder_path(item), "drive_id": drive_id,
         "quick_xor": (f.get("hashes") or {}).get("quickXorHash"),
     }
@@ -480,6 +482,8 @@ async def stage_import(
         row.etag = c["etag"]
         row.c_tag = c["c_tag"]
         row.file_size_bytes = c["size"]
+        if c.get("sp_created_at") is not None:
+            row.sp_created_at = c["sp_created_at"]
         row.last_modified_date_time = c["modified"]
         row.drive_id = c["drive_id"]
         row.folder_path = c["folder_path"]

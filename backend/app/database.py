@@ -348,6 +348,7 @@ def _expected_extra_columns(eng_is_postgres: bool) -> dict[str, list[tuple[str, 
             ("cached_tokens", "INTEGER"),
         ],
         "sharepoint_files": [
+            ("sp_created_at", "TIMESTAMP WITH TIME ZONE" if eng_is_postgres else "DATETIME"),
             ("drive_id", "VARCHAR(255)"),
             ("folder_path", "TEXT"),
             ("quick_xor_hash", "VARCHAR(128)"),

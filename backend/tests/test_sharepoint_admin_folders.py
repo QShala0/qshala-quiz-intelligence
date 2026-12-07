@@ -434,3 +434,50 @@ def test_browse_auto_paginates_large_folders(api_client, db_session, monkeypatch
         "Zonal Finals",
     ]
     assert browse_data["next_url"] is None
+
+
+def test_sharepoint_file_created_date_and_backfill(api_client, db_session, monkeypatch):
+    """candidate_from_item captures createdDateTime and /files/backfill-created populates existing rows."""
+    from backend.app.models.sharepoint import SharePointFile
+
+    cand = importer.candidate_from_item(
+        {
+            "id": "sp_item_1",
+            "name": "Sample.pptx",
+            "size": 1024,
+            "createdDateTime": "2023-08-15T10:30:00Z",
+            "lastModifiedDateTime": "2024-01-10T12:00:00Z",
+        },
+        "D",
+    )
+    assert cand["sp_created_at"] is not None
+    assert cand["sp_created_at"].year == 2023
+
+    row = SharePointFile(
+        id="sp_item_legacy",
+        name="Legacy.pptx",
+        drive_id="D",
+        file_size_bytes=2048,
+        sync_status="COMPLETED",
+        sp_created_at=None,
+    )
+    db_session.add(row)
+    db_session.commit()
+
+    class _CreatedClient:
+        is_configured = True
+
+        async def get_item(self, drive_id, item_id):
+            return {"id": item_id, "createdDateTime": "2022-05-01T08:00:00Z"}
+
+    monkeypatch.setattr("backend.app.routers.sharepoint.get_sharepoint_client", lambda: _CreatedClient())
+
+    bf_res = api_client.post("/api/v1/sharepoint/files/backfill-created")
+    assert bf_res.status_code == 200
+    assert bf_res.json()["updated"] == 1
+    assert bf_res.json()["remaining"] == 0
+
+    files_res = api_client.get("/api/v1/sharepoint/files?imported_only=true")
+    assert files_res.status_code == 200
+    f_row = next(f for f in files_res.json()["files"] if f["id"] == "sp_item_legacy")
+    assert f_row["sp_created_at"].startswith("2022-05-01T08:00:00")

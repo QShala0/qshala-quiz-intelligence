@@ -142,7 +142,7 @@ class SharePointClient:
                 await client.aclose()
 
     # ------------------------------------------------------------------ browsing + resilient reads
-    _SELECT = "id,name,size,eTag,cTag,file,folder,lastModifiedDateTime,webUrl,parentReference"
+    _SELECT = "id,name,size,eTag,cTag,file,folder,createdDateTime,lastModifiedDateTime,webUrl,parentReference"
 
     async def _sleep(self, seconds: float) -> None:
         await asyncio.sleep(seconds)
@@ -457,6 +457,13 @@ class SharePointClient:
                     etag = item.get("eTag")
                     c_tag = item.get("cTag")
                     size = item.get("size", 0)
+                    created_str = item.get("createdDateTime")
+                    created_dt = None
+                    if created_str:
+                        try:
+                            created_dt = datetime.fromisoformat(created_str.replace("Z", "+00:00"))
+                        except Exception:
+                            created_dt = None
                     mod_str = item.get("lastModifiedDateTime")
                     mod_dt = None
                     if mod_str:
@@ -477,6 +484,7 @@ class SharePointClient:
                             etag=etag,
                             c_tag=c_tag,
                             file_size_bytes=size,
+                            sp_created_at=created_dt,
                             last_modified_date_time=mod_dt,
                             sync_status="DISCOVERED"
                         )
@@ -488,6 +496,8 @@ class SharePointClient:
                         sp_file.etag = etag
                         sp_file.c_tag = c_tag
                         sp_file.file_size_bytes = size
+                        if created_dt is not None:
+                            sp_file.sp_created_at = created_dt
                         sp_file.last_modified_date_time = mod_dt
                         sp_file.sync_status = "DISCOVERED"
                         sp_file.error_message = None

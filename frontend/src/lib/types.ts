@@ -267,6 +267,7 @@ export interface SharePointFileItem {
   name: string;
   web_url?: string | null;
   file_size_bytes: number;
+  sp_created_at?: string | null;
   last_modified_date_time?: string | null;
   imported_at?: string | null;
   blob_url?: string | null;

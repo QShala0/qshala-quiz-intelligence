@@ -94,6 +94,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
   // Live per-document stage progress & QT mascot state for SharePoint queue
   const [activeDocStatuses, setActiveDocStatuses] = useState<Record<string, IngestionStatus>>({});
   const prevProcessingJobRef = useRef<{ id: string; filename: string; document_id?: string | null } | null>(null);
+  const createdBackfillDoneRef = useRef(false);
   const [justCompletedJob, setJustCompletedJob] = useState<{ id: string; filename: string; slides?: number; questions?: number } | null>(null);
   const [cancellingJobDocId, setCancellingJobDocId] = useState<string | null>(null);
 
@@ -107,6 +108,18 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
       setSyncStatus(sStatus);
       setFiles(sFiles);
       setJobs(sJobs);
+
+      if (!createdBackfillDoneRef.current && sFiles.some((f) => !f.sp_created_at)) {
+        createdBackfillDoneRef.current = true;
+        void api
+          .backfillSharePointCreatedDates()
+          .then((res) => {
+            if (res.updated > 0) {
+              return api.listSharePointFiles(undefined, { limit: 100, importedOnly: true }).then((r) => setFiles(r.files));
+            }
+          })
+          .catch(() => {});
+      }
 
       const activeDocs = sJobs
         .filter((j) => (j.status === 'PROCESSING' || j.status === 'PENDING' || j.status === 'CANCELLING') && j.document_id)
@@ -740,6 +753,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
               <tr className="border-b border-slate-100 bg-slate-50/60 font-semibold text-[12px] uppercase tracking-wider text-slate-600">
                 <th className="py-3 px-4">Filename</th>
                 <th className="py-3 px-4">Size</th>
+                <th className="py-3 px-4" title="Date file was created in SharePoint">Created</th>
                 <th className="py-3 px-4">Imported</th>
                 <th className="py-3 px-4">Sync Status</th>
                 <th className="py-3 px-4">File link</th>
@@ -749,7 +763,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
             <tbody className="divide-y divide-slate-100">
               {importedFiles.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-400">
+                  <td colSpan={7} className="py-8 text-center text-slate-400">
                     No SharePoint import history yet.
                   </td>
                 </tr>
@@ -761,6 +775,11 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
                     </td>
                     <td className="py-3 px-4 text-slate-600">
                       {(file.file_size_bytes / (1024 * 1024)).toFixed(1)} MB
+                    </td>
+                    <td className="py-3 px-4 text-slate-500 text-[12px] whitespace-nowrap">
+                      {file.sp_created_at
+                        ? new Date(file.sp_created_at).toLocaleDateString()
+                        : '-'}
                     </td>
                     <td className="py-3 px-4 text-slate-500 text-[12px] whitespace-nowrap">
                       {file.imported_at
