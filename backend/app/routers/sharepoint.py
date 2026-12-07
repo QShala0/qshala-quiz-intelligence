@@ -141,13 +141,21 @@ async def backfill_sharepoint_created_dates(
 ):
     """Fetch SharePoint createdDateTime from Graph API for existing rows missing sp_created_at."""
     import asyncio
+    from sqlalchemy import func as sqla_func
 
+    timeline_col = sqla_func.coalesce(
+        SharePointFile.updated_at,
+        SharePointFile.selected_at,
+        SharePointFile.created_at,
+        SharePointFile.last_modified_date_time,
+    )
     rows = (
         db.query(SharePointFile)
         .filter(
             SharePointFile.sp_created_at.is_(None),
             SharePointFile.sync_status.in_(["QUEUED", "TRANSFERRING", "COMPLETED", "FAILED"]),
         )
+        .order_by(timeline_col.desc().nullslast())
         .limit(limit)
         .all()
     )
@@ -159,7 +167,19 @@ async def backfill_sharepoint_created_dates(
         return {"updated": 0, "remaining": len(rows)}
 
     sync_state = db.query(SharePointSyncState).first()
-    default_drive = getattr(settings, "SHAREPOINT_DRIVE_ID", None) or (sync_state.drive_id if sync_state else None)
+    allowed_row = db.query(SharePointAllowedFolder).filter(SharePointAllowedFolder.is_active == True).first()
+    default_drive = (
+        getattr(settings, "SHAREPOINT_DRIVE_ID", None)
+        or (sync_state.drive_id if sync_state else None)
+        or (allowed_row.drive_id if allowed_row else None)
+    )
+    if not default_drive:
+        try:
+            drives = await client.list_drives()
+            if drives:
+                default_drive = drives[0].get("id")
+        except Exception:
+            pass
     sem = asyncio.Semaphore(8)
 
     async def _fetch_one(row: SharePointFile):
