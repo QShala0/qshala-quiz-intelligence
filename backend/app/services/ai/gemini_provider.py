@@ -275,6 +275,7 @@ class GeminiLLMProvider(LLMProvider):
                 logger.error(f"[GeminiLLMProvider] API error ({resp.status_code}): {resp.text}")
             resp.raise_for_status()
             data = resp.json()
+            record_usage("generate_text", _usage_from_response(data), model=self.model)
             return self._extract_text(data)
 
     async def generate_json(self, prompt: str, system_instruction: Optional[str] = None) -> Dict[str, Any]:
@@ -642,9 +643,6 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
                             results.append(await self._embed_one_or_none(t))
                     else:
                         data_obj = resp.json()
-                        um = data_obj.get("usageMetadata") or {}
-                        chunk_tokens = um.get("promptTokenCount") or sum(max(1, len(t) // 4) for t in chunk)
-                        record_usage("embedding", {"in": chunk_tokens, "calls": len(chunk)}, model=self.model)
                         if len(data := data_obj.get("embeddings", [])) != len(chunk):
                             # batchEmbedContents returned a different count than requested -- can't
                             # safely zip results back to texts by position, so re-fetch this whole
@@ -656,6 +654,9 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
                             for t in chunk:
                                 results.append(await self._embed_one_or_none(t))
                         else:
+                            um = data_obj.get("usageMetadata") or {}
+                            chunk_tokens = um.get("promptTokenCount") or sum(max(1, len(t) // 4) for t in chunk)
+                            record_usage("embedding", {"in": chunk_tokens, "calls": len(chunk)}, model=self.model)
                             for t, e in zip(chunk, data):
                                 try:
                                     values = self._coerce_dim(e["values"], t)

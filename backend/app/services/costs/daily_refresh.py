@@ -374,6 +374,18 @@ def run_daily_refresh(
     # 3. Price Watch
     price_info = check_gemini_price_changes(client=client)
 
+    # 4. BigQuery Gemini Billed Sync (fail-safe)
+    if not dry_run:
+        try:
+            from backend.app.services.costs.bigquery_reconciliation import sync_gemini_billed_events
+            sync_gemini_billed_events(
+                start_date=target_d - timedelta(days=14),
+                end_date=target_d,
+                fx_rate=rate,
+            )
+        except Exception as e:
+            logger.debug("BigQuery Gemini billed sync skipped: %s", e)
+
     summary = {
         "status": "ok",
         "date": date_str,

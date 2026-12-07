@@ -97,3 +97,46 @@ def test_invoice_rejects_compute_engine_or_project_wide_note():
         assert "platform-only" in res.json()["detail"].lower()
     finally:
         app.dependency_overrides.pop(require_admin, None)
+
+
+def test_gemini_daily_and_model_reconciliation_and_headline_preference():
+    """Reconciliation returns daily and per-model Gemini gaps; simple/summary prefer billed for exported days."""
+    from backend.app.services.costs.aggregation import get_simple_costs, invalidate_costs_cache
+    from backend.app.services.costs.bigquery_reconciliation import sync_gemini_billed_events
+
+    sku_rows = [
+        {"day": "2026-12-01", "sku": "Generate content output token count gemini 3.5 flash lite text", "net_cost": 47.85},
+        {"day": "2026-12-01", "sku": "Generate content input token count gemini 3.5 flash lite text", "net_cost": 12.15},
+    ]
+    mixed_rows = [
+        {"project_id": "gen-lang-client-0400538372", "service": "Gemini API", "currency": "INR", "gross_cost": 60.0, "net_cost": 60.0, "min_day": "2026-12-01", "max_day": "2026-12-02"},
+    ]
+
+    # Day 1 (exported): measured=50.0, billed=60.0. Day 2 (not yet exported): measured=10.0
+    record_event(
+        category="gemini", operation="ingest_tagging", model="gemini-3.5-flash-lite",
+        cost_usd=0.5, cost_inr=50.0, period="2026-12",
+        occurred_at=datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc), dedupe_key="test-gem-d1",
+    )
+    record_event(
+        category="gemini", operation="quiz_curator", model="gemini-3.5-flash-lite",
+        cost_usd=0.1, cost_inr=10.0, period="2026-12",
+        occurred_at=datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc), dedupe_key="test-gem-d2",
+    )
+    sync_gemini_billed_events(gemini_sku_rows=sku_rows)
+
+    db = SessionLocal()
+    try:
+        rec = reconcile_platform_costs(db, start_date=date(2026, 12, 1), end_date=date(2026, 12, 2), billing_rows=mixed_rows, gemini_sku_rows=sku_rows)
+        assert len(rec["gemini_daily"]) == 2
+        d1 = next(x for x in rec["gemini_daily"] if x["day"] == "2026-12-01")
+        assert d1["billed_net_inr"] == 60.0
+        assert d1["metered_inr"] >= 50.0
+        assert any(m["model"] == "gemini-3.5-flash-lite" for m in rec["gemini_by_model"])
+
+        invalidate_costs_cache()
+        simple = get_simple_costs(db, period="2026-12")
+        # Exported Dec 1 uses 60.0 (not 50.0) + unexported Dec 2 uses 10.0 = 70.0
+        assert abs(simple["gemini"] - 70.0) < 0.01
+    finally:
+        db.close()

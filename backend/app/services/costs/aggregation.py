@@ -125,7 +125,7 @@ def get_simple_costs(db: Session, period: Optional[str] = None) -> Dict[str, Any
         )
         .filter(
             CostEvent.period == current_period,
-            CostEvent.operation != "invoice",
+            CostEvent.operation.notin_(("invoice", "bigquery_billing")),
         )
         .group_by(CostEvent.category)
     )
@@ -175,6 +175,35 @@ def get_simple_costs(db: Session, period: Optional[str] = None) -> Dict[str, Any
         else:
             bucket_sums["other"] += val
             bucket_approx["other"] = bucket_approx["other"] or is_approx
+
+    # Prefer BigQuery billed Gemini figure for exported days; measured only for non-exported days
+    bq_gem_rows = (
+        db.query(CostEvent.occurred_at, CostEvent.cost_inr)
+        .filter(
+            CostEvent.period == current_period,
+            CostEvent.category == "gemini",
+            CostEvent.operation == "bigquery_billing",
+        )
+        .all()
+    )
+    if bq_gem_rows and "gemini" not in invoices_by_cat:
+        bq_by_day = {r.occurred_at.strftime("%Y-%m-%d"): float(r.cost_inr or 0.0) for r in bq_gem_rows if r.occurred_at}
+        gem_measured_rows = (
+            db.query(CostEvent.occurred_at, CostEvent.cost_inr)
+            .filter(
+                CostEvent.period == current_period,
+                CostEvent.category == "gemini",
+                CostEvent.operation.notin_(("invoice", "bigquery_billing")),
+            )
+            .all()
+        )
+        unexported_measured = sum(
+            float(r.cost_inr or 0.0)
+            for r in gem_measured_rows
+            if not r.occurred_at or r.occurred_at.strftime("%Y-%m-%d") not in bq_by_day
+        )
+        bucket_sums["gemini"] = round(sum(bq_by_day.values()) + unexported_measured, 2)
+        bucket_approx["gemini"] = False
 
     # Apply invoice resolution
     neon_plan_minimum_inr = 0.0
@@ -273,7 +302,7 @@ def get_summary_costs(db: Session) -> Dict[str, Any]:
             func.sum(CostEvent.cost_inr).label("sum_inr"),
             func.sum(CostEvent.cost_usd).label("sum_usd"),
         )
-        .filter(CostEvent.operation != "invoice")
+        .filter(CostEvent.operation.notin_(("invoice", "bigquery_billing")))
         .group_by(CostEvent.period, CostEvent.category, CostEvent.operation, CostEvent.source)
         .all()
     )
@@ -373,6 +402,33 @@ def get_summary_costs(db: Session) -> Dict[str, Any]:
         for c in all_categories:
             m = measured_by_period_cat.get((p, c), 0.0)
             b = invoices.get((p, c), 0.0)
+            if c == "gemini" and b == 0.0:
+                bq_gem = (
+                    db.query(CostEvent.occurred_at, CostEvent.cost_inr)
+                    .filter(
+                        CostEvent.period == p,
+                        CostEvent.category == "gemini",
+                        CostEvent.operation == "bigquery_billing",
+                    )
+                    .all()
+                )
+                if bq_gem:
+                    bq_days = {r.occurred_at.strftime("%Y-%m-%d"): float(r.cost_inr or 0.0) for r in bq_gem if r.occurred_at}
+                    unexp = (
+                        db.query(CostEvent.occurred_at, CostEvent.cost_inr)
+                        .filter(
+                            CostEvent.period == p,
+                            CostEvent.category == "gemini",
+                            CostEvent.operation.notin_(("invoice", "bigquery_billing")),
+                        )
+                        .all()
+                    )
+                    unexp_sum = sum(
+                        float(r.cost_inr or 0.0)
+                        for r in unexp
+                        if not r.occurred_at or r.occurred_at.strftime("%Y-%m-%d") not in bq_days
+                    )
+                    m = round(sum(bq_days.values()) + unexp_sum, 2)
             if m == 0.0 and b == 0.0:
                 continue
             if c == "neon" and b == 0.0 and m > 0.0:
@@ -494,7 +550,7 @@ def get_timeline_costs(db: Session, granularity: str = "month") -> List[Dict[str
             func.sum(CostEvent.cost_inr).label("inr"),
             func.sum(CostEvent.cost_usd).label("usd"),
         )
-        .filter(CostEvent.operation != "invoice")
+        .filter(CostEvent.operation.notin_(("invoice", "bigquery_billing")))
         .group_by(CostEvent.period, CostEvent.category)
         .order_by(CostEvent.period.asc())
         .all()

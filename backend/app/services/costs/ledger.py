@@ -411,5 +411,9 @@ def flush_unattributed() -> None:
         )
 
 
+import atexit
+atexit.register(flush_unattributed)
+
+
 # Ensure un-flushed unattributed calls are written at process shutdown
 atexit.register(flush_unattributed)
