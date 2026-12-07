@@ -1300,50 +1300,59 @@ export default function QuizzerHome() {
                       </div>
                     )}
                     {(() => {
+                      const topicTag = q.subtopic_l2 || q.topic_l1;
                       const sourceMeta = [
-                        q.subtopic_l2 || q.topic_l1,
                         q.document_title,
                         q.difficulty !== 'Unrated' ? q.difficulty : null,
                       ]
                         .filter(Boolean)
                         .join(' · ');
                       const showAsked = Boolean(q.occurrence_count && q.occurrence_count > 1);
-                      const hasTags = showAsked || Boolean(q.is_varsity) || Boolean(q.round_stage) || Boolean(q.star_marked) || Boolean(q.play_mode && q.play_mode !== 'DIRECTED') || Boolean(q.source_year);
+                      const hasTags = showAsked || Boolean(q.is_varsity) || Boolean(q.round_stage) || Boolean(q.star_marked) || Boolean(q.play_mode && q.play_mode !== 'DIRECTED') || Boolean(q.source_year) || Boolean(topicTag);
                       if (!hasTags && !sourceMeta) return null;
                       return (
-                        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                          {showAsked ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-purple-100 border border-purple-200 px-2.5 py-0.5 text-[11px] font-bold text-purple-800 shadow-2xs">
-                              <RefreshCw size={10} className="text-purple-600" /> Asked {q.occurrence_count} times
-                            </span>
-                          ) : null}
-                          {q.is_varsity ? (
-                            <span className="inline-flex items-center rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
-                              ZVQ
-                            </span>
-                          ) : null}
-                          {q.round_stage ? (
-                            <span className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700 capitalize">
-                              {q.round_stage}
-                            </span>
-                          ) : null}
-                          {q.star_marked ? (
-                            <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                              <Star size={10} className="fill-amber-400 text-amber-500" /> Starred
-                            </span>
-                          ) : null}
-                          {q.play_mode && q.play_mode !== 'DIRECTED' ? (
-                            <span className="inline-flex items-center rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
-                              {q.play_mode}
-                            </span>
-                          ) : null}
-                          {q.source_year ? (
-                            <span className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                              {q.source_year}
-                            </span>
-                          ) : null}
+                        <div className="mt-3 space-y-1.5">
+                          {hasTags && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {showAsked ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-purple-100 border border-purple-200 px-2.5 py-0.5 text-[11px] font-bold text-purple-800 shadow-2xs">
+                                  <RefreshCw size={10} className="text-purple-600" /> Asked {q.occurrence_count} times
+                                </span>
+                              ) : null}
+                              {q.is_varsity ? (
+                                <span className="inline-flex items-center rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                                  ZVQ
+                                </span>
+                              ) : null}
+                              {q.round_stage ? (
+                                <span className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700 capitalize">
+                                  {q.round_stage}
+                                </span>
+                              ) : null}
+                              {q.star_marked ? (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                                  <Star size={10} className="fill-amber-400 text-amber-500" /> Starred
+                                </span>
+                              ) : null}
+                              {q.play_mode && q.play_mode !== 'DIRECTED' ? (
+                                <span className="inline-flex items-center rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                                  {q.play_mode}
+                                </span>
+                              ) : null}
+                              {q.source_year ? (
+                                <span className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                                  {q.source_year}
+                                </span>
+                              ) : null}
+                              {topicTag ? (
+                                <span className="inline-flex items-center rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
+                                  {topicTag}
+                                </span>
+                              ) : null}
+                            </div>
+                          )}
                           {sourceMeta ? (
-                            <div className="rounded-lg border border-sky-200/90 bg-sky-50/85 px-2.5 py-1 text-[12px] leading-snug">
+                            <div className="inline-block rounded-lg border border-sky-200/90 bg-sky-50/85 px-2.5 py-1 text-[12px] leading-snug">
                               <span className="font-bold text-sky-800 mr-1.5">Source —</span>
                               <span className="font-medium text-slate-900">{sourceMeta}</span>
                             </div>
