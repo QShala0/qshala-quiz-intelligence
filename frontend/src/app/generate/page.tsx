@@ -1318,8 +1318,8 @@ export default function QuizzerHome() {
                             </span>
                           ) : null}
                           {sourceMeta ? (
-                            <div className="rounded-lg border border-amber-300/80 bg-amber-100/75 px-2.5 py-1 text-[12px] leading-snug">
-                              <span className="font-bold text-amber-800 mr-1.5">Source —</span>
+                            <div className="rounded-lg border border-sky-200/90 bg-sky-50/85 px-2.5 py-1 text-[12px] leading-snug">
+                              <span className="font-bold text-sky-800 mr-1.5">Source —</span>
                               <span className="font-medium text-slate-900">{sourceMeta}</span>
                             </div>
                           ) : null}
