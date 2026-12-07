@@ -163,7 +163,11 @@ async def backfill_sharepoint_created_dates(
         return {"updated": 0, "remaining": 0}
 
     client = get_sharepoint_client()
-    if not getattr(client, "is_configured", False):
+    has_creds = bool(
+        getattr(client, "is_configured", False)
+        or (getattr(client, "tenant_id", None) and getattr(client, "client_id", None) and getattr(client, "client_secret", None))
+    )
+    if not has_creds:
         return {"updated": 0, "remaining": len(rows)}
 
     sync_state = db.query(SharePointSyncState).first()
