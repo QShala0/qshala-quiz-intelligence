@@ -166,10 +166,20 @@ def create_invoice_entry(
     _admin: AuthUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Record an owner invoice figure.
+    """Record an owner invoice figure for a single QShala Quiz Intelligence platform category.
 
-    Supersedes any previous entry for (category, period) without deleting history.
+    Must be the platform's own line item (never a project-wide total including
+    Compute Engine VMs, Networking, or VM Manager). Supersedes any previous entry
+    for (category, period) without deleting history.
     """
+    note_lower = (req.note or "").lower()
+    forbidden_terms = ("compute engine", "project-wide", "all services", "vm manager", "wordpress", "quiz-production")
+    if any(term in note_lower for term in forbidden_terms):
+        raise HTTPException(
+            status_code=400,
+            detail="Invoice entries must be platform-only line items; exclude Compute Engine VMs and project-wide totals.",
+        )
+
     ev = record_invoice_entry(
         db,
         category=req.category,
@@ -216,6 +226,22 @@ def get_rate_card(
         "active": active,
         "history": history,
     }
+
+
+@router.get("/reconciliation")
+def get_bigquery_reconciliation(
+    start_date: Optional[str] = Query(None, description="Start date YYYY-MM-DD"),
+    end_date: Optional[str] = Query(None, description="End date YYYY-MM-DD"),
+    _admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Reconcile metered Gemini and Cloud Run costs against BigQuery billing_export (platform-only)."""
+    from datetime import date as date_cls
+    from backend.app.services.costs.bigquery_reconciliation import reconcile_platform_costs
+
+    sd = date_cls.fromisoformat(start_date) if start_date else None
+    ed = date_cls.fromisoformat(end_date) if end_date else None
+    return reconcile_platform_costs(db=db, start_date=sd, end_date=ed)
 
 
 @router.put("/rate-card")
