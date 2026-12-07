@@ -468,12 +468,7 @@ def test_sharepoint_file_created_date_and_backfill(api_client, db_session, monke
         is_configured = True
 
         async def get_item(self, drive_id, item_id):
-            return {
-                "id": item_id,
-                "createdDateTime": "2022-05-01T08:00:00Z",
-                "parentReference": {"path": "/drives/D/root:/Quizzes/Archive/2022"},
-                "webUrl": "https://contoso.sharepoint.com/Legacy.pptx",
-            }
+            return {"id": item_id, "createdDateTime": "2022-05-01T08:00:00Z"}
 
     monkeypatch.setattr("backend.app.routers.sharepoint.get_sharepoint_client", lambda: _CreatedClient())
 
@@ -486,5 +481,3 @@ def test_sharepoint_file_created_date_and_backfill(api_client, db_session, monke
     assert files_res.status_code == 200
     f_row = next(f for f in files_res.json()["files"] if f["id"] == "sp_item_legacy")
     assert f_row["sp_created_at"].startswith("2022-05-01T08:00:00")
-    assert f_row["folder_path"] == "Quizzes/Archive/2022"
-    assert f_row["web_url"] == "https://contoso.sharepoint.com/Legacy.pptx"

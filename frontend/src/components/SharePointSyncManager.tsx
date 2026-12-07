@@ -131,7 +131,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
       setFiles(sFiles);
       setJobs(sJobs);
 
-      if (!createdBackfillDoneRef.current && sFiles.some((f) => !f.sp_created_at || !f.folder_path)) {
+      if (!createdBackfillDoneRef.current && sFiles.some((f) => !f.sp_created_at)) {
         createdBackfillDoneRef.current = true;
         void api
           .backfillSharePointCreatedDates()
@@ -793,17 +793,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
                 importedFiles.map((file) => (
                   <tr key={file.id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="py-3 px-4 font-semibold text-slate-900">
-                      <div className="min-w-0">
-                        <span className="block">{file.name}</span>
-                        {file.folder_path && (
-                          <span
-                            className="block text-[11px] font-normal text-slate-400 truncate max-w-[280px]"
-                            title={file.folder_path}
-                          >
-                            {file.folder_path}
-                          </span>
-                        )}
-                      </div>
+                      {file.name}
                     </td>
                     <td className="py-3 px-4 text-slate-600">
                       {(file.file_size_bytes / (1024 * 1024)).toFixed(1)} MB
@@ -828,32 +818,19 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
                       </span>
                     </td>
                     <td className="py-3 px-4 text-[11.5px]">
-                      <div className="flex flex-col gap-1">
-                        {file.web_url && (
-                          <a
-                            href={file.web_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-emerald-700 hover:underline flex items-center gap-1 font-medium"
-                          >
-                            <span>SharePoint</span>
-                            <ExternalLink className="h-3 w-3 flex-shrink-0" />
-                          </a>
-                        )}
-                        {file.blob_url ? (
-                          <a
-                            href={file.blob_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-blue-600 hover:underline flex items-center gap-1 max-w-[160px] truncate"
-                          >
-                            <span className="truncate">{file.blob_url}</span>
-                            <ExternalLink className="h-3 w-3 flex-shrink-0" />
-                          </a>
-                        ) : (
-                          !file.web_url && <span className="text-slate-400">Pending upload</span>
-                        )}
-                      </div>
+                      {file.blob_url ? (
+                        <a
+                          href={file.blob_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-blue-600 hover:underline flex items-center gap-1 max-w-[160px] truncate"
+                        >
+                          <span className="truncate">{file.blob_url}</span>
+                          <ExternalLink className="h-3 w-3 flex-shrink-0" />
+                        </a>
+                      ) : (
+                        <span className="text-slate-400">Pending upload</span>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right">
                       {file.sync_status === 'FAILED' && (
