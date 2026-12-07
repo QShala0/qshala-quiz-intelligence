@@ -38,6 +38,28 @@ function getInitialModifiedFilter(): '30d' | '90d' | '1y' | 'older' | 'all' {
   return '90d';
 }
 
+function formatDateDMY(isoString?: string | null): string {
+  if (!isoString) return '-';
+  const d = new Date(isoString);
+  return isNaN(d.getTime()) ? '-' : d.toLocaleDateString('en-GB');
+}
+
+function formatDateTimeDMY(isoString?: string | null): string {
+  if (!isoString) return '-';
+  const d = new Date(isoString);
+  return isNaN(d.getTime())
+    ? '-'
+    : d.toLocaleString('en-GB', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true,
+      });
+}
+
 function formatTimeAgo(isoString?: string | null): string {
   if (!isoString) return 'never';
   const diffMs = Date.now() - new Date(isoString).getTime();
@@ -651,7 +673,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
                       </div>
                     </td>
                     <td className="py-3 px-4 text-slate-500 whitespace-nowrap text-[12px]">
-                      {job.created_at ? new Date(job.created_at).toLocaleString() : '—'}
+                      {job.created_at ? formatDateTimeDMY(job.created_at) : '—'}
                     </td>
                     <td className="py-3 px-4">
                       <span className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold ${
@@ -777,16 +799,12 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
                       {(file.file_size_bytes / (1024 * 1024)).toFixed(1)} MB
                     </td>
                     <td className="py-3 px-4 text-slate-500 text-[12px] whitespace-nowrap">
-                      {file.sp_created_at
-                        ? new Date(file.sp_created_at).toLocaleDateString('en-GB')
-                        : '-'}
+                      {formatDateDMY(file.sp_created_at)}
                     </td>
                     <td className="py-3 px-4 text-slate-500 text-[12px] whitespace-nowrap">
                       {file.imported_at
-                        ? new Date(file.imported_at).toLocaleString()
-                        : file.last_modified_date_time
-                          ? new Date(file.last_modified_date_time).toLocaleDateString()
-                          : '-'}
+                        ? formatDateTimeDMY(file.imported_at)
+                        : formatDateDMY(file.last_modified_date_time)}
                     </td>
                     <td className="py-3 px-4">
                       <span className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
@@ -888,7 +906,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
           <div className="rounded-lg border border-slate-100 bg-slate-50/50 p-3.5 space-y-1">
             <span className="text-[12px] font-semibold text-slate-500">Last synced</span>
             <div className="text-[14px] font-semibold text-slate-800 mt-1">
-              {syncStatus?.last_sync_at ? new Date(syncStatus.last_sync_at).toLocaleString() : 'Never'}
+              {syncStatus?.last_sync_at ? formatDateTimeDMY(syncStatus.last_sync_at) : 'Never'}
             </div>
           </div>
         </div>
@@ -1172,7 +1190,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
                               )}
                             </div>
                             <div className="text-[11px] text-slate-400 mt-0.5">
-                              {(file.size / (1024 * 1024)).toFixed(1)} MB · {file.last_modified ? new Date(file.last_modified).toLocaleDateString() : '—'}
+                              {(file.size / (1024 * 1024)).toFixed(1)} MB · {file.last_modified ? formatDateDMY(file.last_modified) : '—'}
                             </div>
                           </div>
                         </div>
