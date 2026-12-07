@@ -62,12 +62,13 @@ DEFAULT_RATE_CARD_V1: Dict[str, Any] = {
     "neon": {
         "cu_hour": 0.106,
         "storage_per_gb_month": 0.35,
-        "storage_free_gb": 0.5,
+        "storage_free_gb": 0.0,
+        "launch_min_monthly_usd": 5.0,
     },
     "fixed_monthly_usd": {
-        "vercel": 20.0,  # Pro seat
+        "vercel": 0.0,  # Free tier
         "sentry": 0.0,   # Free tier (or 26.0 Team)
-        "other_gcp": 3.0,  # Artifact Registry, Cloud Build, logging
+        "other_gcp": 0.0,  # Only Cloud Run paid; other GCP is free tier
     },
 }
 
@@ -274,29 +275,39 @@ def calculate_event_cost(
 
     elif category == "cloud_run_service":
         cr_cfg = card.get("cloud_run", {})
-        idle_rate = float(cr_cfg.get("idle_min_instance_per_unit_s", 0.00000350))
-        vcpu_rate = float(cr_cfg.get("vcpu_active_per_s", 0.00003360))
-        gib_rate = float(cr_cfg.get("gib_active_per_s", 0.00000350))
+        idle_rate = float(units.get("idle_rate_per_unit_s") or cr_cfg.get("idle_min_instance_per_unit_s", 0.00000350))
+        vcpu_rate = float(units.get("vcpu_active_per_s") or cr_cfg.get("vcpu_active_per_s", 0.00003360))
+        gib_rate = float(units.get("gib_active_per_s") or cr_cfg.get("gib_active_per_s", 0.00000350))
+        req_rate = float(cr_cfg.get("requests_per_m", 0.40))
         rates_used = {
             "idle_min_instance_per_unit_s": idle_rate,
             "vcpu_active_per_s": vcpu_rate,
             "gib_active_per_s": gib_rate,
+            "requests_per_m": req_rate,
         }
 
-        duration_s = float(units.get("duration_s", 86400.0) or 86400.0)
         vcpu = float(units.get("vcpu", 2.0) or 2.0)
         gib = float(units.get("gib", 4.0) or 4.0)
         min_instances = int(units.get("min_instances", 1) or 1)
 
-        # Idle warm instances cost
-        idle_units = (vcpu + gib) * min_instances
-        idle_cost = duration_s * idle_units * idle_rate
+        # Idle time cost: prefer explicit idle_seconds, else duration_s
+        if "idle_seconds" in units:
+            idle_s = float(units.get("idle_seconds", 0.0) or 0.0)
+            idle_units = vcpu + gib
+        else:
+            idle_s = float(units.get("duration_s", 86400.0) or 86400.0)
+            idle_units = (vcpu + gib) * min_instances
+        idle_cost = idle_s * idle_units * idle_rate
 
         # Active time cost if any
         active_s = float(units.get("active_seconds", 0.0) or 0.0)
         active_cost = active_s * (vcpu * vcpu_rate + gib * gib_rate)
 
-        cost_usd = idle_cost + active_cost
+        # Per-request charge
+        requests_cnt = float(units.get("requests", 0.0) or 0.0)
+        req_cost = (requests_cnt / 1e6) * req_rate
+
+        cost_usd = idle_cost + active_cost + req_cost
 
     elif category == "r2":
         r2_cfg = card.get("r2", {})

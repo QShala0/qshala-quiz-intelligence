@@ -1066,8 +1066,8 @@ class IngestionPipeline:
         finally:
             try:
                 _cscope.__exit__(None, None, None)
-            except Exception:
-                pass
+            except Exception as _ce:
+                logger.error("CostScope exit failed for doc=%s: %s", document_id, _ce)
             if own_session:
                 try:
                     db.close()

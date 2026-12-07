@@ -142,46 +142,71 @@ def accrue_daily_shared_costs(
 
     events: List[CostEvent] = []
 
-    # 1. Cloud Run Service (idle warm instances)
-    cr_cfg = card.get("cloud_run", {})
-    vcpu = float(cr_cfg.get("min_instances_vcpu", 2.0))
-    gib = float(cr_cfg.get("min_instances_gib", 4.0))
-    min_instances = int(cr_cfg.get("min_instances", 1))
-    ev_cr = record_event(
-        category="cloud_run_service",
-        operation="daily_accrual",
-        units={
-            "duration_s": 86400.0,
-            "vcpu": vcpu,
-            "gib": gib,
-            "min_instances": min_instances,
-        },
-        source="accrued",
-        dedupe_key=f"accrual:cloud_run_service:{date_str}",
-        note=f"Daily shared accrual for {date_str} (min_instances={min_instances})",
-        fx_rate=active_fx,
-    )
-    if ev_cr:
-        events.append(ev_cr)
+    # 1. Cloud Run (prefer real Cloud Monitoring measured usage; fallback to idle accrual if offline)
+    cr_events = []
+    try:
+        from backend.app.services.costs.cloud_run_usage import sync_cloud_run_usage_events
+        cr_events = sync_cloud_run_usage_events(
+            start_date=target_date,
+            end_date=target_date,
+            fx_rate=active_fx,
+        )
+    except Exception as e:
+        logger.debug("Cloud Run live monitoring sync skipped: %s", e)
 
-    # 2. Neon Postgres (daily share)
-    ev_neon = record_event(
-        category="neon",
-        operation="daily_accrual",
-        units={
-            "cu_hours": 0.5,
-            "gb_months": 0.5 / days_in_month,
-        },
-        source="accrued",
-        dedupe_key=f"accrual:neon:{date_str}",
-        note=f"Daily shared accrual for {date_str} (Neon Launch / CU share)",
-        fx_rate=active_fx,
-    )
-    if ev_neon:
-        events.append(ev_neon)
+    if cr_events:
+        events.extend(cr_events)
+    else:
+        # Fallback to model-estimated idle accrual (e.g. in offline unit tests)
+        cr_cfg = card.get("cloud_run", {})
+        vcpu = float(cr_cfg.get("min_instances_vcpu", 2.0))
+        gib = float(cr_cfg.get("min_instances_gib", 4.0))
+        min_instances = int(cr_cfg.get("min_instances", 1))
+        ev_cr = record_event(
+            category="cloud_run_service",
+            operation="daily_accrual",
+            units={
+                "duration_s": 86400.0,
+                "vcpu": vcpu,
+                "gib": gib,
+                "min_instances": min_instances,
+            },
+            source="accrued",
+            dedupe_key=f"accrual:cloud_run_service:{date_str}",
+            note=f"Daily shared accrual for {date_str} (min_instances={min_instances})",
+            fx_rate=active_fx,
+        )
+        if ev_cr:
+            events.append(ev_cr)
 
-    # 3. Vercel Frontend (Pro seat monthly / days in month)
-    vercel_monthly = float(card.get("fixed_monthly_usd", {}).get("vercel", 20.0))
+    # 2. Neon Postgres (prefer live Neon API measured usage; fallback to accrual if offline)
+    neon_events = []
+    try:
+        from backend.app.services.costs.neon_usage import sync_neon_usage_events
+        neon_events = sync_neon_usage_events(target_date=target_date, fx_rate=active_fx)
+    except Exception as e:
+        logger.debug("Neon live usage sync skipped: %s", e)
+
+    if neon_events:
+        events.extend(neon_events)
+    else:
+        ev_neon = record_event(
+            category="neon",
+            operation="daily_accrual",
+            units={
+                "cu_hours": 0.5,
+                "gb_months": 0.5 / days_in_month,
+            },
+            source="accrued",
+            dedupe_key=f"accrual:neon:{date_str}",
+            note=f"Daily shared accrual for {date_str} (Neon Launch / CU share)",
+            fx_rate=active_fx,
+        )
+        if ev_neon:
+            events.append(ev_neon)
+
+    # 3. Vercel Frontend (Free tier: 0.0)
+    vercel_monthly = float(card.get("fixed_monthly_usd", {}).get("vercel", 0.0))
     ev_vercel = record_event(
         category="vercel",
         operation="daily_accrual",
@@ -198,8 +223,8 @@ def accrue_daily_shared_costs(
     if ev_vercel:
         events.append(ev_vercel)
 
-    # 4. Other GCP Infrastructure (Artifact Registry, Cloud Build, logging)
-    other_monthly = float(card.get("fixed_monthly_usd", {}).get("other_gcp", 3.0))
+    # 4. Other GCP Infrastructure (Free tier: 0.0)
+    other_monthly = float(card.get("fixed_monthly_usd", {}).get("other_gcp", 0.0))
     ev_other = record_event(
         category="other",
         operation="daily_accrual",
@@ -216,27 +241,37 @@ def accrue_daily_shared_costs(
     if ev_other:
         events.append(ev_other)
 
-    # 5. R2 Storage (total live uploaded bytes minus free 10 GB)
-    total_r2_bytes = _estimate_live_r2_bytes()
-    total_gb = total_r2_bytes / (1024 ** 3)
-    free_gb = float(card.get("r2", {}).get("storage_free_gb", 10.0))
-    billable_gb = max(0.0, total_gb - free_gb)
-    ev_r2 = record_event(
-        category="r2",
-        operation="r2_storage",
-        units={
-            "total_bytes": total_r2_bytes,
-            "total_gb": total_gb,
-            "billable_gb": billable_gb,
-            "gb_months": billable_gb / days_in_month,
-        },
-        source="accrued",
-        dedupe_key=f"accrual:r2_storage:{date_str}",
-        note=f"Daily R2 storage accrual for {date_str} ({total_gb:.2f} GB total, {billable_gb:.2f} GB billable)",
-        fx_rate=active_fx,
-    )
-    if ev_r2:
-        events.append(ev_r2)
+    # 5. R2 Storage (prefer live Cloudflare GraphQL; fallback to ledger byte estimate)
+    r2_events = []
+    try:
+        from backend.app.services.costs.r2_usage import sync_r2_usage_events
+        r2_events = sync_r2_usage_events(target_date=target_date, fx_rate=active_fx)
+    except Exception as e:
+        logger.debug("Cloudflare R2 live usage sync skipped: %s", e)
+
+    if r2_events:
+        events.extend(r2_events)
+    else:
+        total_r2_bytes = _estimate_live_r2_bytes()
+        total_gb = total_r2_bytes / (1024 ** 3)
+        free_gb = float(card.get("r2", {}).get("storage_free_gb", 10.0))
+        billable_gb = max(0.0, total_gb - free_gb)
+        ev_r2 = record_event(
+            category="r2",
+            operation="r2_storage",
+            units={
+                "total_bytes": total_r2_bytes,
+                "total_gb": total_gb,
+                "billable_gb": billable_gb,
+                "gb_months": billable_gb / days_in_month,
+            },
+            source="accrued",
+            dedupe_key=f"accrual:r2_storage:{date_str}",
+            note=f"Daily R2 storage accrual for {date_str} ({total_gb:.2f} GB total, {billable_gb:.2f} GB billable)",
+            fx_rate=active_fx,
+        )
+        if ev_r2:
+            events.append(ev_r2)
 
     return events
 
@@ -339,6 +374,18 @@ def run_daily_refresh(
     # 3. Price Watch
     price_info = check_gemini_price_changes(client=client)
 
+    # 4. BigQuery Gemini Billed Sync (fail-safe)
+    if not dry_run:
+        try:
+            from backend.app.services.costs.bigquery_reconciliation import sync_gemini_billed_events
+            sync_gemini_billed_events(
+                start_date=target_d - timedelta(days=14),
+                end_date=target_d,
+                fx_rate=rate,
+            )
+        except Exception as e:
+            logger.debug("BigQuery Gemini billed sync skipped: %s", e)
+
     summary = {
         "status": "ok",
         "date": date_str,
@@ -374,10 +421,11 @@ _CATCHUP_LOCK = threading.Lock()
 _LAST_CATCHUP_CHECK: Optional[datetime] = None
 
 
-def catchup_missed_days(max_days: int = 14) -> int:
+def catchup_missed_days(max_days: int = 35) -> int:
     """Fill in shared cost accruals for any days since the last successful refresh.
 
     Safe to run on app startup and first cost requests.
+    Ensures catch-up starts from the 1st of the month for every missing day.
     """
     global _LAST_CATCHUP_CHECK
     with _CATCHUP_LOCK:
@@ -396,22 +444,26 @@ def catchup_missed_days(max_days: int = 14) -> int:
                 .first()
             )
             today = now.date()
+            first_of_month = date(today.year, today.month, 1)
 
             if last_run and last_run.finished_at:
                 last_date = last_run.finished_at.date()
-                days_behind = (today - last_date).days
+                start_date = max(last_date + timedelta(days=1), first_of_month)
             else:
-                days_behind = min(7, max_days)
+                start_date = first_of_month
 
-            if days_behind <= 0:
+            # Respect max_days cap if specified
+            start_date = max(start_date, today - timedelta(days=max_days))
+
+            if start_date > today:
                 return 0
 
-            days_to_catch = min(days_behind, max_days)
-            logger.info("Cost ledger catch-up: filling %d missing days", days_to_catch)
+            logger.info("Cost ledger catch-up: filling missing days from %s to %s", start_date, today)
             caught_up = 0
-            for i in range(days_to_catch, -1, -1):
-                day = today - timedelta(days=i)
-                run_daily_refresh(for_date=day)
+            curr = start_date
+            while curr <= today:
+                run_daily_refresh(for_date=curr)
+                curr += timedelta(days=1)
                 caught_up += 1
 
             return caught_up

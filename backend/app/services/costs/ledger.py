@@ -311,6 +311,8 @@ class CostScope:
             )
             if ev:
                 events.append(ev)
+            else:
+                logger.error("CostScope.flush() record_event returned None for %s/%s (doc=%s, job=%s)", category, operation, self.document_id, self.job_id)
 
         return events
 
@@ -409,6 +411,10 @@ def flush_unattributed() -> None:
             source="measured",
             note="unattributed call aggregate",
         )
+
+
+import atexit
+atexit.register(flush_unattributed)
 
 
 # Ensure un-flushed unattributed calls are written at process shutdown

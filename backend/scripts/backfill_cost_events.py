@@ -85,11 +85,17 @@ def generate_backfill_events(db: Any) -> Tuple[List[Dict[str, Any]], Dict[str, A
         "already_exists_skipped": 0,
     }
 
-    # Pre-fetch existing dedupe keys to avoid duplicate candidate generation
+    # Pre-fetch existing dedupe keys and (document_id, operation) pairs to avoid double-counting scope: rows
     existing_keys: Set[str] = set(
         k[0]
         for k in db.query(CostEvent.dedupe_key)
         .filter(CostEvent.dedupe_key.isnot(None))
+        .all()
+    )
+    existing_doc_ops: Set[Tuple[str, str]] = set(
+        (r[0], r[1])
+        for r in db.query(CostEvent.document_id, CostEvent.operation)
+        .filter(CostEvent.document_id.isnot(None), CostEvent.category == "gemini")
         .all()
     )
 
@@ -119,6 +125,10 @@ def generate_backfill_events(db: Any) -> Tuple[List[Dict[str, Any]], Dict[str, A
             operation = "ingest_embedding"
         else:
             operation = f"ingest_{stage}" if stage else "ingest_tagging"
+
+        if iu.document_id and (iu.document_id, operation) in existing_doc_ops:
+            stats["already_exists_skipped"] += 1
+            continue
 
         model = iu.model or "gemini-3.5-flash-lite"
         created_dt = iu.created_at or datetime.now(timezone.utc)

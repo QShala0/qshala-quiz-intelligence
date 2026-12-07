@@ -89,6 +89,24 @@ def resolve_no_double_counting(
     return headline, measured, billed, gap
 
 
+def _apply_neon_plan_minimum(db: Session, neon_inr: float) -> Tuple[float, float, bool]:
+    """Ensure Neon Launch monthly total is at least $5.00 USD when un-invoiced usage > 0.
+
+    Returns (effective_inr, plan_minimum_diff_inr, is_estimated).
+    """
+    if neon_inr <= 0.0:
+        return 0.0, 0.0, False
+    from backend.app.services.costs.rate_card import get_active_rate_card
+    card = get_active_rate_card()
+    min_usd = float(card.get("neon", {}).get("launch_min_monthly_usd", 5.0))
+    last_fx = db.query(CostFxRate).order_by(CostFxRate.date.desc()).first()
+    fx = float(last_fx.usd_to_inr) if last_fx and last_fx.usd_to_inr else float(card.get("usd_to_inr", 95.0))
+    min_inr = round(min_usd * fx, 2)
+    if neon_inr < min_inr:
+        return min_inr, round(min_inr - neon_inr, 2), True
+    return round(neon_inr, 2), 0.0, False
+
+
 @cached_30s("costs:simple")
 def get_simple_costs(db: Session, period: Optional[str] = None) -> Dict[str, Any]:
     """Tiny summary for the dashboard panel.
@@ -107,7 +125,7 @@ def get_simple_costs(db: Session, period: Optional[str] = None) -> Dict[str, Any
         )
         .filter(
             CostEvent.period == current_period,
-            CostEvent.operation != "invoice",
+            CostEvent.operation.notin_(("invoice", "bigquery_billing")),
         )
         .group_by(CostEvent.category)
     )
@@ -158,7 +176,37 @@ def get_simple_costs(db: Session, period: Optional[str] = None) -> Dict[str, Any
             bucket_sums["other"] += val
             bucket_approx["other"] = bucket_approx["other"] or is_approx
 
+    # Prefer BigQuery billed Gemini figure for exported days; measured only for non-exported days
+    bq_gem_rows = (
+        db.query(CostEvent.occurred_at, CostEvent.cost_inr)
+        .filter(
+            CostEvent.period == current_period,
+            CostEvent.category == "gemini",
+            CostEvent.operation == "bigquery_billing",
+        )
+        .all()
+    )
+    if bq_gem_rows and "gemini" not in invoices_by_cat:
+        bq_by_day = {r.occurred_at.strftime("%Y-%m-%d"): float(r.cost_inr or 0.0) for r in bq_gem_rows if r.occurred_at}
+        gem_measured_rows = (
+            db.query(CostEvent.occurred_at, CostEvent.cost_inr)
+            .filter(
+                CostEvent.period == current_period,
+                CostEvent.category == "gemini",
+                CostEvent.operation.notin_(("invoice", "bigquery_billing")),
+            )
+            .all()
+        )
+        unexported_measured = sum(
+            float(r.cost_inr or 0.0)
+            for r in gem_measured_rows
+            if not r.occurred_at or r.occurred_at.strftime("%Y-%m-%d") not in bq_by_day
+        )
+        bucket_sums["gemini"] = round(sum(bq_by_day.values()) + unexported_measured, 2)
+        bucket_approx["gemini"] = False
+
     # Apply invoice resolution
+    neon_plan_minimum_inr = 0.0
     for cat, billed in invoices_by_cat.items():
         if cat == "gemini":
             bucket_sums["gemini"], _, _, _ = resolve_no_double_counting(bucket_sums["gemini"], billed)
@@ -176,10 +224,26 @@ def get_simple_costs(db: Session, period: Optional[str] = None) -> Dict[str, Any
             bucket_sums["other"], _, _, _ = resolve_no_double_counting(bucket_sums["other"], billed)
             bucket_approx["other"] = False
 
+    if "neon" not in invoices_by_cat and bucket_sums["database"] > 0.0:
+        eff_neon, neon_plan_minimum_inr, is_min_est = _apply_neon_plan_minimum(db, bucket_sums["database"])
+        bucket_sums["database"] = eff_neon
+        if is_min_est:
+            bucket_approx["database"] = True
+
     total_inr = round(sum(bucket_sums.values()), 2)
+    db_line: Dict[str, Any] = {
+        "key": "database",
+        "label": "Neon Database",
+        "inr": round(bucket_sums["database"], 2),
+        "approx": bucket_approx["database"],
+    }
+    if neon_plan_minimum_inr > 0.0:
+        db_line["plan_minimum_inr"] = neon_plan_minimum_inr
+        db_line["note"] = "plan minimum"
+
     lines = [
         {"key": "gemini", "label": "Gemini AI", "inr": round(bucket_sums["gemini"], 2), "approx": bucket_approx["gemini"]},
-        {"key": "database", "label": "Neon Database", "inr": round(bucket_sums["database"], 2), "approx": bucket_approx["database"]},
+        db_line,
         {"key": "storage", "label": "Cloudflare R2 Storage", "inr": round(bucket_sums["storage"], 2), "approx": bucket_approx["storage"]},
         {"key": "compute", "label": "Cloud Run Compute", "inr": round(bucket_sums["compute"], 2), "approx": bucket_approx["compute"]},
         {"key": "other", "label": "Vercel & GCP Other", "inr": round(bucket_sums["other"], 2), "approx": bucket_approx["other"]},
@@ -238,7 +302,7 @@ def get_summary_costs(db: Session) -> Dict[str, Any]:
             func.sum(CostEvent.cost_inr).label("sum_inr"),
             func.sum(CostEvent.cost_usd).label("sum_usd"),
         )
-        .filter(CostEvent.operation != "invoice")
+        .filter(CostEvent.operation.notin_(("invoice", "bigquery_billing")))
         .group_by(CostEvent.period, CostEvent.category, CostEvent.operation, CostEvent.source)
         .all()
     )
@@ -334,18 +398,52 @@ def get_summary_costs(db: Session) -> Dict[str, Any]:
         total_p_billed = 0.0
         total_p_headline = 0.0
 
+        neon_plan_min_diff = 0.0
         for c in all_categories:
             m = measured_by_period_cat.get((p, c), 0.0)
             b = invoices.get((p, c), 0.0)
+            if c == "gemini" and b == 0.0:
+                bq_gem = (
+                    db.query(CostEvent.occurred_at, CostEvent.cost_inr)
+                    .filter(
+                        CostEvent.period == p,
+                        CostEvent.category == "gemini",
+                        CostEvent.operation == "bigquery_billing",
+                    )
+                    .all()
+                )
+                if bq_gem:
+                    bq_days = {r.occurred_at.strftime("%Y-%m-%d"): float(r.cost_inr or 0.0) for r in bq_gem if r.occurred_at}
+                    unexp = (
+                        db.query(CostEvent.occurred_at, CostEvent.cost_inr)
+                        .filter(
+                            CostEvent.period == p,
+                            CostEvent.category == "gemini",
+                            CostEvent.operation.notin_(("invoice", "bigquery_billing")),
+                        )
+                        .all()
+                    )
+                    unexp_sum = sum(
+                        float(r.cost_inr or 0.0)
+                        for r in unexp
+                        if not r.occurred_at or r.occurred_at.strftime("%Y-%m-%d") not in bq_days
+                    )
+                    m = round(sum(bq_days.values()) + unexp_sum, 2)
             if m == 0.0 and b == 0.0:
                 continue
-            h, _, _, _ = resolve_no_double_counting(m, b if b > 0.0 else None)
+            if c == "neon" and b == 0.0 and m > 0.0:
+                eff_m, neon_plan_min_diff, _ = _apply_neon_plan_minimum(db, m)
+                h = eff_m
+            else:
+                h, _, _, _ = resolve_no_double_counting(m, b if b > 0.0 else None)
             cat_headline[c] = round(h, 2)
             total_p_headline += h
             total_p_measured += m
             total_p_billed += b
 
         p_src = sources_by_period.get(p, {"measured": 0.0, "accrued": 0.0, "billed": 0.0, "estimated": 0.0})
+        if neon_plan_min_diff > 0.0:
+            p_src["estimated"] = round(p_src.get("estimated", 0.0) + neon_plan_min_diff, 2)
         if total_p_billed > 0.0:
             p_src["billed"] = total_p_billed
 
@@ -355,6 +453,7 @@ def get_summary_costs(db: Session) -> Dict[str, Any]:
             "billed_inr": round(total_p_billed, 2),
             "gap_inr": round(total_p_billed - total_p_measured, 2) if total_p_billed > 0.0 else 0.0,
             "categories": cat_headline,
+            "neon_plan_minimum_inr": neon_plan_min_diff,
             "gemini_breakdown": gemini_by_period.get(p, _init_gemini_breakdown()),
             "sources": p_src,
         }
@@ -451,7 +550,7 @@ def get_timeline_costs(db: Session, granularity: str = "month") -> List[Dict[str
             func.sum(CostEvent.cost_inr).label("inr"),
             func.sum(CostEvent.cost_usd).label("usd"),
         )
-        .filter(CostEvent.operation != "invoice")
+        .filter(CostEvent.operation.notin_(("invoice", "bigquery_billing")))
         .group_by(CostEvent.period, CostEvent.category)
         .order_by(CostEvent.period.asc())
         .all()
