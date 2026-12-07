@@ -13,11 +13,10 @@ from __future__ import annotations
 import calendar
 import logging
 import os
-from datetime import date, datetime, time, timezone
-from typing import Any, Dict, List, Optional
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
-from sqlalchemy import func
 
 from backend.app.database import SessionLocal
 from backend.app.models.cost import CostEvent
@@ -99,8 +98,11 @@ def fetch_neon_project_usage(
             http_client.close()
 
 
-def _get_recorded_neon_cu_hours_for_month(period_str: str) -> float:
-    """Sum already-recorded measured Neon CU-hours for the given YYYY-MM period."""
+def _get_recorded_neon_state_for_period(
+    project_id: str,
+    period_start: Optional[str],
+) -> Tuple[float, Optional[date]]:
+    """Return (recorded_cu_hours, last_recorded_date) for the given Neon billing period_start."""
     try:
         db = SessionLocal()
         try:
@@ -109,15 +111,24 @@ def _get_recorded_neon_cu_hours_for_month(period_str: str) -> float:
                 .filter(
                     CostEvent.category == "neon",
                     CostEvent.source == "measured",
-                    CostEvent.period == period_str,
                 )
                 .all()
             )
-            return sum(float((r.units or {}).get("cu_hours", 0.0) or 0.0) for r in rows)
+            total_cu = 0.0
+            last_date: Optional[date] = None
+            for r in rows:
+                u = r.units or {}
+                if u.get("project_id") == project_id and u.get("period_start") == period_start:
+                    total_cu += float(u.get("cu_hours", 0.0) or 0.0)
+                    if r.occurred_at:
+                        d = r.occurred_at.date()
+                        if last_date is None or d > last_date:
+                            last_date = d
+            return total_cu, last_date
         finally:
             db.close()
     except Exception:
-        return 0.0
+        return 0.0, None
 
 
 def sync_neon_usage_events(
@@ -127,22 +138,62 @@ def sync_neon_usage_events(
     project_id: Optional[str] = None,
     client: Optional[httpx.Client] = None,
 ) -> List[CostEvent]:
-    """Record measured Neon Postgres compute & storage delta for target_date."""
+    """Record measured Neon Postgres compute & storage delta for target_date.
+
+    - Keyed to Neon's billing period (period_start) so mid-month resets start fresh.
+    - Launch plan has no free storage tier (all storage_gb is billable).
+    - Splits deltas that straddle a calendar-month boundary across both months.
+    """
     usage = fetch_neon_project_usage(api_key=api_key, project_id=project_id, client=client)
     if not usage:
         return []
 
     card = get_active_rate_card()
     active_fx = float(fx_rate or card.get("usd_to_inr", 95.0))
-    free_gb = float(card.get("neon", {}).get("storage_free_gb", 0.5))
+
+    period_start = usage.get("period_start") or f"{target_date.strftime('%Y-%m')}-01T00:00:00Z"
+    prev_cu, last_date = _get_recorded_neon_state_for_period(usage["project_id"], period_start)
+    delta_cu = max(0.0, usage["cu_hours"] - prev_cu)
+    billable_gb = max(0.0, usage["storage_gb"])  # Launch plan: no free storage deduction
+
+    events: List[CostEvent] = []
+
+    # Check if delta straddles a calendar-month boundary since last_date
+    if last_date and last_date.strftime("%Y-%m") != target_date.strftime("%Y-%m") and target_date > last_date and delta_cu > 0:
+        prev_month_end = date(target_date.year, target_date.month, 1) - timedelta(days=1)
+        total_days = (target_date - last_date).days
+        prev_days = max(0, (prev_month_end - last_date).days)
+        curr_days = max(1, total_days - prev_days)
+        if prev_days > 0:
+            prev_cu_share = delta_cu * (prev_days / total_days)
+            curr_cu_share = delta_cu - prev_cu_share
+            prev_days_in_m = calendar.monthrange(prev_month_end.year, prev_month_end.month)[1]
+            ev_prev = record_event(
+                category="neon",
+                operation="daily_consumption",
+                units={
+                    "cu_hours": round(prev_cu_share, 6),
+                    "cumulative_cu_hours": round(usage["cu_hours"], 6),
+                    "storage_gb": round(usage["storage_gb"], 6),
+                    "billable_gb": round(billable_gb, 6),
+                    "gb_months": round(billable_gb / prev_days_in_m, 6),
+                    "project_id": usage["project_id"],
+                    "period_start": period_start,
+                },
+                source="measured",
+                period=prev_month_end.strftime("%Y-%m"),
+                dedupe_key=f"neon:daily:{usage['project_id']}:{period_start[:10]}:{prev_month_end.strftime('%Y-%m-%d')}",
+                note=f"Neon API measured {prev_month_end} (month-boundary split={prev_cu_share:.4f} CU-h)",
+                fx_rate=active_fx,
+                occurred_at=datetime.combine(prev_month_end, time(23, 59, 59), tzinfo=timezone.utc),
+            )
+            if ev_prev:
+                events.append(ev_prev)
+            delta_cu = curr_cu_share
 
     period_str = target_date.strftime("%Y-%m")
     date_str = target_date.strftime("%Y-%m-%d")
     days_in_month = calendar.monthrange(target_date.year, target_date.month)[1]
-
-    prev_cu = _get_recorded_neon_cu_hours_for_month(period_str)
-    delta_cu = max(0.0, usage["cu_hours"] - prev_cu)
-    billable_gb = max(0.0, usage["storage_gb"] - free_gb)
 
     ev = record_event(
         category="neon",
@@ -154,12 +205,15 @@ def sync_neon_usage_events(
             "billable_gb": round(billable_gb, 6),
             "gb_months": round(billable_gb / days_in_month, 6),
             "project_id": usage["project_id"],
+            "period_start": period_start,
         },
         source="measured",
         period=period_str,
-        dedupe_key=f"neon:daily:{usage['project_id']}:{date_str}",
+        dedupe_key=f"neon:daily:{usage['project_id']}:{period_start[:10]}:{date_str}",
         note=f"Neon API measured {date_str} (delta={delta_cu:.4f} CU-h, total={usage['cu_hours']:.4f} CU-h, storage={usage['storage_gb']:.3f} GB)",
         fx_rate=active_fx,
         occurred_at=datetime.combine(target_date, time(23, 59, 59), tzinfo=timezone.utc),
     )
-    return [ev] if ev else []
+    if ev:
+        events.append(ev)
+    return events

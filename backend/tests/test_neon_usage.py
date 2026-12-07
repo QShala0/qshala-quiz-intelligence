@@ -43,8 +43,8 @@ def test_fetch_neon_project_usage_mocked():
     assert abs(usage["storage_gb"] - 1.0) < 1e-6
 
 
-def test_sync_neon_usage_events_records_delta_and_idempotency():
-    """Records measured Neon event with delta CU-hours and storage above 0.5 GB free tier."""
+def test_sync_neon_usage_no_free_tier_and_idempotent():
+    """Launch plan has no 0.5 GB free-storage deduction; re-runs are idempotent."""
     mock_usage = {
         "project_id": "proj-456",
         "project_name": "QShala",
@@ -63,10 +63,84 @@ def test_sync_neon_usage_events_records_delta_and_idempotency():
         ev = events1[0]
         assert ev.category == "neon"
         assert ev.source == "measured"
-        assert ev.dedupe_key == "neon:daily:proj-456:2026-12-07"
+        assert ev.dedupe_key == "neon:daily:proj-456:2026-12-01:2026-12-07"
         assert abs(ev.units["cu_hours"] - 5.0) < 1e-4
-        assert abs(ev.units["billable_gb"] - 0.5) < 1e-4
+        assert abs(ev.units["billable_gb"] - 1.0) < 1e-4
 
-        # Re-running same date is idempotent
         events2 = neon_usage.sync_neon_usage_events(target_date=date(2026, 12, 7), fx_rate=93.0)
         assert len(events2) == 0
+
+
+def test_neon_period_reset_mid_month():
+    """When consumption_period_start resets mid-month, baseline resets to 0."""
+    usage_p1 = {
+        "project_id": "proj-reset",
+        "project_name": "QShala",
+        "compute_time_seconds": 36000.0,
+        "active_time_seconds": 36000.0,
+        "cu_hours": 10.0,
+        "storage_bytes": 536870912.0,
+        "storage_gb": 0.5,
+        "period_start": "2026-11-15T00:00:00Z",
+        "period_end": "2026-12-15T00:00:00Z",
+    }
+    usage_p2 = {
+        "project_id": "proj-reset",
+        "project_name": "QShala",
+        "compute_time_seconds": 7200.0,  # Counter reset to 2.0 CU-h in new period
+        "active_time_seconds": 7200.0,
+        "cu_hours": 2.0,
+        "storage_bytes": 536870912.0,
+        "storage_gb": 0.5,
+        "period_start": "2026-12-15T00:00:00Z",
+        "period_end": "2027-01-15T00:00:00Z",
+    }
+
+    with patch.object(neon_usage, "fetch_neon_project_usage", return_value=usage_p1):
+        ev1 = neon_usage.sync_neon_usage_events(target_date=date(2026, 12, 14), fx_rate=93.0)
+        assert len(ev1) == 1
+        assert abs(ev1[0].units["cu_hours"] - 10.0) < 1e-4
+
+    with patch.object(neon_usage, "fetch_neon_project_usage", return_value=usage_p2):
+        ev2 = neon_usage.sync_neon_usage_events(target_date=date(2026, 12, 15), fx_rate=93.0)
+        assert len(ev2) == 1
+        assert abs(ev2[0].units["cu_hours"] - 2.0) < 1e-4
+
+
+def test_neon_missed_day_catchup_and_month_boundary_split():
+    """Missed day catches up cumulative delta; straddling a month boundary splits across both months."""
+    usage_nov = {
+        "project_id": "proj-split",
+        "project_name": "QShala",
+        "compute_time_seconds": 14400.0,
+        "active_time_seconds": 14400.0,
+        "cu_hours": 4.0,
+        "storage_bytes": 536870912.0,
+        "storage_gb": 0.5,
+        "period_start": "2026-11-15T00:00:00Z",
+        "period_end": "2026-12-15T00:00:00Z",
+    }
+    usage_dec = {
+        "project_id": "proj-split",
+        "project_name": "QShala",
+        "compute_time_seconds": 28800.0,  # +4.0 CU-h over 2 days (Nov 30 + Dec 1)
+        "active_time_seconds": 28800.0,
+        "cu_hours": 8.0,
+        "storage_bytes": 536870912.0,
+        "storage_gb": 0.5,
+        "period_start": "2026-11-15T00:00:00Z",
+        "period_end": "2026-12-15T00:00:00Z",
+    }
+
+    with patch.object(neon_usage, "fetch_neon_project_usage", return_value=usage_nov):
+        ev1 = neon_usage.sync_neon_usage_events(target_date=date(2026, 11, 29), fx_rate=93.0)
+        assert len(ev1) == 1
+
+    # Missed Nov 30, next sync on Dec 1 -> splits +4.0 CU-h across 2026-11 and 2026-12
+    with patch.object(neon_usage, "fetch_neon_project_usage", return_value=usage_dec):
+        ev2 = neon_usage.sync_neon_usage_events(target_date=date(2026, 12, 1), fx_rate=93.0)
+        assert len(ev2) == 2
+        nov_ev = next(e for e in ev2 if e.period == "2026-11")
+        dec_ev = next(e for e in ev2 if e.period == "2026-12")
+        assert abs(nov_ev.units["cu_hours"] - 2.0) < 1e-4
+        assert abs(dec_ev.units["cu_hours"] - 2.0) < 1e-4
