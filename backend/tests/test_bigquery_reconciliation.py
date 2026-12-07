@@ -165,3 +165,34 @@ def test_worker_nested_cost_scope_records_all_ingestion_stages():
         assert ops == {"ingest_vision", "ingest_tagging", "ingest_embedding"}
     finally:
         db.close()
+
+
+def test_backfill_skips_documents_with_existing_scope_rows():
+    """backfill_cost_events must skip ingestion_usage rows for documents that already have scope: ingest_* rows."""
+    from backend.app.models.usage import IngestionUsage
+    from backend.scripts.backfill_cost_events import generate_backfill_events
+
+    doc_with_scope = "doc-already-scoped"
+    doc_missing_scope = "doc-missing-scope"
+    record_event(
+        category="gemini",
+        operation="ingest_vision",
+        model="gemini-3.5-flash-lite",
+        document_id=doc_with_scope,
+        units={"tokens_in": 1000, "tokens_out": 100, "calls": 1},
+        dedupe_key=f"scope:{doc_with_scope}:run1:job1:ingest_vision:gemini-3.5-flash-lite:False",
+    )
+
+    db = SessionLocal()
+    try:
+        db.add(IngestionUsage(document_id=doc_with_scope, stage="vision", model="gemini-3.5-flash-lite", calls=1, tokens_in=1000, tokens_out=100))
+        db.add(IngestionUsage(document_id=doc_missing_scope, stage="vision", model="gemini-3.5-flash-lite", calls=1, tokens_in=2000, tokens_out=200))
+        db.commit()
+
+        events, stats = generate_backfill_events(db)
+        doc_ids_in_backfill = {e.get("document_id") for e in events if e.get("operation") == "ingest_vision"}
+        assert doc_with_scope not in doc_ids_in_backfill
+        assert doc_missing_scope in doc_ids_in_backfill
+        assert stats["already_exists_skipped"] >= 1
+    finally:
+        db.close()
