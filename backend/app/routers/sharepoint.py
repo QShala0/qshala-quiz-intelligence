@@ -120,6 +120,7 @@ def list_sharepoint_files(
             {
                 "id": f.id,
                 "name": f.name,
+                "folder_path": f.folder_path,
                 "web_url": f.web_url,
                 "file_size_bytes": f.file_size_bytes,
                 "sp_created_at": f.sp_created_at.isoformat() if f.sp_created_at else None,
@@ -141,7 +142,7 @@ async def backfill_sharepoint_created_dates(
 ):
     """Fetch SharePoint createdDateTime from Graph API for existing rows missing sp_created_at."""
     import asyncio
-    from sqlalchemy import func as sqla_func
+    from sqlalchemy import func as sqla_func, or_
 
     timeline_col = sqla_func.coalesce(
         SharePointFile.updated_at,
@@ -149,10 +150,14 @@ async def backfill_sharepoint_created_dates(
         SharePointFile.created_at,
         SharePointFile.last_modified_date_time,
     )
+    missing_filter = or_(
+        SharePointFile.sp_created_at.is_(None),
+        SharePointFile.folder_path.is_(None),
+    )
     rows = (
         db.query(SharePointFile)
         .filter(
-            SharePointFile.sp_created_at.is_(None),
+            missing_filter,
             SharePointFile.sync_status.in_(["QUEUED", "TRANSFERRING", "COMPLETED", "FAILED"]),
         )
         .order_by(timeline_col.desc().nullslast())
@@ -189,19 +194,33 @@ async def backfill_sharepoint_created_dates(
     async def _fetch_one(row: SharePointFile):
         d_id = row.drive_id or default_drive
         if not d_id:
-            return row, None
+            return row, None, None, None
         async with sem:
             try:
                 item = await client.get_item(d_id, row.id)
-                return row, importer._parse_dt(item.get("createdDateTime"))
+                return (
+                    row,
+                    importer._parse_dt(item.get("createdDateTime")),
+                    importer._folder_path(item) or None,
+                    item.get("webUrl") or None,
+                )
             except Exception:
-                return row, None
+                return row, None, None, None
 
     results = await asyncio.gather(*(_fetch_one(r) for r in rows))
     updated = 0
-    for row, dt in results:
-        if dt is not None:
+    for row, dt, fpath, wurl in results:
+        changed = False
+        if row.sp_created_at is None and dt is not None:
             row.sp_created_at = dt
+            changed = True
+        if not row.folder_path and fpath is not None:
+            row.folder_path = fpath
+            changed = True
+        if not row.web_url and wurl is not None:
+            row.web_url = wurl
+            changed = True
+        if changed:
             updated += 1
     if updated:
         db.commit()
@@ -209,7 +228,7 @@ async def backfill_sharepoint_created_dates(
     remaining = (
         db.query(SharePointFile)
         .filter(
-            SharePointFile.sp_created_at.is_(None),
+            missing_filter,
             SharePointFile.sync_status.in_(["QUEUED", "TRANSFERRING", "COMPLETED", "FAILED"]),
         )
         .count()

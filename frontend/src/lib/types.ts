@@ -265,6 +265,7 @@ export interface SharePointSyncStatus {
 export interface SharePointFileItem {
   id: string;
   name: string;
+  folder_path?: string | null;
   web_url?: string | null;
   file_size_bytes: number;
   sp_created_at?: string | null;
