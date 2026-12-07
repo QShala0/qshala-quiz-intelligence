@@ -82,11 +82,11 @@ def test_get_costs_simple_endpoint():
 
     assert data["period"] == curr_period
     assert data["gemini"] == 47.50
-    assert data["database"] == 95.00
+    assert data["database"] == 475.00  # Neon Launch $5.00/mo minimum
     assert data["storage"] == 19.00
     assert data["compute"] == 190.00
     assert data["other"] == 62.70
-    assert data["total"] == round(47.50 + 95.00 + 19.00 + 190.00 + 62.70, 2)
+    assert data["total"] == round(47.50 + 475.00 + 19.00 + 190.00 + 62.70, 2)
     assert len(data["lines"]) == 5
 
 

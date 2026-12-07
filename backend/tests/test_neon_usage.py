@@ -144,3 +144,59 @@ def test_neon_missed_day_catchup_and_month_boundary_split():
         dec_ev = next(e for e in ev2 if e.period == "2026-12")
         assert abs(nov_ev.units["cu_hours"] - 2.0) < 1e-4
         assert abs(dec_ev.units["cu_hours"] - 2.0) < 1e-4
+
+
+def test_neon_launch_five_dollar_minimum_and_invoice_override():
+    """Monthly Neon figure applies max(metered, $5 min) marked estimated until an invoice supersedes it."""
+    from datetime import datetime, timezone
+    from backend.app.database import SessionLocal
+    from backend.app.services.costs.aggregation import get_simple_costs, get_summary_costs, invalidate_costs_cache
+    from backend.app.services.costs.ledger import record_event
+
+    invalidate_costs_cache()
+    curr_period = datetime.now(timezone.utc).strftime("%Y-%m")
+    # Record small Neon metered usage (~$0.53 = ~₹50.35 at 95 FX)
+    record_event(
+        category="neon",
+        operation="daily_consumption",
+        units={"cu_hours": 5.0, "billable_gb": 0.0, "gb_months": 0.0},
+        source="measured",
+        period=curr_period,
+        dedupe_key=f"test-neon-min:{curr_period}",
+        fx_rate=95.0,
+    )
+
+    db = SessionLocal()
+    try:
+        simple = get_simple_costs(db, period=curr_period)
+        db_line = next(l for l in simple["lines"] if l["key"] == "database")
+        # $5.00 * 95 = ₹475.00
+        assert abs(simple["database"] - 475.0) < 1.0
+        assert db_line["approx"] is True
+        assert db_line["note"] == "plan minimum"
+        assert db_line["plan_minimum_inr"] > 0.0
+
+        summary = get_summary_costs(db)
+        assert summary["current_month"]["neon_plan_minimum_inr"] > 0.0
+        assert abs(summary["current_month"]["categories"]["neon"] - 475.0) < 1.0
+
+        # Now an invoice for ₹520 supersedes it
+        record_event(
+            category="neon",
+            operation="invoice",
+            units={"cost_usd": 520.0 / 95.0},
+            source="billed",
+            period=curr_period,
+            cost_usd=520.0 / 95.0,
+            cost_inr=520.0,
+            fx_rate=95.0,
+            dedupe_key=f"test-neon-inv:{curr_period}",
+        )
+        invalidate_costs_cache()
+        simple_after = get_simple_costs(db, period=curr_period)
+        db_line_after = next(l for l in simple_after["lines"] if l["key"] == "database")
+        assert abs(simple_after["database"] - 520.0) < 1.0
+        assert db_line_after["approx"] is False
+        assert "plan_minimum_inr" not in db_line_after
+    finally:
+        db.close()

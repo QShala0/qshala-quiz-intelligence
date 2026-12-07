@@ -62,7 +62,8 @@ DEFAULT_RATE_CARD_V1: Dict[str, Any] = {
     "neon": {
         "cu_hour": 0.106,
         "storage_per_gb_month": 0.35,
-        "storage_free_gb": 0.5,
+        "storage_free_gb": 0.0,
+        "launch_min_monthly_usd": 5.0,
     },
     "fixed_monthly_usd": {
         "vercel": 0.0,  # Free tier
