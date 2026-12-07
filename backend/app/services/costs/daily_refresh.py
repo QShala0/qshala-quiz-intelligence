@@ -179,21 +179,31 @@ def accrue_daily_shared_costs(
         if ev_cr:
             events.append(ev_cr)
 
-    # 2. Neon Postgres (daily share)
-    ev_neon = record_event(
-        category="neon",
-        operation="daily_accrual",
-        units={
-            "cu_hours": 0.5,
-            "gb_months": 0.5 / days_in_month,
-        },
-        source="accrued",
-        dedupe_key=f"accrual:neon:{date_str}",
-        note=f"Daily shared accrual for {date_str} (Neon Launch / CU share)",
-        fx_rate=active_fx,
-    )
-    if ev_neon:
-        events.append(ev_neon)
+    # 2. Neon Postgres (prefer live Neon API measured usage; fallback to accrual if offline)
+    neon_events = []
+    try:
+        from backend.app.services.costs.neon_usage import sync_neon_usage_events
+        neon_events = sync_neon_usage_events(target_date=target_date, fx_rate=active_fx)
+    except Exception as e:
+        logger.debug("Neon live usage sync skipped: %s", e)
+
+    if neon_events:
+        events.extend(neon_events)
+    else:
+        ev_neon = record_event(
+            category="neon",
+            operation="daily_accrual",
+            units={
+                "cu_hours": 0.5,
+                "gb_months": 0.5 / days_in_month,
+            },
+            source="accrued",
+            dedupe_key=f"accrual:neon:{date_str}",
+            note=f"Daily shared accrual for {date_str} (Neon Launch / CU share)",
+            fx_rate=active_fx,
+        )
+        if ev_neon:
+            events.append(ev_neon)
 
     # 3. Vercel Frontend (Free tier: 0.0)
     vercel_monthly = float(card.get("fixed_monthly_usd", {}).get("vercel", 0.0))
