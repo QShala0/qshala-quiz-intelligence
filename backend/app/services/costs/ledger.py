@@ -311,6 +311,8 @@ class CostScope:
             )
             if ev:
                 events.append(ev)
+            else:
+                logger.error("CostScope.flush() record_event returned None for %s/%s (doc=%s, job=%s)", category, operation, self.document_id, self.job_id)
 
         return events
 

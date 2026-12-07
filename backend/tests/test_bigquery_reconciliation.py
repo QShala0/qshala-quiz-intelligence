@@ -140,3 +140,28 @@ def test_gemini_daily_and_model_reconciliation_and_headline_preference():
         assert abs(simple["gemini"] - 70.0) < 0.01
     finally:
         db.close()
+
+
+def test_worker_nested_cost_scope_records_all_ingestion_stages():
+    """Nested worker + pipeline cost_scope flushes vision, tagging, and embedding to cost_events."""
+    from backend.app.models.cost import CostEvent
+    from backend.app.services.ai.gemini_provider import record_usage
+    from backend.app.services.costs.ledger import cost_scope
+
+    doc_id = "doc-nested-worker-test"
+    job_id = "job-nested-worker-test"
+    with cost_scope(document_id=doc_id, job_id=job_id):
+        with cost_scope(document_id=doc_id):
+            record_usage("vision", {"in": 1000, "out": 100}, model="gemini-3.5-flash-lite")
+            record_usage("tagging", {"in": 2000, "out": 300}, model="gemini-3.5-flash-lite")
+            record_usage("embedding", {"in": 500, "calls": 1}, model="gemini-embedding-001")
+
+    db = SessionLocal()
+    try:
+        ops = {
+            r.operation
+            for r in db.query(CostEvent).filter(CostEvent.document_id == doc_id, CostEvent.category == "gemini").all()
+        }
+        assert ops == {"ingest_vision", "ingest_tagging", "ingest_embedding"}
+    finally:
+        db.close()
