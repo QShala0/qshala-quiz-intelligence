@@ -273,7 +273,8 @@ def test_all_time_greater_than_or_equal_current_month():
     """All-time headline must always be >= current month, even across historical invoices."""
     client = TestClient(app)
     curr_period = datetime.now(timezone.utc).strftime("%Y-%m")
-    prev_period = "2026-10"
+    first = datetime.now(timezone.utc).replace(day=1)
+    prev_period = (first - timedelta(days=1)).strftime("%Y-%m")
 
     # Current month has 100 INR events
     record_event(category="gemini", operation="ingest_vision", cost_inr=100.0, period=curr_period)
