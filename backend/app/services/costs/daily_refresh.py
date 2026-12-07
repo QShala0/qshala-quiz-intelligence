@@ -241,27 +241,37 @@ def accrue_daily_shared_costs(
     if ev_other:
         events.append(ev_other)
 
-    # 5. R2 Storage (total live uploaded bytes minus free 10 GB)
-    total_r2_bytes = _estimate_live_r2_bytes()
-    total_gb = total_r2_bytes / (1024 ** 3)
-    free_gb = float(card.get("r2", {}).get("storage_free_gb", 10.0))
-    billable_gb = max(0.0, total_gb - free_gb)
-    ev_r2 = record_event(
-        category="r2",
-        operation="r2_storage",
-        units={
-            "total_bytes": total_r2_bytes,
-            "total_gb": total_gb,
-            "billable_gb": billable_gb,
-            "gb_months": billable_gb / days_in_month,
-        },
-        source="accrued",
-        dedupe_key=f"accrual:r2_storage:{date_str}",
-        note=f"Daily R2 storage accrual for {date_str} ({total_gb:.2f} GB total, {billable_gb:.2f} GB billable)",
-        fx_rate=active_fx,
-    )
-    if ev_r2:
-        events.append(ev_r2)
+    # 5. R2 Storage (prefer live Cloudflare GraphQL; fallback to ledger byte estimate)
+    r2_events = []
+    try:
+        from backend.app.services.costs.r2_usage import sync_r2_usage_events
+        r2_events = sync_r2_usage_events(target_date=target_date, fx_rate=active_fx)
+    except Exception as e:
+        logger.debug("Cloudflare R2 live usage sync skipped: %s", e)
+
+    if r2_events:
+        events.extend(r2_events)
+    else:
+        total_r2_bytes = _estimate_live_r2_bytes()
+        total_gb = total_r2_bytes / (1024 ** 3)
+        free_gb = float(card.get("r2", {}).get("storage_free_gb", 10.0))
+        billable_gb = max(0.0, total_gb - free_gb)
+        ev_r2 = record_event(
+            category="r2",
+            operation="r2_storage",
+            units={
+                "total_bytes": total_r2_bytes,
+                "total_gb": total_gb,
+                "billable_gb": billable_gb,
+                "gb_months": billable_gb / days_in_month,
+            },
+            source="accrued",
+            dedupe_key=f"accrual:r2_storage:{date_str}",
+            note=f"Daily R2 storage accrual for {date_str} ({total_gb:.2f} GB total, {billable_gb:.2f} GB billable)",
+            fx_rate=active_fx,
+        )
+        if ev_r2:
+            events.append(ev_r2)
 
     return events
 
