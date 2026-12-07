@@ -778,7 +778,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
                     </td>
                     <td className="py-3 px-4 text-slate-500 text-[12px] whitespace-nowrap">
                       {file.sp_created_at
-                        ? new Date(file.sp_created_at).toLocaleDateString()
+                        ? new Date(file.sp_created_at).toLocaleDateString('en-GB')
                         : '-'}
                     </td>
                     <td className="py-3 px-4 text-slate-500 text-[12px] whitespace-nowrap">
