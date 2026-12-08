@@ -1,7 +1,8 @@
 import uuid
 
 from backend.app.services.ingestion.anomaly_rules import (
-    HIGH, LOW, MEDIUM, anomaly_codes, detect_anomalies, should_flag_for_review)
+    HIGH, LOW, MEDIUM, REASONS, anomaly_codes, apply_deck_guard, detect_anomalies, repeated_in_deck,
+    should_flag_for_review)
 
 GOOD_EXTRACTION = {"extraction": {"confidence": 0.95}}
 
@@ -148,3 +149,50 @@ def test_ingest_guard_flags_high_records_codes_and_never_raises():
     assert "needs_review" not in medium_only["_ingest"]
 
     assert apply_ingest_guard(None) == []  # a bad input never raises
+
+
+def test_answers_that_cannot_be_read_out_are_held():
+    for answer in ("See image", "see the video.", "Follows….", "Theme Answer!", "Clues:", "Set – 2", "Thank you!", "Get Ready!"):
+        assert should_flag_for_review(detect_anomalies(row(answer=answer))), answer
+    for answer in ("Settlers of Catan", "Answer to the Ultimate Question", "Source code", "Thank You for the Music"):
+        assert not should_flag_for_review(detect_anomalies(row(answer=answer))), answer
+
+
+def test_promo_and_contact_text_is_held_but_an_address_inside_an_answer_is_not():
+    assert "PROMO_SLIDE" in anomaly_codes(row(question_text="We are a Bangalore-based startup. Which river is this?"))
+    assert "PROMO_SLIDE" in anomaly_codes(row(question_text="Write to hello@example.com to join"))
+    assert "PROMO_SLIDE" not in anomaly_codes(row(question_text="Who wrote to the magazine?", answer="Ajay (ajay@example.com)"))
+
+
+def test_many_slides_means_merged_except_for_formats_that_run_long():
+    assert "SLIDES_MERGED" in anomaly_codes(row(source_slide_range="Slide 25-50"))
+    assert "SLIDES_MERGED" not in anomaly_codes(row(source_slide_range="Slide 10-14"))
+    assert "SLIDES_MERGED" not in anomaly_codes(row(source_slide_range="Slide 6-20", question_format="STEPPED_CLUE"))
+    assert "SLIDES_MERGED" not in anomaly_codes(row(source_slide_range="Slide 6-20", question_format="CONNECT"))
+    assert "SLIDES_MERGED" in anomaly_codes(row(source_slide_range="Slide 6-20", question_format="CONNECT", question_text="x " * 400))
+
+
+def test_every_holding_code_has_a_reason_in_words():
+    assert should_flag_for_review(detect_anomalies(row(answer="See image")))
+    assert all(a.code in REASONS for a in detect_anomalies(row(answer="See image", question_text="")) if a.severity == HIGH)
+
+
+LONG = "This district in Jharkhand became known for one particular kind of crime"
+
+
+def test_repeats_in_one_deck():
+    def pair(a, b, text=LONG):
+        return repeated_in_deck([row(question_text=text, answer=a), row(question_text=text, answer=b)])
+
+    assert pair("Jamtara", "See image") == [1]          # only one real answer: keep that one
+    assert pair("Jamtara", "jamtara!") == [1]           # same answer: keep the first
+    assert pair("Jamtara", "Fastag") == [0, 1]          # an answer is mis-paired: hold both
+    assert pair("India", "Japan", text="Any guess on the overall theme of this round today?") == []
+    assert pair("India", "Japan", text="Name this country") == []
+
+
+def test_deck_guard_marks_the_repeats():
+    questions = [row(question_text=LONG, answer="Jamtara"), row(question_text=LONG, answer="Fastag"), row()]
+    assert apply_deck_guard(questions) == 2
+    assert questions[0]["_ingest"] == {"needs_review": True, "review_reasons": ["REPEATED_IN_DECK"]}
+    assert "_ingest" not in questions[2]

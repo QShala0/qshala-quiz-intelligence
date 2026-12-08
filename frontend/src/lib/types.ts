@@ -101,6 +101,8 @@ export interface HistoricalQuestion {
   question_type: string;
   source_year?: number | null;
   document_title?: string | null;
+  document_filename?: string | null;
+  review_reasons?: string[];
   slide_number?: number | null;
   duplicate_status?: string;
   duplicate_similarity?: number | null;

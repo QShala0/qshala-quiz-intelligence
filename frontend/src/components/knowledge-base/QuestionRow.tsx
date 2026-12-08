@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle, Star, Play, Volume2, Image as ImageIcon, Video, Layers,
-  CheckCircle, Tag, ExternalLink, Pencil, Trash2,
+  CheckCircle, Tag, ExternalLink, Pencil, Trash2, FileText,
 } from 'lucide-react';
 import { HistoricalQuestion } from '../../lib/types';
 import { isPlaceholderIcon } from '../../lib/placeholderIcons';
@@ -325,18 +325,6 @@ function QuestionRow({
               Reveal Audio
             </button>
           )}
-
-          {cleanQImgs.length + cleanAnsImgs.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setSelectedQuestionForMedia(q)}
-              className="inline-flex items-center gap-1 rounded bg-slate-50 hover:bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-700 cursor-pointer"
-              title="Click to preview slide images"
-            >
-              <ImageIcon className="h-2.5 w-2.5 text-slate-500" />
-              {cleanQImgs.length + cleanAnsImgs.length} Images
-            </button>
-          )}
         {q.audio_transcript && (
           <button
             type="button"
@@ -360,6 +348,14 @@ function QuestionRow({
           </button>
         )}
       </div>
+
+      {/* Source deck, so a wrong question can be traced to its PPT */}
+      {(q.document_filename || q.document_title) && (
+        <p className="mt-1.5 flex items-start gap-1 text-[11px] font-medium text-slate-500">
+          <FileText className="mt-0.5 h-3 w-3 shrink-0" />
+          <span className="break-words min-w-0">{q.document_filename || q.document_title}</span>
+        </p>
+      )}
     </td>
 
     {/* Topics */}
