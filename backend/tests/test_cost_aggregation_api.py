@@ -298,3 +298,38 @@ def test_all_time_greater_than_or_equal_current_month():
     assert data["last_month"]["headline_inr"] == 200.0
     assert data["periods"]["all_time"]["headline_inr"] == 300.0
 
+
+
+def test_cloud_run_invoice_covers_service_and_job_estimates():
+    """One Cloud Run bill covers service and jobs: job estimates must not be added on top."""
+    client = TestClient(app)
+    first = datetime.now(timezone.utc).replace(day=1)
+    period = (first - timedelta(days=1)).strftime("%Y-%m")
+
+    record_event(category="cloud_run_service", operation="service_runtime", cost_inr=800.0, period=period)
+    record_event(category="cloud_run_job", operation="job_compute", cost_inr=50.0, period=period)
+    res = client.post("/costs/invoices", json={"category": "cloud_run_service", "period": period, "amount": 1000.0})
+    assert res.status_code == 200
+    invalidate_costs_cache()
+
+    month = client.get(f"/costs/simple?period={period}").json()
+    summary = client.get("/costs/summary").json()
+    assert month["compute"] == 1000.0
+    assert summary["last_month"]["headline_inr"] == 1000.0
+    assert summary["all_time"]["headline_inr"] == 1000.0
+    assert summary["last_month"]["measured_inr"] == 850.0
+
+
+def test_split_cloud_run_invoices_are_summed():
+    """Separate service and job invoices for one month add up in every view."""
+    client = TestClient(app)
+    first = datetime.now(timezone.utc).replace(day=1)
+    period = (first - timedelta(days=1)).strftime("%Y-%m")
+
+    for category, amount in (("cloud_run_service", 900.0), ("cloud_run_job", 100.0)):
+        res = client.post("/costs/invoices", json={"category": category, "period": period, "amount": amount})
+        assert res.status_code == 200
+    invalidate_costs_cache()
+
+    assert client.get(f"/costs/simple?period={period}").json()["compute"] == 1000.0
+    assert client.get("/costs/summary").json()["last_month"]["headline_inr"] == 1000.0

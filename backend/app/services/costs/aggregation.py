@@ -63,6 +63,10 @@ def invalidate_costs_cache() -> None:
         _CACHE.clear()
 
 
+# One Google Cloud Run bill covers the service and the jobs together.
+COMPUTE_CATEGORIES = ("cloud_run_service", "cloud_run_job", "compute")
+
+
 def resolve_no_double_counting(
     measured_or_accrued: float,
     invoice_billed: Optional[float],
@@ -207,7 +211,14 @@ def get_simple_costs(db: Session, period: Optional[str] = None) -> Dict[str, Any
 
     # Apply invoice resolution
     neon_plan_minimum_inr = 0.0
+    compute_billed = sum(invoices_by_cat.get(c, 0.0) for c in COMPUTE_CATEGORIES)
+    if compute_billed > 0.0:
+        bucket_sums["compute"], _, _, _ = resolve_no_double_counting(bucket_sums["compute"], compute_billed)
+        bucket_approx["compute"] = False
+
     for cat, billed in invoices_by_cat.items():
+        if cat in COMPUTE_CATEGORIES:
+            continue
         if cat == "gemini":
             bucket_sums["gemini"], _, _, _ = resolve_no_double_counting(bucket_sums["gemini"], billed)
             bucket_approx["gemini"] = False
@@ -217,9 +228,6 @@ def get_simple_costs(db: Session, period: Optional[str] = None) -> Dict[str, Any
         elif cat == "r2":
             bucket_sums["storage"], _, _, _ = resolve_no_double_counting(bucket_sums["storage"], billed)
             bucket_approx["storage"] = False
-        elif cat in ("cloud_run_service", "cloud_run_job", "compute"):
-            bucket_sums["compute"], _, _, _ = resolve_no_double_counting(bucket_sums["compute"], billed)
-            bucket_approx["compute"] = False
         else:
             bucket_sums["other"], _, _, _ = resolve_no_double_counting(bucket_sums["other"], billed)
             bucket_approx["other"] = False
@@ -399,7 +407,17 @@ def get_summary_costs(db: Session) -> Dict[str, Any]:
         total_p_headline = 0.0
 
         neon_plan_min_diff = 0.0
+        compute_billed = sum(invoices.get((p, c), 0.0) for c in COMPUTE_CATEGORIES)
+        if compute_billed > 0.0:
+            compute_measured = sum(measured_by_period_cat.get((p, c), 0.0) for c in COMPUTE_CATEGORIES)
+            cat_headline["cloud_run_service"] = round(compute_billed, 2)
+            total_p_headline += compute_billed
+            total_p_measured += compute_measured
+            total_p_billed += compute_billed
+
         for c in all_categories:
+            if compute_billed > 0.0 and c in COMPUTE_CATEGORIES:
+                continue
             m = measured_by_period_cat.get((p, c), 0.0)
             b = invoices.get((p, c), 0.0)
             if c == "gemini" and b == 0.0:
