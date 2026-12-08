@@ -191,3 +191,18 @@ def test_refresh_api_endpoint():
             # Bad target_date format -> 400
             res = client.post("/costs/refresh?target_date=not-a-date", headers={"X-Cron-Secret": "secret123"})
             assert res.status_code == 400
+
+
+def test_accruals_are_filed_under_their_own_day():
+    """A catch-up run for a past day must not file that day's cost under the current month."""
+    d = date(2026, 10, 31)
+    daily_refresh.accrue_daily_shared_costs(for_date=d, fx_rate=95.0)
+
+    db = SessionLocal()
+    try:
+        rows = db.query(CostEvent).filter(CostEvent.dedupe_key.like("accrual:%:2026-10-31")).all()
+        assert len(rows) == 5
+        assert {r.period for r in rows} == {"2026-10"}
+        assert {r.occurred_at.date() for r in rows} == {d}
+    finally:
+        db.close()

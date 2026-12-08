@@ -10,7 +10,7 @@ Responsible for:
 from __future__ import annotations
 
 import calendar
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import json
 import logging
 import os
@@ -141,6 +141,8 @@ def accrue_daily_shared_costs(
     active_fx = fx_rate or float(card.get("usd_to_inr", 95.0))
 
     events: List[CostEvent] = []
+    # File each accrual under the day it is for, not the day the catch-up happens to run.
+    day_end = datetime.combine(target_d, time(23, 59, 59), tzinfo=timezone.utc)
 
     # 1. Cloud Run (prefer real Cloud Monitoring measured usage; fallback to idle accrual if offline)
     cr_events = []
@@ -172,6 +174,7 @@ def accrue_daily_shared_costs(
                 "min_instances": min_instances,
             },
             source="accrued",
+            occurred_at=day_end,
             dedupe_key=f"accrual:cloud_run_service:{date_str}",
             note=f"Daily shared accrual for {date_str} (min_instances={min_instances})",
             fx_rate=active_fx,
@@ -198,6 +201,7 @@ def accrue_daily_shared_costs(
                 "gb_months": 0.5 / days_in_month,
             },
             source="accrued",
+            occurred_at=day_end,
             dedupe_key=f"accrual:neon:{date_str}",
             note=f"Daily shared accrual for {date_str} (Neon Launch / CU share)",
             fx_rate=active_fx,
@@ -216,6 +220,7 @@ def accrue_daily_shared_costs(
             "daily_usd": vercel_monthly / days_in_month,
         },
         source="accrued",
+        occurred_at=day_end,
         dedupe_key=f"accrual:vercel:{date_str}",
         note=f"Daily shared accrual for {date_str} (Vercel seat ${vercel_monthly}/mo)",
         fx_rate=active_fx,
@@ -234,6 +239,7 @@ def accrue_daily_shared_costs(
             "daily_usd": other_monthly / days_in_month,
         },
         source="accrued",
+        occurred_at=day_end,
         dedupe_key=f"accrual:other:{date_str}",
         note=f"Daily shared accrual for {date_str} (GCP shared logging/builds)",
         fx_rate=active_fx,
@@ -266,6 +272,7 @@ def accrue_daily_shared_costs(
                 "gb_months": billable_gb / days_in_month,
             },
             source="accrued",
+            occurred_at=day_end,
             dedupe_key=f"accrual:r2_storage:{date_str}",
             note=f"Daily R2 storage accrual for {date_str} ({total_gb:.2f} GB total, {billable_gb:.2f} GB billable)",
             fx_rate=active_fx,
