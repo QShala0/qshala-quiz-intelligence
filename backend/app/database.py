@@ -423,12 +423,20 @@ def inspect_schema_status(target_engine=None) -> dict:
     return {"missing_tables": missing_tables, "missing_columns": missing_columns}
 
 
-def startup_maintenance_mode() -> str:
+def deck_reextract_repair_enabled() -> bool:
+    """The deck re-extraction repair ADDS, REWRITES and DELETES questions, tags them by rules only and creates no
+    embeddings. It runs only when someone asks for it with DECK_REEXTRACT_REPAIR=on: never by default, neither at
+    startup nor in the weekly maintenance job."""
+    return (os.environ.get("DECK_REEXTRACT_REPAIR") or "").strip().lower() in ("1", "on", "true", "yes")
+
+
+def startup_maintenance_mode(target_engine=None) -> str:
     """Whole-vault repair passes (legacy backfill, bilingual repair, specialised-question heal). Each one scans every
     question, so each start of a process that runs them costs a full read of the table over the network.
       'off'        (default on Cloud Run, service and Job): they do not run at startup.
       'background' they run in a thread after the app is already serving.
-      'sync'       (default everywhere else, so local dev and tests behave exactly as before): they run before the app starts.
+      'sync'       (default on a local SQLite database, so local dev and tests behave as before): they run before the app starts.
+    A process outside Cloud Run that points at PostgreSQL (a laptop connected to the live database) also defaults to 'off'.
     Override with STARTUP_MAINTENANCE_MODE=sync|background|off. To run them once on Cloud Run (for example after
     importing old data), set STARTUP_MAINTENANCE_MODE=background for one deploy, then remove it."""
     v = (os.environ.get("STARTUP_MAINTENANCE_MODE") or "").strip().lower()
@@ -437,7 +445,10 @@ def startup_maintenance_mode() -> str:
     if v in ("sync", "background", "off"):
         return v
     # A Cloud Run Job container sets CLOUD_RUN_JOB (not K_SERVICE); without this it would scan the vault on every run.
-    return "off" if (os.environ.get("K_SERVICE") or os.environ.get("CLOUD_RUN_JOB")) else "sync"
+    if os.environ.get("K_SERVICE") or os.environ.get("CLOUD_RUN_JOB"):
+        return "off"
+    eng = target_engine or engine
+    return "off" if eng is not None and eng.dialect.name == "postgresql" else "sync"
 
 
 def schema_is_ensured(target_engine=None) -> bool:
@@ -505,7 +516,10 @@ def run_startup_repairs(target_engine=None) -> None:
     except Exception as be:
         logger.debug(f"Legacy backfill notice: {be}")
 
-    # Idempotent repair pass for broken bilingual / Agastya-style deck extractions
+    # Repair pass for broken bilingual / Agastya-style deck extractions. Opt-in: see deck_reextract_repair_enabled.
+    if not deck_reextract_repair_enabled():
+        logger.info("Deck re-extraction repair skipped (set DECK_REEXTRACT_REPAIR=on to run it)")
+        return
     try:
         from backend.app.services.ingestion.repair_bilingual import repair_broken_deck_extractions
         sess = session_factory()
@@ -530,7 +544,7 @@ def ensure_schema_columns(
         return True
 
     if run_repairs is None:
-        run_repairs = not _is_serverless
+        run_repairs = not _is_serverless and startup_maintenance_mode(eng) == "sync"
 
     eng_is_postgres = eng.dialect.name == "postgresql"
     cache_key = (id(eng), str(eng.url))

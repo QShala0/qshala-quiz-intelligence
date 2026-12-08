@@ -4,9 +4,10 @@
 
 These passes read every question, so they no longer run every time the app or the worker starts (see
 STARTUP_MAINTENANCE_MODE in backend/app/database.py). This script is the scheduled, once-a-week replacement:
-  1. run_startup_repairs: backfill rows saved without a content hash, and repair broken bilingual / deck extractions;
+  1. run_startup_repairs: backfill rows saved without a content hash. The deck re-extraction repair is NOT part of the
+     weekly run: it adds and deletes questions, so it needs DECK_REEXTRACT_REPAIR=on set on purpose;
   2. heal_specialized_questions: rewrite old-style Connect and Stepped-clue rows into the canonical form.
-Both are idempotent: rows that are already correct are left alone.
+Rows that are already correct are left alone.
 
 Environment: DATABASE_URL (Postgres). REQUIRE_POSTGRES=1 is set by default so it can never quietly run against a
 local SQLite file. Never prints the database URL or any key.

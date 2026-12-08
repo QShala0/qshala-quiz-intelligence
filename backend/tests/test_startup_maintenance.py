@@ -6,7 +6,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from backend.app import main as app_main
-from backend.app.database import startup_maintenance_mode
+from backend.app.database import run_startup_repairs, startup_maintenance_mode
 
 
 def test_mode_defaults_off_on_cloud_run_service_and_job_and_sync_elsewhere(monkeypatch):
@@ -87,3 +87,26 @@ def test_sync_mode_runs_inline_and_starts_no_thread(monkeypatch):
         assert not any(t.name == "startup-maintenance" for t in threading.enumerate())
         assert app_main.STARTUP_MAINTENANCE["mode"] == "sync"
         assert app_main.STARTUP_MAINTENANCE["state"] == "done"
+
+
+class _Engine:
+    class dialect:
+        name = "postgresql"
+
+
+def test_a_local_process_on_postgres_never_repairs_by_default(monkeypatch):
+    for var in ("STARTUP_MAINTENANCE_MODE", "K_SERVICE", "CLOUD_RUN_JOB"):
+        monkeypatch.delenv(var, raising=False)
+    assert startup_maintenance_mode(_Engine()) == "off"
+
+
+def test_deck_reextraction_runs_only_when_asked(monkeypatch):
+    calls = []
+    monkeypatch.delenv("DECK_REEXTRACT_REPAIR", raising=False)
+    with patch("backend.app.services.ingestion.repair_bilingual.repair_broken_deck_extractions",
+               lambda *a, **k: calls.append("reextract") or {}):
+        run_startup_repairs()
+        assert calls == []
+        monkeypatch.setenv("DECK_REEXTRACT_REPAIR", "on")
+        run_startup_repairs()
+        assert calls == ["reextract"]
