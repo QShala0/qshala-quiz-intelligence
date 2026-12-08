@@ -51,7 +51,7 @@ router = APIRouter(prefix="/costs", tags=["costs"])
 
 
 class InvoiceCreateRequest(BaseModel):
-    category: str = Field(..., description="Category: gemini, neon, r2, cloud_run_service, vercel, other")
+    category: str = Field(..., description="Category: gemini, neon, r2, cloud_run_service (the whole Cloud Run bill, jobs included), vercel, other")
     period: str = Field(..., description="Billing period in YYYY-MM format")
     amount: float = Field(..., description="Invoice total amount")
     currency: str = Field("INR", description="Currency (USD or INR)")
