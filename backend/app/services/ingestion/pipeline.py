@@ -790,6 +790,8 @@ class IngestionPipeline:
             })
 
             question_models = []
+            from backend.app.services.ingestion.anomaly_rules import apply_deck_guard
+            apply_deck_guard(unique_candidates)
             for q_data in unique_candidates:
                 # Find matching embedding
                 orig_idx = q_data.get("_emb_idx")

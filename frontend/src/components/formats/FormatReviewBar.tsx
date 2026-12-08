@@ -8,19 +8,20 @@ interface Props {
   onConfirm: (id: string) => void;
 }
 
-// Shown in the Needs Review tab for a question whose FORMAT reading was flagged at ingestion: which format was read,
-// how sure the reader was, how the Arrange order was obtained, and why it was flagged.
+// Shown on a held question (and in the Needs Review tab): why it is held, which format was read, how sure the reader
+// was, how the Arrange order was obtained, and the button that releases it.
 export default function FormatReviewBar({ q, busy, onConfirm }: Props) {
   const ex = extractionOf(q.format_payload);
   if (!q.format_needs_review && !ex?.needs_review) return null;
   const style = formatStyle(q.question_format);
   const payload = q.format_payload as { order_source?: string } | null;
   const pct = ex ? Math.round(ex.confidence * 100) : null;
+  const reasons = q.review_reasons?.length ? q.review_reasons : ex?.reasons ?? [];
   return (
     <div className="mt-2 rounded-lg border border-rose-200 bg-rose-50/60 px-3 py-2 text-[12px]" data-testid="format-review-bar">
       <div className="flex flex-wrap items-center gap-1.5">
         <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
-        <span className="font-semibold text-rose-800">Format needs a look</span>
+        <span className="font-semibold text-rose-800">Held from quizzes</span>
         <span className={`rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${style.chip}`} data-testid="review-format">{style.label}</span>
         {pct !== null && (
           <span className={`rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${confidenceTone(ex!.confidence)}`} data-testid="review-confidence">
@@ -45,15 +46,15 @@ export default function FormatReviewBar({ q, busy, onConfirm }: Props) {
           disabled={busy}
           onClick={() => onConfirm(q.id)}
           className="ml-auto inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
-          title="The reading is right as it stands"
+          title="The question is right as it stands: quizzes may use it again"
         >
           <CheckCircle className="h-3 w-3" />
-          Confirm reading
+          Looks right, release
         </button>
       </div>
-      {ex && ex.reasons.length > 0 && (
-        <ul className="mt-1 list-disc pl-5 text-[11.5px] text-rose-900/80">
-          {ex.reasons.map((r, i) => <li key={i}>{r}</li>)}
+      {reasons.length > 0 && (
+        <ul className="mt-1 list-disc pl-5 text-[11.5px] text-rose-900/80" data-testid="review-reasons">
+          {reasons.map((r, i) => <li key={i}>{r}</li>)}
         </ul>
       )}
     </div>

@@ -66,11 +66,13 @@ class QuestionResponse(QuestionBase):
     answer_slide_id: Optional[str] = None
     created_at: datetime
     document_title: Optional[str] = None
+    document_filename: Optional[str] = None
     slide_number: Optional[int] = None
     duplicate_of_text: Optional[str] = None
     duplicate_of_answer: Optional[str] = None
     # The existing question a POSSIBLE_DUPLICATE candidate matched: options and media, so the review dialog can show both sides.
     duplicate_of_details: Optional[Dict[str, Any]] = None
+    review_reasons: List[str] = []
     # v6 tags shown in the list row (the full set is in GET /questions/{id}/detail)
     question_number: Optional[int] = None
     question_label: Optional[str] = None

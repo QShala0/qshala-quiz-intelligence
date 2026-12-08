@@ -464,6 +464,8 @@ class JobQueueService:
         doc = db.query(Document).filter(Document.id == doc_id).first() if doc_id else None
 
         question_models = []
+        from backend.app.services.ingestion.anomaly_rules import apply_deck_guard
+        apply_deck_guard(tagged_questions)
         for q_data in tagged_questions:
             c_idx = q_data.get("canonical_idx")
             emb = None

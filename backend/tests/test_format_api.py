@@ -342,3 +342,17 @@ def test_startup_healer_leaves_format_aware_questions_alone():
     finally:
         _drop(d1, q1)
         _drop(d2, q2)
+
+
+def test_an_older_held_question_shows_why_and_can_be_released():
+    d, q = _store({"question_text": "Which river flows through Cairo?", "answer": "See image",
+                   "question_format": "STANDARD_QA", "format_payload": None, "play_mode": None, "slot": "LIVE",
+                   "_ingest": {"needs_review": True}})
+    try:
+        body = client.get(f"{API}/questions/{q}").json()
+        assert body["format_needs_review"] is True and any("in words" in r for r in body["review_reasons"])
+        released = client.post(f"{API}/questions/{q}/accept-format-review").json()
+        assert released["format_needs_review"] is False and released["review_reasons"] == []
+        assert released["format_payload"] is None          # releasing never invents an extraction block
+    finally:
+        _drop(d, q)

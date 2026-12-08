@@ -21,6 +21,29 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/questions", tags=["Knowledge Base Questions"])
 
 
+def _add_review_reasons(db: Session, responses: List[QuestionResponse]) -> None:
+    """Say why each held question is held, from the same rules the import uses. Computed on read, never stored."""
+    held = [r for r in responses if r.format_needs_review]
+    if not held:
+        return
+    from backend.app.services.ingestion.anomaly_rules import HIGH, REASONS, detect_anomalies, repeated_in_deck
+    decks: Dict[str, List[Any]] = {}
+    for row in db.query(Question.id, Question.document_id, Question.question_text, Question.answer).\
+            filter(Question.document_id.in_({r.document_id for r in held})).\
+            order_by(Question.created_at, Question.id).all():
+        decks.setdefault(row.document_id, []).append(row)
+    repeated = {rows[i].id for rows in decks.values() for i in repeated_in_deck(rows)}
+    for r in held:
+        codes = [a.code for a in detect_anomalies(r) if a.severity == HIGH]
+        if r.id in repeated:
+            codes.append("REPEATED_IN_DECK")
+        reasons = [REASONS[c] for c in codes if c in REASONS]
+        extraction = r.format_payload.get("extraction") if isinstance(r.format_payload, dict) else None
+        if isinstance(extraction, dict):
+            reasons += [str(x) for x in extraction.get("reasons") or [] if extraction.get("needs_review")]
+        r.review_reasons = reasons or ["Held for a person to check against the slide."]
+
+
 def _enrich(db: Session, responses: List[QuestionResponse]) -> List[QuestionResponse]:
     """Attach the v6 list-row fields (number, topic paths, Repeated) with three batched queries."""
     if not responses:
@@ -45,6 +68,7 @@ def _enrich(db: Session, responses: List[QuestionResponse]) -> List[QuestionResp
         r.topic_paths = paths.get(r.id, [])
         r.repeated = reps.get(r.id, [])
         r.repeated_count = len(r.repeated)
+    _add_review_reasons(db, responses)
 
     dup_ids = list({r.duplicate_of_id for r in responses
                     if r.duplicate_of_id and (not r.duplicate_of_text or r.duplicate_status == "POSSIBLE_DUPLICATE")})
@@ -217,6 +241,7 @@ def to_question_response(q: Question, doc: Optional[Document], slide: Optional[S
         duplicate_of_answer=dup_ans,
         created_at=q.created_at,
         document_title=doc.title if doc else None,
+        document_filename=doc.filename if doc else None,
         slide_number=slide.slide_number if slide else None
     )
 
@@ -485,12 +510,12 @@ async def search_questions(
 
     def _filtered_search(override_doc_ids: Optional[List[str]] = None, keywords: Optional[str] = None):
         target_doc_ids = override_doc_ids if override_doc_ids is not None else doc_ids_list
-        # A list row only shows the deck title and slide number, and never the vector, so only those are loaded
+        # A list row only shows the deck name and slide number, and never the vector, so only those are loaded
         # (the deck's progress log and the slide's text and vector made each row about 5 KB). The duplicate's text
         # is filled for the whole page by _enrich in one query.
         q_builder = db.query(Question, Document, Slide).\
             options(defer(Question.embedding),
-                    load_only(Document.id, Document.title),
+                    load_only(Document.id, Document.title, Document.filename),
                     load_only(Slide.id, Slide.slide_number)).\
             outerjoin(Document, Question.document_id == Document.id).\
             outerjoin(Slide, Question.slide_id == Slide.id)
@@ -697,15 +722,20 @@ def _needs_review_ids(db: Session):
 
 
 def _confirm_format_reading(q: Question) -> bool:
-    """Mark a flagged format reading as checked by a person (it leaves the review queue). True if it changed."""
+    """Mark a held question as checked by a person (it leaves the review queue). True if it changed.
+
+    Older questions have no ``extraction`` block; they are released too, and no block is added to them, because a
+    payload that gains one starts being rendered as the new format.
+    """
     import copy
     fp = q.format_payload
     ex = fp.get("extraction") if isinstance(fp, dict) else None
-    if not isinstance(ex, dict) or not (ex.get("needs_review") or q.format_needs_review):
+    if not (q.format_needs_review or (isinstance(ex, dict) and ex.get("needs_review"))):
         return False
-    new = copy.deepcopy(fp)
-    new["extraction"].update({"needs_review": False, "reviewed": True, "route": "accept"})
-    q.format_payload = new
+    if isinstance(ex, dict):
+        new = copy.deepcopy(fp)
+        new["extraction"].update({"needs_review": False, "reviewed": True, "route": "accept"})
+        q.format_payload = new
     q.format_needs_review = False
     return True
 

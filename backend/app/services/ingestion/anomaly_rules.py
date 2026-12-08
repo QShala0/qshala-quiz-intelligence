@@ -37,6 +37,60 @@ _PLACEHOLDER_CLUE = "additional context clue"
 _ANSWER_PLACEHOLDER = re.compile(r"^(?:slide|item|image|picture)\s*\d+$", re.IGNORECASE)
 _BARE_SMALL_NUMBER = re.compile(r"^\d{1,2}$")
 _ANSWER_LABEL = re.compile(r"(?im)(?:^|\s)(?:answer|ans)\s*[:\-]\s*\S")
+# The answer is only a pointer to a picture or clip: nobody can read it out.
+_ANSWER_SEE_MEDIA = re.compile(r"^(?:see|refer to)\s+(?:the\s+)?(?:image|picture|video|audio|clip)s?\s*[.!]?$", re.IGNORECASE)
+# A divider, heading or credit line taken as the answer.
+_ANSWER_FURNITURE = re.compile(
+    r"^(?:answers?(?:\s+follows)?|follows|theme\s+answer|clues?|set\s*[–—-]?\s*\d+|thank\s*you|get\s+ready"
+    r"|image\s+source\b.*|source\s*:.*|one\s+last\s+.*)[\s.!…:]*$",
+    re.IGNORECASE,
+)
+# QShala's own intro, advert and sign-off slides.
+_PROMO = re.compile(
+    r"follow us|like our questions|your child will|sunday family quiz|we are a bangalore[- ]based"
+    r"|what subscribers have been saying|hope you enjoyed|www\.qshala|@qshala",
+    re.IGNORECASE,
+)
+# Contact details only count in the question: a real answer may legitimately quote an address.
+_CONTACT = re.compile(r"[\w.+-]+@[\w-]+\.[a-z]{2,}|\+91[\s-]?\d{4}", re.IGNORECASE)
+
+# One question normally covers a few slides. These formats legitimately run long.
+MERGED_SPAN = 9
+_LONG_FORMATS = {"STEPPED_CLUE", "IMAGE_REVEAL", "LIST_IT", "ARRANGE_ORDER"}
+_CONNECT_MAX_CHARS = 600
+
+# Prompts that quiz masters really do reuse, so the same words twice in one deck mean nothing.
+_STOCK_PROMPT = re.compile(r"overall theme|what (?:is the )?(?:common )?(?:thread|concept|link|connect)|identify what is shown",
+                           re.IGNORECASE)
+_REPEAT_MIN_WORDS = 8
+_NO_ANSWER_CODES = {"ANSWER_EMPTY", "ANSWER_PLACEHOLDER", "ANSWER_SEE_MEDIA", "ANSWER_FURNITURE"}
+
+# What a quiz master is told when a question is held. Only HIGH codes hold a question.
+REASONS = {
+    "ANSWER_EMPTY": "There is no answer.",
+    "ANSWER_PLACEHOLDER": "The answer is a slide or item number, not a real answer.",
+    "ANSWER_SEE_MEDIA": "The answer only says to look at a picture or clip. It needs the answer in words.",
+    "ANSWER_FURNITURE": "The answer is a heading or divider from the slide, not an answer.",
+    "ANSWER_TOO_SHORT": "The answer is too short to be right.",
+    "ANSWER_EQUALS_QUESTION": "The answer is the same as the question.",
+    "TEXT_EMPTY": "There is no question text.",
+    "INSTRUCTION_SLIDE": "This looks like an instructions slide, not a question.",
+    "PROMO_SLIDE": "Intro, advert or contact text got into this question.",
+    "SLIDES_MERGED": "It covers many slides, so several questions are probably merged.",
+    "REPEATED_IN_DECK": "The same question is stored more than once from this deck.",
+    "ANSWER_LABEL_IN_QUESTION": "The question text contains the answer line.",
+    "LEGACY_CONNECT_4": "Old Connect format that no longer displays properly.",
+    "PAYLOAD_NO_EXTRACTION": "Read by the old method, so its format may display wrongly.",
+    "STEPPED_PLACEHOLDER_CLUE": "A clue is filler text, not the real clue.",
+    "IMAGE_FORMAT_NO_IMAGES": "A picture format with no pictures.",
+    "TOPIC_IS_FORMAT_LABEL": "The topic is the name of a round or format.",
+}
+
+
+def slide_span(source_slide_range: Any) -> int:
+    """How many slides ``"Slide 25-50"`` covers; 0 when unknown."""
+    nums = [int(n) for n in re.findall(r"\d+", source_slide_range or "")] if isinstance(source_slide_range, str) else []
+    return nums[-1] - nums[0] + 1 if nums else 0
 
 
 # Deck intro / rules / scoring slides that were stored as if they were questions.
@@ -112,6 +166,10 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
     else:
         if _ANSWER_PLACEHOLDER.match(ans) or (fmt == "ARRANGE_ORDER" and _BARE_SMALL_NUMBER.match(ans)):
             add("ANSWER_PLACEHOLDER", HIGH, ans[:40])
+        elif _ANSWER_SEE_MEDIA.match(ans):
+            add("ANSWER_SEE_MEDIA", HIGH, ans[:40])
+        elif _ANSWER_FURNITURE.match(ans):
+            add("ANSWER_FURNITURE", HIGH, ans[:40])
         elif len(ans) < 2 and not ans.isdigit():
             add("ANSWER_TOO_SHORT", HIGH, ans)
         if qt and ans.lower() == qt.lower():
@@ -134,6 +192,12 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
             add("TEXT_TOO_SHORT", MEDIUM, qt[:40])
         if any(_SCORING_LINE.match(ln.strip()) or _ROUND_HEADER_LINE.match(ln.strip()) for ln in qt.splitlines()):
             add("TEXT_SCORING_LINE", LOW)
+
+    if _PROMO.search(f"{qt}\n{ans}") or _CONTACT.search(qt):
+        add("PROMO_SLIDE", HIGH)
+    span = slide_span(_get(row, "source_slide_range"))
+    if span >= MERGED_SPAN and fmt not in _LONG_FORMATS and (fmt not in ("CONNECT", "CONNECT_4") or len(qt) > _CONNECT_MAX_CHARS):
+        add("SLIDES_MERGED", HIGH, f"{span} slides")
 
     # ---- format and payload ----
     if fmt == "CONNECT_4":
@@ -178,6 +242,51 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
 
     found.sort(key=lambda a: (SEVERITY_ORDER[a.severity], a.code))
     return found
+
+
+def repeated_in_deck(rows: List[Any]) -> List[int]:
+    """Positions (in ``rows``, all from ONE deck) to hold because the deck gave the same question more than once.
+
+    If only one copy has a real answer, that copy is kept (the others are already held for their answers). If the real
+    answers are all the same, the first is kept. Otherwise an answer is mis-paired somewhere, so every copy is held.
+    """
+    groups: Dict[str, List[int]] = {}
+    for i, row in enumerate(rows):
+        qt = _text(_get(row, "question_text"))
+        key = re.sub(r"\W+", " ", qt.lower()).strip()
+        if len(key.split()) >= _REPEAT_MIN_WORDS and not _STOCK_PROMPT.search(qt):
+            groups.setdefault(key, []).append(i)
+    held: List[int] = []
+    for idx in groups.values():
+        if len(idx) < 2:
+            continue
+        good = [i for i in idx if not _NO_ANSWER_CODES & {a.code for a in detect_anomalies(rows[i])}]
+        answers = {re.sub(r"\W+", " ", _text(_get(rows[i], "answer")).lower()).strip() for i in good}
+        if len(good) == 1:
+            held += [i for i in idx if i != good[0]]
+        elif len(answers) == 1:
+            held += [i for i in idx if i != good[0]]
+        else:
+            held += idx
+    return sorted(held)
+
+
+def apply_deck_guard(questions: List[Dict[str, Any]]) -> int:
+    """Ingest-time guard for what one row cannot show: repeats within the deck being ingested. Never raises."""
+    import logging
+
+    try:
+        held = repeated_in_deck(questions)
+        for i in held:
+            ingest = questions[i].setdefault("_ingest", {})
+            ingest["needs_review"] = True
+            reasons = ingest.setdefault("review_reasons", [])
+            if "REPEATED_IN_DECK" not in reasons:
+                reasons.append("REPEATED_IN_DECK")
+        return len(held)
+    except Exception:  # checking must never break ingestion
+        logging.getLogger(__name__).warning("deck guard failed", exc_info=True)
+        return 0
 
 
 def worst_severity(anomalies: Iterable[Anomaly]) -> Optional[str]:

@@ -426,7 +426,7 @@ def inspect_schema_status(target_engine=None) -> dict:
 def deck_reextract_repair_enabled() -> bool:
     """The deck re-extraction repair ADDS, REWRITES and DELETES questions, tags them by rules only and creates no
     embeddings. It runs only when someone asks for it with DECK_REEXTRACT_REPAIR=on: never by default, neither at
-    startup nor in the weekly maintenance job."""
+    startup nor from any scheduled job."""
     return (os.environ.get("DECK_REEXTRACT_REPAIR") or "").strip().lower() in ("1", "on", "true", "yes")
 
 
