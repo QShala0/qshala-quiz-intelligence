@@ -2,7 +2,8 @@ name: Weekly vault maintenance
 
 # Runs the whole-vault repair and heal passes once a week. They used to run every time the backend or the worker
 # started (a full read of the question table each time, which is Neon network transfer); on Cloud Run they are now off
-# at startup (STARTUP_MAINTENANCE_MODE) and this is the scheduled replacement. Both passes are idempotent.
+# at startup (STARTUP_MAINTENANCE_MODE) and this is the scheduled replacement. The deck re-extraction repair, which
+# adds and deletes questions, is opt-in (DECK_REEXTRACT_REPAIR) and is deliberately not set here.
 # Needs the repository secret DATABASE_URL (already used by the nightly backup). Run it by hand from the Actions tab
 # with "Run workflow". GitHub emails the account that last pushed this file when a scheduled run fails.
 on:
