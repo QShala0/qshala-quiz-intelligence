@@ -152,6 +152,9 @@ def sync_neon_usage_events(
     active_fx = float(fx_rate or card.get("usd_to_inr", 95.0))
 
     period_start = usage.get("period_start") or f"{target_date.strftime('%Y-%m')}-01T00:00:00Z"
+    # Neon only reports the current billing period; it cannot describe a day before it.
+    if target_date.isoformat() < period_start[:10]:
+        return []
     prev_cu, last_date = _get_recorded_neon_state_for_period(usage["project_id"], period_start)
     delta_cu = max(0.0, usage["cu_hours"] - prev_cu)
     billable_gb = max(0.0, usage["storage_gb"])  # Launch plan: no free storage deduction

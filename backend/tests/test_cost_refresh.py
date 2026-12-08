@@ -191,3 +191,49 @@ def test_refresh_api_endpoint():
             # Bad target_date format -> 400
             res = client.post("/costs/refresh?target_date=not-a-date", headers={"X-Cron-Secret": "secret123"})
             assert res.status_code == 400
+
+
+def test_accruals_are_filed_under_their_own_day():
+    """A catch-up run for a past day must not file that day's cost under the current month."""
+    d = date(2026, 10, 31)
+    daily_refresh.accrue_daily_shared_costs(for_date=d, fx_rate=95.0)
+
+    db = SessionLocal()
+    try:
+        rows = db.query(CostEvent).filter(CostEvent.dedupe_key.like("accrual:%:2026-10-31")).all()
+        assert len(rows) == 5
+        assert {r.period for r in rows} == {"2026-10"}
+        assert {r.occurred_at.date() for r in rows} == {d}
+    finally:
+        db.close()
+
+
+def test_daily_accrual_uses_live_syncs_once_per_day():
+    """The live syncs are really called, and a recorded day is not fetched or estimated again."""
+    from unittest.mock import patch
+    d = date(2026, 10, 15)
+    base = "backend.app.services.costs"
+    with patch(f"{base}.cloud_run_usage.sync_cloud_run_usage_events", return_value=[]) as cr, \
+            patch(f"{base}.neon_usage.sync_neon_usage_events", return_value=[]) as neon, \
+            patch(f"{base}.r2_usage.sync_r2_usage_events", return_value=[]) as r2:
+        daily_refresh.accrue_daily_shared_costs(for_date=d, fx_rate=95.0)
+        daily_refresh.accrue_daily_shared_costs(for_date=d, fx_rate=95.0)
+
+    assert (cr.call_count, neon.call_count, r2.call_count) == (1, 1, 1)
+    assert cr.call_args.kwargs["start_date"] == d
+    assert cr.call_args.kwargs["include_jobs"] is False
+    assert neon.call_args.kwargs["target_date"] == d
+
+
+def test_refresh_records_only_finished_days():
+    """A refresh for today records yesterday, never the part-day in progress."""
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import patch
+    today = datetime.now(timezone.utc).date()
+    with patch.object(daily_refresh, "accrue_daily_shared_costs", return_value=[]) as accrue, \
+            patch.object(daily_refresh, "fetch_fx_rate", return_value=(95.0, "test", False)), \
+            patch.object(daily_refresh, "check_gemini_price_changes", return_value=None), \
+            patch("backend.app.services.costs.bigquery_reconciliation.sync_gemini_billed_events", return_value=[]):
+        daily_refresh.run_daily_refresh()
+
+    assert accrue.call_args.args[0] == today - timedelta(days=1)

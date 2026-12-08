@@ -343,6 +343,7 @@ def sync_cloud_run_usage_events(
     dry_run: bool = False,
     token: Optional[str] = None,
     client: Optional[httpx.Client] = None,
+    include_jobs: bool = True,
 ) -> List[Any]:
     """Sync Cloud Run service and job usage from Cloud Monitoring into cost ledger."""
     tok = token or get_gcp_access_token()
@@ -420,7 +421,8 @@ def sync_cloud_run_usage_events(
             events.append(ev)
 
     # Job events
-    for (j_name, loc, d_str), metrics in sorted(usage.get("job", {}).items()):
+    jobs = usage.get("job", {}) if include_jobs else {}
+    for (j_name, loc, d_str), metrics in sorted(jobs.items()):
         billable_s = metrics["billable_s"]
         if billable_s <= 0 or dry_run:
             continue

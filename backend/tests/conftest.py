@@ -44,9 +44,14 @@ _block_real_services()
 import pytest
 
 @pytest.fixture(autouse=True)
-def _no_real_gemini_or_r2():
+def _no_real_gemini_or_r2(monkeypatch):
     """Re-applied before every test, so a test that restores settings cannot leave real services switched on."""
     _block_real_services()
+    # The cost ledger's usage collectors must not reach Cloud Monitoring, Neon or Cloudflare either.
+    for name in ("NEON_API_KEY", "CLOUDFLARE_API_TOKEN", "GCP_ACCESS_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    from backend.app.services.costs import cloud_run_usage
+    monkeypatch.setattr(cloud_run_usage, "get_gcp_access_token", lambda: None)
     yield
 
 
