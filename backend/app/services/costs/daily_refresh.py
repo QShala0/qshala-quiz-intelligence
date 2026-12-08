@@ -121,6 +121,20 @@ def _save_fx_rate(date_str: str, rate: float, source: str) -> None:
         logger.warning("Failed to persist CostFxRate for %s: %s", date_str, e)
 
 
+def _day_recorded(category: str, date_str: str) -> bool:
+    """True when this category already has a usage row (live or estimate) for the day."""
+    db = SessionLocal()
+    try:
+        return (
+            db.query(CostEvent.id)
+            .filter(CostEvent.category == category, CostEvent.dedupe_key.like(f"%:{date_str}"))
+            .first()
+            is not None
+        )
+    finally:
+        db.close()
+
+
 def accrue_daily_shared_costs(
     for_date: Optional[date] = None,
     fx_rate: Optional[float] = None,
@@ -145,20 +159,24 @@ def accrue_daily_shared_costs(
     day_end = datetime.combine(target_d, time(23, 59, 59), tzinfo=timezone.utc)
 
     # 1. Cloud Run (prefer real Cloud Monitoring measured usage; fallback to idle accrual if offline)
+    # A day is recorded once: a second source for the same day would count it twice.
+    cr_done = _day_recorded("cloud_run_service", date_str)
     cr_events = []
-    try:
-        from backend.app.services.costs.cloud_run_usage import sync_cloud_run_usage_events
-        cr_events = sync_cloud_run_usage_events(
-            start_date=target_date,
-            end_date=target_date,
-            fx_rate=active_fx,
-        )
-    except Exception as e:
-        logger.debug("Cloud Run live monitoring sync skipped: %s", e)
+    if not cr_done:
+        try:
+            from backend.app.services.costs.cloud_run_usage import sync_cloud_run_usage_events
+            cr_events = sync_cloud_run_usage_events(
+                start_date=target_d,
+                end_date=target_d,
+                fx_rate=active_fx,
+                include_jobs=False,  # each ingestion run already records its own job cost
+            )
+        except Exception as e:
+            logger.warning("Cloud Run live monitoring sync failed: %s", e)
 
     if cr_events:
         events.extend(cr_events)
-    else:
+    elif not cr_done:
         # Fallback to model-estimated idle accrual (e.g. in offline unit tests)
         cr_cfg = card.get("cloud_run", {})
         vcpu = float(cr_cfg.get("min_instances_vcpu", 2.0))
@@ -183,16 +201,18 @@ def accrue_daily_shared_costs(
             events.append(ev_cr)
 
     # 2. Neon Postgres (prefer live Neon API measured usage; fallback to accrual if offline)
+    neon_done = _day_recorded("neon", date_str)
     neon_events = []
-    try:
-        from backend.app.services.costs.neon_usage import sync_neon_usage_events
-        neon_events = sync_neon_usage_events(target_date=target_date, fx_rate=active_fx)
-    except Exception as e:
-        logger.debug("Neon live usage sync skipped: %s", e)
+    if not neon_done:
+        try:
+            from backend.app.services.costs.neon_usage import sync_neon_usage_events
+            neon_events = sync_neon_usage_events(target_date=target_d, fx_rate=active_fx)
+        except Exception as e:
+            logger.warning("Neon live usage sync failed: %s", e)
 
     if neon_events:
         events.extend(neon_events)
-    else:
+    elif not neon_done:
         ev_neon = record_event(
             category="neon",
             operation="daily_accrual",
@@ -248,16 +268,18 @@ def accrue_daily_shared_costs(
         events.append(ev_other)
 
     # 5. R2 Storage (prefer live Cloudflare GraphQL; fallback to ledger byte estimate)
+    r2_done = _day_recorded("r2", date_str)
     r2_events = []
-    try:
-        from backend.app.services.costs.r2_usage import sync_r2_usage_events
-        r2_events = sync_r2_usage_events(target_date=target_date, fx_rate=active_fx)
-    except Exception as e:
-        logger.debug("Cloudflare R2 live usage sync skipped: %s", e)
+    if not r2_done:
+        try:
+            from backend.app.services.costs.r2_usage import sync_r2_usage_events
+            r2_events = sync_r2_usage_events(target_date=target_d, fx_rate=active_fx)
+        except Exception as e:
+            logger.warning("Cloudflare R2 live usage sync failed: %s", e)
 
     if r2_events:
         events.extend(r2_events)
-    else:
+    elif not r2_done:
         total_r2_bytes = _estimate_live_r2_bytes()
         total_gb = total_r2_bytes / (1024 ** 3)
         free_gb = float(card.get("r2", {}).get("storage_free_gb", 10.0))
@@ -376,7 +398,9 @@ def run_daily_refresh(
     # 2. Daily Accruals
     accruals = []
     if not dry_run:
-        accruals = accrue_daily_shared_costs(target_d, fx_rate=rate)
+        # Only finished days: usage read for today would be a few hours and never updated.
+        yesterday = datetime.now(timezone.utc).date() - timedelta(days=1)
+        accruals = accrue_daily_shared_costs(min(target_d, yesterday), fx_rate=rate)
 
     # 3. Price Watch
     price_info = check_gemini_price_changes(client=client)
@@ -432,7 +456,7 @@ def catchup_missed_days(max_days: int = 35) -> int:
     """Fill in shared cost accruals for any days since the last successful refresh.
 
     Safe to run on app startup and first cost requests.
-    Ensures catch-up starts from the 1st of the month for every missing day.
+    A run records the day before it, so catch-up restarts from the last run's own date.
     """
     global _LAST_CATCHUP_CHECK
     with _CATCHUP_LOCK:
@@ -455,7 +479,9 @@ def catchup_missed_days(max_days: int = 35) -> int:
 
             if last_run and last_run.finished_at:
                 last_date = last_run.finished_at.date()
-                start_date = max(last_date + timedelta(days=1), first_of_month)
+                if last_date >= today:
+                    return 0
+                start_date = last_date
             else:
                 start_date = first_of_month
 
