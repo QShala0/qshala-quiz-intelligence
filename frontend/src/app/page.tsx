@@ -78,7 +78,7 @@ export default function DashboardPage() {
             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-[13.5px] font-medium text-slate-700 shadow-xs hover:bg-slate-50 hover:text-slate-900 transition-colors"
           >
             <UploadCloud className="h-4 w-4 text-slate-500" />
-            <span>Upload Materials</span>
+            <span>Import</span>
           </Link>
 
           <Link
