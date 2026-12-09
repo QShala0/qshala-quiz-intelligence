@@ -43,8 +43,8 @@ export default function PendingPage() {
         </h1>
 
         <p className="mt-2 text-[13.5px] leading-relaxed text-[#4B5263]">
-          Thank you for signing in! Your organization account has been registered with QShala AI,
-          but an administrator needs to activate your access and assign your team before you can continue.
+          We have received your request. An admin will approve it soon, and you will be able to sign in
+          once they do. Please wait a little while and try again later.
         </p>
 
         {user?.email && (
