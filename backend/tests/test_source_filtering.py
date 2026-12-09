@@ -222,6 +222,9 @@ def _seed_source_fixture(db):
     ]
     for q in questions:
         db.add(q)
+    db.flush()
+    from trusted import trust
+    trust(db, *[q.id for q in questions])
     db.commit()
 
 

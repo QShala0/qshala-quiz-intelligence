@@ -29,6 +29,7 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session, defer
 
 from backend.app.models.question import Question
+from backend.app.services.review_queue import trusted_question_clause
 try:  # tag tables may be absent or renamed on some branches; engine degrades gracefully
     from backend.app.models.qshala_tag import QshalaTag, QshalaQuestionMetadata
 except Exception:  # pragma: no cover
@@ -788,7 +789,8 @@ def _load_bank_uncached(db: Session, slots: tuple = LIVE_ONLY) -> List[Dict[str,
               *(defer(getattr(Question, c)) for c in _BANK_UNUSED_COLUMNS))
           .filter((Question.duplicate_status != "CONFIRMED_DUPLICATE") | (Question.duplicate_status.is_(None)))
           .filter(Question.slot.in_(list(slots)) | Question.slot.is_(None))
-          .filter(Question.format_needs_review.isnot(True)).all())
+          # Only questions that are in neither Possible Duplicates nor Needs Review: a generated quiz must be all trusted.
+          .filter(trusted_question_clause()).all())
     tags: Dict[str, Any] = {}
     try:
         if QshalaTag is None:

@@ -356,3 +356,49 @@ def test_an_older_held_question_shows_why_and_can_be_released():
         assert released["format_payload"] is None          # releasing never invents an extraction block
     finally:
         _drop(d, q)
+
+
+def test_held_questions_stay_out_of_the_bank_list_and_stay_in_review():
+    d, q = _store({"question_text": "Which zzqheld river flows through Cairo?", "answer": "See image",
+                   "question_format": "STANDARD_QA", "format_payload": None, "play_mode": None, "slot": "LIVE",
+                   "_ingest": {"needs_review": True}})
+    try:
+        everything = client.get(f"{API}/questions", params={"document_id": d}).json()
+        assert [x["id"] for x in everything] == [q]                       # other screens are unchanged
+        for params in ({"document_id": d, "held": "exclude"}, {"query": "zzqheld", "held": "exclude"}):
+            assert client.get(f"{API}/questions", params=params).json() == []
+        assert client.get(f"{API}/questions/needs-review", params={"limit": 200}).json()[0]["format_needs_review"] is True
+        client.post(f"{API}/questions/{q}/accept-format-review")
+        shown = client.get(f"{API}/questions", params={"document_id": d, "held": "exclude"}).json()
+        assert [x["id"] for x in shown] == [q]
+    finally:
+        _drop(d, q)
+
+
+def test_possible_duplicates_and_untrusted_tags_stay_out_of_the_bank_list_and_prompt_quizzes():
+    plain = {"answer": "Nile", "question_format": "STANDARD_QA", "format_payload": None, "play_mode": None, "slot": "LIVE"}
+    good = _store({**plain, "question_text": "Which zzqtrust river flows through Cairo?"})
+    dup = _store({**plain, "question_text": "Which zzqtrust river runs through Cairo?"}, duplicate_status="POSSIBLE_DUPLICATE")
+    untagged = _store({**plain, "question_text": "Which zzqtrust river crosses Cairo city?"}, well_tagged=False)
+    pairs = [good, dup, untagged]
+    try:
+        shown = {x["id"] for x in client.get(f"{API}/questions", params={"query": "zzqtrust", "held": "exclude", "limit": 50}).json()}
+        assert shown == {good[1]}
+        smart = {x["id"] for x in client.get(f"{API}/questions", params={"query": "zzqtrust", "held": "exclude", "match": "smart", "limit": 50}).json()}
+        assert dup[1] not in smart and untagged[1] not in smart
+        # the other tabs still list them
+        assert {x["id"] for x in client.get(f"{API}/questions", params={"query": "zzqtrust", "limit": 50}).json()} == {p[1] for p in pairs}
+        assert dup[1] in {x["id"] for x in client.get(f"{API}/questions/duplicates", params={"limit": 100}).json()}
+        assert untagged[1] in {x["id"] for x in client.get(f"{API}/questions/needs-review", params={"limit": 200}).json()}
+        from backend.app.services.prompt_quiz.engine import _load_bank_uncached
+        db = SessionLocal()
+        try:
+            bank_ids = {b["id"] for b in _load_bank_uncached(db)}
+        finally:
+            db.close()
+        assert good[1] in bank_ids and dup[1] not in bank_ids and untagged[1] not in bank_ids
+    finally:
+        from backend.app.routers.questions import invalidate_search_scope_cache
+        invalidate_search_scope_cache()          # the search warmed the deck list; later tests use other databases
+        for d, q in pairs:
+            _drop(d, q)

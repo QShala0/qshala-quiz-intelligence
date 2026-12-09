@@ -183,6 +183,8 @@ export function useVaultQuestions(
     document_ids: selectedDeckIds.length > 0 ? selectedDeckIds : undefined,
     grade_min: gradeMin !== '' ? Number(gradeMin) : undefined,
     duplicate_status: activeTab === 'duplicates' ? 'POSSIBLE_DUPLICATE' : undefined,
+    // All Questions shows only trusted questions; possible duplicates and review items live on their own tabs.
+    held: activeTab === 'all' ? ('exclude' as const) : undefined,
     sort_by: sortBy,
     sort_order: sortOrder,
     limit: PAGE_SIZE,
@@ -193,14 +195,16 @@ export function useVaultQuestions(
   // Append the next page to what is already shown. A newer search (filters changed) supersedes it via the same
   // abort controller, and rows already shown are never added twice.
   const loadMore = async () => {
-    if (loadingMore || loading || !hasMore || activeTab === 'review') return;
+    if (loadingMore || loading || !hasMore) return;
     const controller = new AbortController();
     inFlightRequest.current?.abort();
     inFlightRequest.current = controller;
     setLoadingMore(true);
     setLoadMoreError(null);
     try {
-      const { items, total: matches } = await api.searchQuestionsPage(searchParams(questions.length, controller.signal));
+      const { items, total: matches } = activeTab === 'review'
+        ? { items: await api.getReviewCandidates(controller.signal, questions.length, PAGE_SIZE), total: reviewCount }
+        : await api.searchQuestionsPage(searchParams(questions.length, controller.signal));
       if (inFlightRequest.current !== controller) return;
       const seen = new Set(questions.map((q) => q.id));
       const fresh = items.filter((q) => !seen.has(q.id));
@@ -243,12 +247,15 @@ export function useVaultQuestions(
     setLoadingMore(false);
     try {
       if (activeTab === 'review') {
-        const data = await api.getReviewCandidates(controller.signal);
+        const [data, count] = await Promise.all([
+          api.getReviewCandidates(controller.signal, 0, PAGE_SIZE),
+          api.getReviewCount(),
+        ]);
         if (inFlightRequest.current !== controller) return;
         setQuestions(data);
-        setReviewCount(data.length);
-        setTotal(data.length);
-        setHasMore(false);
+        setReviewCount(count);
+        setTotal(count);
+        setHasMore(data.length > 0 && data.length < count);
         return;
       }
       const { items, total: matches } = await api.searchQuestionsPage(searchParams(0, controller.signal));

@@ -59,6 +59,7 @@ def _question(db, text, doc_id):
 
 def _tag(db, qid, status, l1, minutes):
     db.add(QshalaTag(question_id=qid, taxonomy_version="v6", source="LLM", status=status, topic_l1=l1,
+                     subtopic_l2="Sub", fit=None if status == "superseded" else "good", confidence=0.9,   # trusted unless superseded
                      created_at=datetime.now(timezone.utc) - timedelta(minutes=minutes)))
 
 
@@ -86,7 +87,7 @@ def test_latest_tag_selection_matches_the_old_python_rule():
         # and the whole bank agrees
         bank = {b["id"]: b for b in engine._load_bank_uncached(db)}
         assert bank[q_conf.id]["topic_l1"] == "Conf" and bank[q_conf.id]["tagged"] is True
-        assert bank[q_none.id]["tagged"] is False
+        assert q_none.id not in bank        # no usable tag at all: it waits in Needs Review, never in a quiz
     finally:
         db.rollback()
         qids = [q_conf.id, q_two.id, q_draft.id, q_none.id]

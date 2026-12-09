@@ -15,6 +15,8 @@ from backend.app.database import SessionLocal
 from backend.app.main import app
 from backend.app.models.document import Document
 from backend.app.models.question import Question
+from backend.app.models.qshala_tag import QshalaTag
+from trusted import trust
 from backend.app.services.export.exporter import QuizExporter
 from backend.app.services.export import format_slides as fs
 from backend.app.services.ingestion.pptx_parser import PPTXParser
@@ -43,6 +45,7 @@ def _seed(slot, fmt, text):
                     file_size_bytes=1, processing_status="COMPLETED"))
     db.add(Question(id=q_id, document_id=doc_id, question_text=text, answer="Answer " + text[:12], topic="Zebra Quiz Topic", slot=slot,
                     question_format=fmt, format_payload={"type": fmt}))
+    trust(db, q_id)
     db.commit()
     db.close()
     return doc_id, q_id
@@ -51,6 +54,7 @@ def _seed(slot, fmt, text):
 def _drop(doc_id, q_id):
     db = SessionLocal()
     try:
+        db.query(QshalaTag).filter(QshalaTag.question_id == q_id).delete(synchronize_session=False)
         db.query(Question).filter(Question.id == q_id).delete(synchronize_session=False)
         db.query(Document).filter(Document.id == doc_id).delete(synchronize_session=False)
         db.commit()

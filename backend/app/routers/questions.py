@@ -16,6 +16,7 @@ from backend.app.models.document import Document, Slide
 from backend.app.schemas.question import QuestionResponse, QuestionUpdate, DuplicateResolveRequest, ArrangeOrderUpdate
 from backend.app.services.retrieval.hybrid_retriever import HybridRetriever, apply_question_scope_filters, apply_keyword_filter
 from backend.app.services import media_cleanup
+from backend.app.services.review_queue import trusted_question_clause
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/questions", tags=["Knowledge Base Questions"])
@@ -463,6 +464,7 @@ async def search_questions(
     match: Optional[str] = Query("exact", description="exact: every typed word must appear in the question (default). smart: semantic ranking with synonyms"),
     sort_by: Optional[str] = Query("created_at"),
     sort_order: Optional[str] = Query("desc"),
+    held: Optional[str] = Query(None, description="exclude: leave out possible duplicates and everything in Needs Review (they live on their own tabs)"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     response: Response = None,
@@ -507,6 +509,7 @@ async def search_questions(
             response.headers["X-Total-Count"] = str(page_info["total"])
 
     smart_match = isinstance(match, str) and match.strip().lower() == "smart"
+    hide_held = isinstance(held, str) and held.strip().lower() == "exclude"
 
     def _filtered_search(override_doc_ids: Optional[List[str]] = None, keywords: Optional[str] = None):
         target_doc_ids = override_doc_ids if override_doc_ids is not None else doc_ids_list
@@ -532,6 +535,8 @@ async def search_questions(
             play_mode=play_mode_str,
             question_format=fmt_str,
         )
+        if hide_held:
+            q_builder = q_builder.filter(trusted_question_clause())
         if keywords:
             q_builder = apply_keyword_filter(q_builder, keywords)
         if topic_str:
@@ -636,9 +641,16 @@ async def search_questions(
         )
 
         def _assemble():
+            trusted_ids = None
+            if hide_held and results:
+                ids = [r["question"].id for r in results]
+                trusted_ids = {row[0] for row in db.query(Question.id).filter(
+                    Question.id.in_(ids), trusted_question_clause()).all()}
             output = []
             seen_q_ids = set()
             for r in results:
+                if trusted_ids is not None and r["question"].id not in trusted_ids:
+                    continue
                 if r["question"].id not in seen_q_ids:
                     seen_q_ids.add(r["question"].id)
                     output.append(to_question_response(r["question"], r["document"], r["slide"]))
@@ -690,33 +702,10 @@ def _needs_review_ids(db: Session):
     - It has been reviewed/confirmed by a human (source='HUMAN' or verified_by is set), OR
     - It has a high-confidence, valid canonical taxonomy subtopic tagged by AI.
     """
-    from backend.app.models.qshala_tag import QshalaTag
-    from sqlalchemy import select, not_, or_, and_, func
+    from sqlalchemy import select
+    from backend.app.services.review_queue import well_tagged_ids
 
-    notes = func.coalesce(QshalaTag.verification_notes, "")
-    well_tagged = select(QshalaTag.question_id).filter(
-        or_(
-            and_(
-                QshalaTag.status == "confirmed",
-                or_(QshalaTag.source == "HUMAN", QshalaTag.verified_by.isnot(None)),
-            ),
-            and_(
-                QshalaTag.subtopic_l2.isnot(None),
-                QshalaTag.subtopic_l2 != "",
-                not_(QshalaTag.subtopic_l2.in_(["Uncategorized", "None", "Unknown"])),
-                or_(
-                    QshalaTag.status == "confirmed",
-                    and_(
-                        QshalaTag.fit == "good",
-                        QshalaTag.confidence >= 0.65,
-                        ~notes.like("%mismatch%"),
-                        ~notes.like("%failed%"),
-                    ),
-                ),
-            ),
-        )
-    ).scalar_subquery()
-
+    well_tagged = well_tagged_ids()
     needs_review = select(Question.id).filter(~Question.id.in_(well_tagged)).scalar_subquery()
     return needs_review, well_tagged
 
@@ -760,7 +749,7 @@ def list_review_candidates(
         outerjoin(Document, Question.document_id == Document.id).\
         outerjoin(Slide, Question.slide_id == Slide.id).\
         filter(or_(and_(Question.id.in_(needs_review), ~Question.id.in_(well_tagged)), _format_flagged_clause())).\
-        order_by(desc(Question.created_at)).\
+        order_by(Question.format_needs_review.is_(True).desc(), desc(Question.created_at), asc(Question.id)).\
         offset(offset).limit(limit).all()
     return _enrich(db, [to_question_response(q, doc, slide) for q, doc, slide in items])
 

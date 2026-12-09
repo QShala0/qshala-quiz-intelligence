@@ -63,6 +63,7 @@ def setup_test_schema(tmp_path_factory):
     from backend.app.database import Base, engine, ensure_schema_columns, SessionLocal
     from backend.app.models.document import Document
     from backend.app.models.question import Question
+    from backend.app.models.qshala_tag import QshalaTag
 
     Base.metadata.create_all(bind=engine)
     ensure_schema_columns()
@@ -144,8 +145,9 @@ def setup_test_schema(tmp_path_factory):
             for kw, sub, top_list, q_tuples in sample_bank:
                 mapped_top, mapped_sub = topic_map.get(kw, ("General Knowledge", sub))
                 for idx, (q_txt, ans) in enumerate(q_tuples, 1):
+                    seed_q_id = str(uuid.uuid4())
                     db.add(Question(
-                        id=str(uuid.uuid4()),
+                        id=seed_q_id,
                         document_id=doc_id,
                         question_text=q_txt,
                         answer=ans,
@@ -156,6 +158,10 @@ def setup_test_schema(tmp_path_factory):
                         difficulty="Hard" if idx > 6 else "Medium",
                         difficulty_score=0.85 if idx > 6 else 0.50,
                     ))
+                    # a person-confirmed topic tag: only trusted questions go into generated quizzes
+                    db.add(QshalaTag(question_id=seed_q_id, taxonomy_version="v6", source="HUMAN", status="confirmed",
+                                     topic_l1=mapped_top, subtopic_l2=mapped_sub, fit="good", confidence=0.95,
+                                     verified_by="quizmaster"))
             db.commit()
     finally:
         db.close()
