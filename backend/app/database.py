@@ -146,9 +146,9 @@ if is_postgres:
             echo=False,
             pool_pre_ping=True,
             pool_recycle=280,
-            pool_size=5,
-            max_overflow=10,
-            pool_timeout=30,
+            pool_size=int(os.environ.get("DB_POOL_SIZE", "20")),
+            max_overflow=int(os.environ.get("DB_MAX_OVERFLOW", "30")),
+            pool_timeout=15,
         )
     )
     _pg_connect_args = (
