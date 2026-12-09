@@ -15,7 +15,10 @@ export default function Logo({ collapsed = false, tagline = false, className = '
       <QT pose="sit" height={collapsed ? 30 : 34} alt="QT, the QShala cat" motion="wiggle" priority />
       {!collapsed && (
         <span className="flex flex-col leading-none">
-          <span className="text-[22px] font-black tracking-tight text-slate-900">QSHALA</span>
+          <span className="flex flex-col text-[17px] font-black leading-[1.1] tracking-tight text-slate-900">
+            <span>Qshala</span>
+            <span>Library</span>
+          </span>
           {tagline && (
             <span className="mt-1 text-[10px] font-semibold text-slate-600">Questions • Quriosity • Quests</span>
           )}
