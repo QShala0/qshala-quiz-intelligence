@@ -32,7 +32,7 @@ export const NAV_ITEMS = [
   { label: 'Questions', href: '/knowledge-base', icon: BookOpen },
   { label: 'Create Quiz', href: '/generate', icon: Sparkles },
   { label: 'Generated Quizzes', href: '/quizzes', icon: FileText },
-  { label: 'Uploads', href: '/uploads', icon: UploadCloud },
+  { label: 'Import', href: '/uploads', icon: UploadCloud },
   { label: 'Settings', href: '/settings', icon: Settings },
 ];
 

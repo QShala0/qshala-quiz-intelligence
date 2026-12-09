@@ -382,7 +382,7 @@ export default function DashboardPage() {
                   href="/uploads"
                   className="mt-3 inline-flex items-center gap-1 text-[13px] font-semibold text-amber-800 hover:text-amber-900 transition-colors"
                 >
-                  <span>Go to Uploads</span>
+                  <span>Go to Import</span>
                   <ArrowRight className="h-3 w-3" />
                 </Link>
               </div>
