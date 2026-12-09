@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
-const SHAREPOINT_BATCH_MAX = 150;
+const SHAREPOINT_BATCH_MAX = 25;
 const TRANSFER_CHUNK_SIZE = 3;
 import {
   AlertTriangle,

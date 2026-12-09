@@ -773,34 +773,34 @@ async def test_concurrent_transfer_next_calls_never_claim_same_row(db):
 
 
 def test_transfer_next_limit_validation():
-    """limit=150 is accepted and limit=151 is rejected."""
+    """limit=25 is accepted and limit=26 is rejected."""
     from fastapi.testclient import TestClient
     from backend.app.config import settings
     from backend.app.main import app
 
     test_client = TestClient(app)
     endpoint = f"{settings.API_V1_STR}/sharepoint/transfer-next"
-    # limit=150 should pass validation (422 would indicate validation rejection)
-    resp150 = test_client.post(f"{endpoint}?limit=150")
-    assert resp150.status_code != 422
+    # limit=25 should pass validation (422 would indicate validation rejection)
+    resp25 = test_client.post(f"{endpoint}?limit=25")
+    assert resp25.status_code != 422
 
-    # limit=151 should fail FastAPI Query validation with 422
-    resp151 = test_client.post(f"{endpoint}?limit=151")
-    assert resp151.status_code == 422
+    # limit=26 should fail FastAPI Query validation with 422
+    resp26 = test_client.post(f"{endpoint}?limit=26")
+    assert resp26.status_code == 422
 
 
 @pytest.mark.anyio
-async def test_stage_and_plan_import_batch_cap_150(db):
+async def test_stage_and_plan_import_batch_cap_25(db):
     """Where an import batch is staged (/import and its plan), refuse or truncate beyond
     SHAREPOINT_BATCH_MAX files and return a clear message and the number left over."""
     # 160 files in selection
     items = []
-    for i in range(160):
+    for i in range(30):
         fid = f"bc_file_{i:03d}"
         fname = f"BatchCap_{i:03d}.pptx"
         items.append({"id": fid, "kind": "file"})
 
-    class MockClient160:
+    class MockClient30:
         async def get_item(self, drive_id, item_id):
             return {
                 "id": item_id, "name": f"{item_id}.pptx", "size": 1000,
@@ -810,22 +810,22 @@ async def test_stage_and_plan_import_batch_cap_150(db):
                 "file": {"hashes": {"quickXorHash": "xor1"}}
             }
 
-    mock_client = MockClient160()
+    mock_client = MockClient30()
     sel_obj = importer.Selection(drive_id="D", items=items)
 
     plan = await importer.plan_import(db, mock_client, sel_obj)
-    assert plan["total_found"] == 160
+    assert plan["total_found"] == 30
     assert plan["batch_capped"] is True
-    assert plan["to_import"] == 150
-    assert plan["leftover"] == 10
-    assert plan["message"] == "150 of 160 selected, import the rest in the next batch"
+    assert plan["to_import"] == 25
+    assert plan["leftover"] == 5
+    assert plan["message"] == "25 of 30 selected, import the rest in the next batch"
 
     staged = await importer.stage_import(db, mock_client, sel_obj)
-    assert staged["selected"] == 150
+    assert staged["selected"] == 25
     assert staged["batch_capped"] is True
-    assert staged["leftover"] == 10
-    assert staged["message"] == "150 of 160 selected, import the rest in the next batch"
-    assert db.query(SharePointFile).filter(SharePointFile.sync_status == "SELECTED").count() == 150
+    assert staged["leftover"] == 5
+    assert staged["message"] == "25 of 30 selected, import the rest in the next batch"
+    assert db.query(SharePointFile).filter(SharePointFile.sync_status == "SELECTED").count() == 25
 
 
 
