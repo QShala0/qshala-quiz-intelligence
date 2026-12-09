@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle, Star, Play, Volume2, Image as ImageIcon, Video, Layers,
-  CheckCircle, Tag, ExternalLink, Pencil, Trash2, FileText,
+  CheckCircle, Tag, ExternalLink, Pencil, Trash2, Bookmark,
 } from 'lucide-react';
 import { HistoricalQuestion } from '../../lib/types';
 import { isPlaceholderIcon } from '../../lib/placeholderIcons';
@@ -351,10 +351,13 @@ function QuestionRow({
 
       {/* Source deck, so a wrong question can be traced to its PPT */}
       {(q.document_filename || q.document_title) && (
-        <p className="mt-1.5 flex items-start gap-1 text-[11px] font-medium text-slate-500">
-          <FileText className="mt-0.5 h-3 w-3 shrink-0" />
-          <span className="break-words min-w-0">{q.document_filename || q.document_title}</span>
-        </p>
+        <div className="mt-2 flex items-center gap-2 rounded-lg border border-slate-100 bg-slate-50/60 px-3.5 py-2 text-[12.5px] text-slate-600">
+          <Bookmark className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+          <span className="break-words min-w-0">
+            Source: <strong className="font-semibold text-slate-800">{q.document_filename || q.document_title}</strong>
+            {q.slide_number ? ` · Slide ${q.slide_number}` : ''}
+          </span>
+        </div>
       )}
     </td>
 
