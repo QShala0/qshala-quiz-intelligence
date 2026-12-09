@@ -120,10 +120,12 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
   const [justCompletedJob, setJustCompletedJob] = useState<{ id: string; filename: string; slides?: number; questions?: number } | null>(null);
   const [cancellingJobDocId, setCancellingJobDocId] = useState<string | null>(null);
   const isPollingInFlightRef = useRef(false);
+  const initialFilesLoadedRef = useRef(false);
   const prevJobStatusMapRef = useRef<Record<string, string>>({});
 
-  const loadSharePointData = async () => {
-    if (isPollingInFlightRef.current) return;
+  const loadSharePointData = async (forceRefreshFiles?: boolean | React.MouseEvent) => {
+    const isForced = forceRefreshFiles === true;
+    if (isPollingInFlightRef.current && !isForced) return;
     isPollingInFlightRef.current = true;
     try {
       const [sStatus, sJobs] = await Promise.all([
@@ -144,13 +146,26 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
       }
       prevJobStatusMapRef.current = nextMap;
 
-      if (hasNewlyFinishedJob) {
+      const shouldFetchFiles = !initialFilesLoadedRef.current || hasNewlyFinishedJob || isForced;
+      if (shouldFetchFiles) {
+        initialFilesLoadedRef.current = true;
         const sFiles = await api
           .listSharePointFiles(undefined, { limit: 100, importedOnly: true })
           .then((res) => res.files)
           .catch(() => null);
         if (sFiles) {
           setFiles(sFiles);
+          if (!createdBackfillDoneRef.current && sFiles.some((f) => !f.sp_created_at)) {
+            createdBackfillDoneRef.current = true;
+            void api
+              .backfillSharePointCreatedDates()
+              .then((res) => {
+                if (res.updated > 0) {
+                  return api.listSharePointFiles(undefined, { limit: 100, importedOnly: true }).then((r) => setFiles(r.files));
+                }
+              })
+              .catch(() => {});
+          }
         }
       }
 

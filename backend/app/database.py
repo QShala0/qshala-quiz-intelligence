@@ -42,6 +42,20 @@ class VectorType(TypeDecorator):
 
 # Try importing pgvector if postgres
 PG_VECTOR_AVAILABLE = False
+def build_pg_engine_kwargs(is_serverless: bool = False) -> dict:
+    """Build SQLAlchemy create_engine kwargs for Postgres."""
+    if is_serverless:
+        return dict(echo=False, poolclass=NullPool)
+    return dict(
+        echo=False,
+        pool_pre_ping=True,
+        pool_recycle=280,
+        pool_size=int(os.environ.get("DB_POOL_SIZE", "20")),
+        max_overflow=int(os.environ.get("DB_MAX_OVERFLOW", "30")),
+        pool_timeout=15,
+    )
+
+
 if is_postgres:
     try:
         from pgvector.sqlalchemy import Vector
@@ -127,6 +141,20 @@ def _ensure_vector_index(engine) -> None:
 # Database engine with automatic fallback
 _is_serverless = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
 engine = None
+def build_pg_engine_kwargs(is_serverless: bool = False) -> dict:
+    """Build SQLAlchemy create_engine kwargs for Postgres."""
+    if is_serverless:
+        return dict(echo=False, poolclass=NullPool)
+    return dict(
+        echo=False,
+        pool_pre_ping=True,
+        pool_recycle=280,
+        pool_size=int(os.environ.get("DB_POOL_SIZE", "20")),
+        max_overflow=int(os.environ.get("DB_MAX_OVERFLOW", "30")),
+        pool_timeout=15,
+    )
+
+
 if is_postgres:
     # Disable Postgres' idle-in-transaction killer for this app's connections. It is a backstop only:
     # the ingestion pipeline is structured so no transaction is ever held open across a slow AI stage
@@ -139,18 +167,7 @@ if is_postgres:
     # and causing Cloud Run startup TCP probes to fail with DEADLINE_EXCEEDED.
     # Therefore, skip startup options if connecting through a pooler.
     is_pooled = "-pooler" in raw_db_url or "neon.tech" in raw_db_url
-    _pg_base = (
-        dict(echo=False, poolclass=NullPool)
-        if _is_serverless
-        else dict(
-            echo=False,
-            pool_pre_ping=True,
-            pool_recycle=280,
-            pool_size=int(os.environ.get("DB_POOL_SIZE", "20")),
-            max_overflow=int(os.environ.get("DB_MAX_OVERFLOW", "30")),
-            pool_timeout=15,
-        )
-    )
+    _pg_base = build_pg_engine_kwargs(_is_serverless)
     _pg_connect_args = (
         {"connect_timeout": 10}
         if is_pooled
