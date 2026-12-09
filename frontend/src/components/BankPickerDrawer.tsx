@@ -41,6 +41,7 @@ export default function BankPickerDrawer({
   const params = useCallback((offset: number, signal: AbortSignal) => ({
     query: query.trim() || undefined,
     match: 'exact' as const,
+    held: 'exclude' as const,
     question_format: format || undefined,
     document_ids: deckIds.length > 0 ? deckIds : undefined,
     sort_by: 'created_at',

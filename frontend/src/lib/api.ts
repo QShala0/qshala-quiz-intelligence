@@ -325,6 +325,7 @@ export interface QuestionSearchParams {
     slot?: string;
     play_mode?: string;
     match?: 'exact' | 'smart';
+    held?: 'exclude';
     sort_by?: string;
     sort_order?: 'asc' | 'desc';
     limit?: number;
@@ -351,6 +352,7 @@ function buildQuestionSearchQuery(params: QuestionSearchParams): string {
   if (params.slot) searchParams.append('slot', params.slot);
   if (params.play_mode) searchParams.append('play_mode', params.play_mode);
   if (params.match === 'smart') searchParams.append('match', 'smart');
+  if (params.held) searchParams.append('held', params.held);
   if (params.sort_by) searchParams.append('sort_by', params.sort_by);
   if (params.sort_order) searchParams.append('sort_order', params.sort_order);
   if (params.limit) searchParams.append('limit', params.limit.toString());
@@ -952,8 +954,8 @@ export const api = {
     return handleResponse<{ count: number }>(res);
   },
 
-  getReviewCandidates: async (signal?: AbortSignal): Promise<HistoricalQuestion[]> => {
-    const res = await fetch(`${getApiBase()}/questions/needs-review`, { cache: 'no-store', signal });
+  getReviewCandidates: async (signal?: AbortSignal, offset = 0, limit = 100): Promise<HistoricalQuestion[]> => {
+    const res = await fetch(`${getApiBase()}/questions/needs-review?limit=${limit}&offset=${offset}`, { cache: 'no-store', signal });
     return handleResponse<HistoricalQuestion[]>(res);
   },
 

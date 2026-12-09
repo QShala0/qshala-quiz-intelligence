@@ -5,6 +5,7 @@ from sqlalchemy.orm import sessionmaker
 from backend.app.database import Base
 from backend.app.models.question import Question
 from backend.app.models.document import Document
+from trusted import trust
 from backend.app.services.prompt_quiz.curator_llm import curate_quiz_with_gemini
 from backend.app.services.prompt_quiz import engine
 
@@ -135,6 +136,7 @@ def test_build_draft_invokes_curator_and_attaches_narrative_arc():
                 difficulty_score=0.50,
             )
             db.add(q)
+        trust(db, *[f"q_startup_{i}" for i in range(1, len(distinct_topics) + 1)], topic="Technology", subtopic="Startups")
         db.commit()
 
         fake_curation = {
@@ -199,6 +201,8 @@ def test_curator_honest_rejection_delivers_zero_and_preserves_short_fulfillment(
             difficulty_score=0.30,
         )
         db.add(q_adj)
+        trust(db, *[f"q_tech_{i}" for i in range(1, 6)], topic="Technology", subtopic="Computing and Software")
+        trust(db, "q_hist_1", topic="History", subtopic="Ancient India")
         db.commit()
 
         honest_rejection = {
@@ -244,6 +248,7 @@ def test_build_draft_reports_curator_fallback_status_on_timeout():
             difficulty="Medium",
             difficulty_score=0.50,
         ))
+        trust(db, "q_fb_1", topic="Business", subtopic="Startups")
         db.commit()
 
         engine.invalidate_bank_cache()
