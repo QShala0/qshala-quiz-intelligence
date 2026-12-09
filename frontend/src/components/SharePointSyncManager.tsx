@@ -119,28 +119,39 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
   const createdBackfillDoneRef = useRef(false);
   const [justCompletedJob, setJustCompletedJob] = useState<{ id: string; filename: string; slides?: number; questions?: number } | null>(null);
   const [cancellingJobDocId, setCancellingJobDocId] = useState<string | null>(null);
+  const isPollingInFlightRef = useRef(false);
+  const prevJobStatusMapRef = useRef<Record<string, string>>({});
 
   const loadSharePointData = async () => {
+    if (isPollingInFlightRef.current) return;
+    isPollingInFlightRef.current = true;
     try {
-      const [sStatus, sFiles, sJobs] = await Promise.all([
+      const [sStatus, sJobs] = await Promise.all([
         api.getSharePointStatus().catch(() => null),
-        api.listSharePointFiles(undefined, { limit: 100, importedOnly: true }).then((res) => res.files).catch(() => []),
         api.getJobs(undefined, 'MANUAL_UPLOAD').then((res) => res.jobs).catch(() => []),
       ]);
       setSyncStatus(sStatus);
-      setFiles(sFiles);
       setJobs(sJobs);
 
-      if (!createdBackfillDoneRef.current && sFiles.some((f) => !f.sp_created_at)) {
-        createdBackfillDoneRef.current = true;
-        void api
-          .backfillSharePointCreatedDates()
-          .then((res) => {
-            if (res.updated > 0) {
-              return api.listSharePointFiles(undefined, { limit: 100, importedOnly: true }).then((r) => setFiles(r.files));
-            }
-          })
-          .catch(() => {});
+      const prevMap = prevJobStatusMapRef.current;
+      const hasNewlyFinishedJob = sJobs.some((j) => {
+        const prev = prevMap[j.id];
+        return (j.status === 'COMPLETED' || j.status === 'FAILED') && prev !== 'COMPLETED' && prev !== 'FAILED';
+      });
+      const nextMap: Record<string, string> = {};
+      for (const j of sJobs) {
+        nextMap[j.id] = j.status;
+      }
+      prevJobStatusMapRef.current = nextMap;
+
+      if (hasNewlyFinishedJob) {
+        const sFiles = await api
+          .listSharePointFiles(undefined, { limit: 100, importedOnly: true })
+          .then((res) => res.files)
+          .catch(() => null);
+        if (sFiles) {
+          setFiles(sFiles);
+        }
       }
 
       const activeDocs = sJobs
@@ -184,6 +195,8 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
       prevProcessingJobRef.current = curProc ? { id: curProc.id, filename: curProc.filename, document_id: curProc.document_id } : null;
     } catch (err) {
       console.error('Failed to load SharePoint data:', err);
+    } finally {
+      isPollingInFlightRef.current = false;
     }
   };
 
@@ -440,7 +453,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void loadSharePointData();
-    }, hasActiveJobs ? 2000 : 15000);
+    }, hasActiveJobs ? 5000 : 15000);
 
     return () => clearInterval(interval);
   }, [hasActiveJobs]);
