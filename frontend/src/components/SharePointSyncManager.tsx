@@ -22,7 +22,7 @@ import SharePointImporter from '@/components/SharePointImporter';
 import { useToast } from '@/components/ui';
 import QT from '@/components/ui/QT';
 
-const SHAREPOINT_BATCH_MAX = 150;
+const SHAREPOINT_BATCH_MAX = 25;
 const TRANSFER_CHUNK_SIZE = 3;
 
 function getInitialModifiedFilter(): '30d' | '90d' | '1y' | 'older' | 'all' {
@@ -254,7 +254,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
         });
       } else {
         setNotImportedData(res);
-        setSelectedIds(new Set(res.files.map((f) => f.id)));
+        setSelectedIds(new Set(res.files.slice(0, SHAREPOINT_BATCH_MAX).map((f) => f.id)));
       }
       return res;
     } catch (err: unknown) {
@@ -1144,6 +1144,8 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
                           <input
                             type="checkbox"
                             checked={selectedIds.has(file.id)}
+                            disabled={!selectedIds.has(file.id) && selectedIds.size >= SHAREPOINT_BATCH_MAX}
+                            title={!selectedIds.has(file.id) && selectedIds.size >= SHAREPOINT_BATCH_MAX ? `Maximum ${SHAREPOINT_BATCH_MAX} files per batch` : undefined}
                             onChange={(e) => {
                               if (e.target.checked && selectedIds.size >= SHAREPOINT_BATCH_MAX) {
                                 toast.info(`Maximum ${SHAREPOINT_BATCH_MAX} files per batch`);
@@ -1156,7 +1158,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
                                 return next;
                               });
                             }}
-                            className="mt-1 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                            className="mt-1 rounded border-slate-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
                           />
                           <div className="flex-1 min-w-0 text-[12.5px]">
                             <div className="font-semibold text-slate-900 truncate" title={file.name}>

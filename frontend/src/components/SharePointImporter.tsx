@@ -122,7 +122,7 @@ function HighlightText({ text, query }: { text: string; query: string }) {
   );
 }
 
-type Picked = { id: string; kind: 'file' | 'folder'; name: string };
+type Picked = { id: string; kind: 'file' | 'folder'; name: string; weight?: number };
 type Crumb = { id: string | null; name: string };
 
 export default function SharePointImporter({
@@ -478,13 +478,28 @@ export default function SharePointImporter({
     }
   }
 
+  // A folder counts as the number of items inside it (child_count), a file as 1. The total selected weight may not
+  // exceed SHAREPOINT_BATCH_MAX, so a folder that would push past the cap cannot be ticked at all.
+  function pickedWeight(m: Map<string, Picked>): number {
+    let t = 0;
+    m.forEach((v) => { t += v.weight ?? 1; });
+    return t;
+  }
+  const usedWeight = pickedWeight(picked);
+  function wouldExceed(weight: number): boolean {
+    return usedWeight + weight > SHAREPOINT_BATCH_MAX;
+  }
+  function folderWeight(count: number | null | undefined): number {
+    return typeof count === 'number' ? Math.max(1, count) : 1;
+  }
+
   function toggle(p: Picked) {
     setPicked((cur) => {
       const next = new Map(cur);
       if (next.has(p.id)) {
         next.delete(p.id);
       } else {
-        if (cur.size >= SHAREPOINT_BATCH_MAX) {
+        if (pickedWeight(cur) + (p.weight ?? 1) > SHAREPOINT_BATCH_MAX) {
           toast.info(`${SHAREPOINT_BATCH_MAX} of N selected, send the rest in the next batch`, { announce: true });
           return cur;
         }
@@ -1079,8 +1094,10 @@ export default function SharePointImporter({
                             <input
                               type="checkbox"
                               checked={isPicked}
-                              onChange={() => toggle({ id: f.id, kind: 'folder', name: f.name || 'Folder' })}
-                              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
+                              disabled={!isPicked && wouldExceed(folderWeight(f.child_count))}
+                              title={!isPicked && wouldExceed(folderWeight(f.child_count)) ? `Selecting this would go over ${SHAREPOINT_BATCH_MAX} files` : undefined}
+                              onChange={() => toggle({ id: f.id, kind: 'folder', name: f.name || 'Folder', weight: folderWeight(f.child_count) })}
+                              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0 disabled:cursor-not-allowed disabled:opacity-40"
                               aria-label={`Select folder ${f.name}`}
                             />
                             <Folder className="h-4 w-4 text-amber-500 shrink-0" />
@@ -1196,8 +1213,10 @@ export default function SharePointImporter({
                           <input
                             type="checkbox"
                             checked={isPicked}
+                            disabled={!isPicked && wouldExceed(1)}
+                            title={!isPicked && wouldExceed(1) ? `Maximum ${SHAREPOINT_BATCH_MAX} files per batch` : undefined}
                             onChange={() => toggle({ id: f.id, kind: 'file', name: f.name })}
-                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0 disabled:cursor-not-allowed disabled:opacity-40"
                             aria-label={`Select ${f.name}`}
                           />
 
