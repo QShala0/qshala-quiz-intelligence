@@ -1,5 +1,6 @@
 import { HistoricalQuestion } from '../../lib/types';
 import { isArrange, isConnect, isImageReveal, isListIt, isMcq, isStepped } from '../../lib/formatPayloads';
+import { isPlaceholderIcon } from '../../lib/placeholderIcons';
 import ListItView from './ListItView';
 import ImageRevealView from './ImageRevealView';
 import ConnectGrid from './ConnectGrid';
@@ -12,6 +13,9 @@ export interface StructuredSource {
   id: string;
   format_payload?: unknown;
   question_videos?: string[];
+  question_images?: string[];
+  answer_images?: string[];
+  image_refs?: string[];
 }
 
 export interface StructuredFormatBodyProps {
@@ -36,7 +40,20 @@ export default function StructuredFormatBody({ q, getImageSrc, handleImgError, s
   }
   if (isStepped(p)) return <SteppedClueView payload={p} getImageSrc={getImageSrc} handleImgError={handleImgError} setPreviewImage={setPreviewImage} />;
   if (isArrange(p)) {
-    return <ArrangeView questionId={q.id} payload={p} getImageSrc={getImageSrc} handleImgError={handleImgError} setPreviewImage={setPreviewImage} onOrderSaved={onQuestionUpdated} readOnly={readOnly} />;
+    const rawImgs = [...(q.question_images || []), ...(q.answer_images || []), ...(q.image_refs || [])];
+    const availableImages = Array.from(new Set(rawImgs.filter((u) => Boolean(u) && !isPlaceholderIcon(u))));
+    return (
+      <ArrangeView
+        questionId={q.id}
+        payload={p}
+        availableImages={availableImages}
+        getImageSrc={getImageSrc}
+        handleImgError={handleImgError}
+        setPreviewImage={setPreviewImage}
+        onOrderSaved={onQuestionUpdated}
+        readOnly={readOnly}
+      />
+    );
   }
   if (isMcq(p)) return <McqView payload={p} />;
   return null;

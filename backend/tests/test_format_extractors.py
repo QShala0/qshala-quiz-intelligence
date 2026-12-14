@@ -335,3 +335,38 @@ def test_real_hotspot_reserve():
     for n in (348, 352, 356):
         assert n not in qs
         assert all(q["slide_number"] != n and q["answer_slide_number"] != n for q in all_qs)
+
+
+def test_ungrouped_arrange_spatial_fallback():
+    slides = [
+        {"slide_number": 1, "extracted_text": "ROUND 2 — TICKER TANGLE", "shapes": [
+            {"type": "TEXT_BOX", "text": "ROUND 2 — TICKER TANGLE", "x": 100, "y": 50, "w": 800, "h": 100, "groups": [], "path_ids": []},
+        ]},
+        {"slide_number": 2, "extracted_text": "Countries by GDP per capita (lowest to highest)\n1. India\n2. Liechtenstein", "shapes": [
+            {"type": "TEXT_BOX", "text": "Countries by GDP per capita in USD (lowest to highest)", "x": 100, "y": 40, "w": 900, "h": 80, "groups": [], "path_ids": []},
+            {"type": "TEXT_BOX", "text": "1", "x": 100, "y": 200, "w": 40, "h": 40, "groups": [], "path_ids": []},
+            {"type": "TEXT_BOX", "text": "India", "x": 150, "y": 200, "w": 200, "h": 40, "groups": [], "path_ids": []},
+            {"type": "PICTURE", "media_url": "/in.png", "x": 150, "y": 250, "w": 120, "h": 80, "groups": [], "path_ids": []},
+            {"type": "TEXT_BOX", "text": "2", "x": 450, "y": 200, "w": 40, "h": 40, "groups": [], "path_ids": []},
+            {"type": "TEXT_BOX", "text": "Liechtenstein", "x": 500, "y": 200, "w": 220, "h": 40, "groups": [], "path_ids": []},
+            {"type": "PICTURE", "media_url": "/li.png", "x": 500, "y": 250, "w": 120, "h": 80, "groups": [], "path_ids": []},
+            {"type": "TEXT_BOX", "text": "3. Luxembourg", "x": 100, "y": 400, "w": 250, "h": 40, "groups": [], "path_ids": []},
+            {"type": "PICTURE", "media_url": "/lu.png", "x": 150, "y": 450, "w": 120, "h": 80, "groups": [], "path_ids": []},
+            {"type": "TEXT_BOX", "text": "4. Monaco", "x": 450, "y": 400, "w": 250, "h": 40, "groups": [], "path_ids": []},
+            {"type": "PICTURE", "media_url": "/mc.png", "x": 500, "y": 450, "w": 120, "h": 80, "groups": [], "path_ids": []},
+        ]},
+        {"slide_number": 3, "extracted_text": "ANSWER", "shapes": [{"type": "TEXT_BOX", "text": "ANSWER", "x": 100, "y": 100, "w": 200, "h": 50, "groups": [], "path_ids": []}]},
+        {"slide_number": 4, "extracted_text": "Reveal", "shapes": [
+            {"type": "TEXT_BOX", "text": "1. India\n$2,700", "x": 100, "y": 200, "w": 200, "h": 60, "groups": [], "path_ids": []},
+            {"type": "TEXT_BOX", "text": "2. Liechtenstein\n$184,000", "x": 450, "y": 200, "w": 200, "h": 60, "groups": [], "path_ids": []},
+            {"type": "TEXT_BOX", "text": "3. Luxembourg\n$135,000", "x": 100, "y": 400, "w": 200, "h": 60, "groups": [], "path_ids": []},
+            {"type": "TEXT_BOX", "text": "4. Monaco\n$240,000", "x": 450, "y": 400, "w": 200, "h": 60, "groups": [], "path_ids": []},
+        ]},
+    ]
+    qs = extract(slides)
+    assert len(qs) == 1
+    p = qs[0]["format_payload"]
+    assert qs[0]["question_format"] == "ARRANGE_ORDER"
+    assert [it["text"] for it in p["items"]] == ["India", "Liechtenstein", "Luxembourg", "Monaco"]
+    assert [it["image"] for it in p["items"]] == ["/in.png", "/li.png", "/lu.png", "/mc.png"]
+    assert p["correct_order"] == [1, 3, 2, 4] and p["order_source"] == "computed"

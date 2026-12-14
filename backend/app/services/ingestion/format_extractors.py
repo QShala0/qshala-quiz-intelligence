@@ -715,16 +715,56 @@ def extract_stepped_clue(ctx: Ctx) -> Dict[str, Any]:
 # ------------------------------------------------------------------------------------------------ ARRANGE ORDER
 
 
-def _arrange_items(slide: Dict[str, Any]) -> Tuple[Dict[int, Dict[str, Any]], int]:
-    """Items bound by GROUP membership: {label: {text, value_text, image}}, plus how many label shapes exist."""
+_INLINE_ARRANGE_RE = re.compile(r"^\s*([1-4])[.)\]:\-]\s+(.+)$", re.S)
+
+
+def _item_from_parts(label: int, ordered_texts: List[str], pic: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    all_lines: List[str] = []
+    for txt in ordered_texts:
+        all_lines.extend(_lines(txt))
+    first_lines = _lines(ordered_texts[0])
+    name = first_lines[0] if first_lines else ""
+    value_parts = first_lines[1:]
+    for extra in ordered_texts[1:]:
+        value_parts.extend(_lines(extra))
+    return {
+        "text": name,
+        "value": " ".join(value_parts).strip() or None,
+        "image": pic["media_url"] if pic else None,
+        "all_lines": all_lines,
+        "n_shapes": len(ordered_texts),
+    }
+
+
+def _nearest_pic(
+    anchor: Dict[str, Any], pics: List[Dict[str, Any]], used_pic_ids: set[int]
+) -> Optional[Dict[str, Any]]:
+    ax, ay = absolute_centre(anchor)
+    best: Optional[Tuple[float, Dict[str, Any]]] = None
+    for p in pics:
+        if id(p) in used_pic_ids:
+            continue
+        px, py = absolute_centre(p)
+        dist = (px - ax) ** 2 + (py - ay) ** 2
+        if best is None or dist < best[0]:
+            best = (dist, p)
+    return best[1] if best else None
+
+
+def _arrange_items_with_claimed(slide: Dict[str, Any]) -> Tuple[Dict[int, Dict[str, Any]], int, set[int]]:
+    """Extract {label: {text, value, image, ...}} from grouped shapes, falling back to ungrouped spatial labels."""
     shapes = slide.get("shapes") or []
     groups: Dict[int, List[Dict[str, Any]]] = {}
     for s in shapes:
         pid = (s.get("path_ids") or [None])[0]
         if pid is not None and s.get("type") != "GROUP":
             groups.setdefault(pid, []).append(s)
+
     items: Dict[int, Dict[str, Any]] = {}
-    for pid, members in groups.items():
+    claimed_shape_ids: set[int] = set()
+    used_pic_ids: set[int] = set()
+
+    for _pid, members in groups.items():
         texts = [m for m in members if m.get("type") == "TEXT_BOX" and (m.get("text") or "").strip() and not is_timer_shape(m)]
         label_shapes = [t for t in texts if re.fullmatch(r"[1-4]", t["text"].strip())]
         if len(label_shapes) != 1:
@@ -733,18 +773,80 @@ def _arrange_items(slide: Dict[str, Any]) -> Tuple[Dict[int, Dict[str, Any]], in
         others = _reading_order([t for t in texts if t is not label_shapes[0]])
         if not others:
             continue
-        first_lines = _lines(others[0]["text"])
-        name = first_lines[0]
-        value_parts = first_lines[1:]
-        for extra in others[1:]:
-            value_parts.extend(_lines(extra["text"]))
         pic = next((m for m in members if m.get("type") == "PICTURE" and m.get("media_url") and not is_timer_shape(m)), None)
-        all_lines = _lines(others[0]["text"])
-        for extra in others[1:]:
-            all_lines.extend(_lines(extra["text"]))
-        items[label] = {"text": name, "value": " ".join(value_parts).strip() or None, "image": pic["media_url"] if pic else None,
-                        "all_lines": all_lines, "n_shapes": len(others)}
-    n_labels = sum(1 for s in _text_shapes(slide) if re.fullmatch(r"[1-4]", s["text"].strip()))
+        items[label] = _item_from_parts(label, [o["text"] for o in others], pic)
+        for m in members:
+            claimed_shape_ids.add(id(m))
+        if pic is not None:
+            used_pic_ids.add(id(pic))
+
+    if len(items) < 4:
+        # Spatial fallback for decks where 1-4 badges, labels, or pictures were left ungrouped.
+        ungrouped_pics = [
+            s for s in shapes
+            if s.get("type") == "PICTURE" and s.get("media_url") and not is_timer_shape(s)
+            and id(s) not in used_pic_ids and not s.get("path_ids")
+        ]
+        ungrouped_texts = [s for s in _text_shapes(slide) if id(s) not in claimed_shape_ids and not s.get("path_ids")]
+
+        # Pass A: inline "1. Name" / "2) Name" text shapes.
+        for t in _reading_order(ungrouped_texts):
+            m = _INLINE_ARRANGE_RE.match((t.get("text") or "").strip())
+            if not m:
+                continue
+            label = int(m.group(1))
+            if label in items:
+                continue
+            body = m.group(2).strip()
+            if not body:
+                continue
+            pic = _nearest_pic(t, ungrouped_pics, used_pic_ids)
+            items[label] = _item_from_parts(label, [body], pic)
+            claimed_shape_ids.add(id(t))
+            if pic is not None:
+                used_pic_ids.add(id(pic))
+
+        # Pass B: standalone "1".."4" ungrouped badge shapes paired with closest ungrouped item text + picture.
+        if len(items) < 4:
+            badges = [t for t in ungrouped_texts if id(t) not in claimed_shape_ids and re.fullmatch(r"[1-4]", t["text"].strip())]
+            badge_labels = {int(b["text"].strip()): b for b in badges}
+            badge_ids = {id(b) for b in badges}
+            candidates = [
+                t for t in _reading_order(ungrouped_texts)
+                if id(t) not in claimed_shape_ids and id(t) not in badge_ids
+                and not _NUMBER_BADGE_RE.match((t.get("text") or "").strip())
+            ]
+            # Exclude top title stem when there are >= 5 candidate text boxes (prompt + 4 items).
+            if len(candidates) >= len(badge_labels) + 1 and candidates:
+                candidates = candidates[1:]
+            used_cand_ids: set[int] = set()
+            for label in sorted(badge_labels):
+                if label in items or not candidates:
+                    continue
+                badge = badge_labels[label]
+                bx, by = absolute_centre(badge)
+                avail_cands = [c for c in candidates if id(c) not in used_cand_ids]
+                if not avail_cands:
+                    continue
+                best_txt = min(avail_cands, key=lambda c: (absolute_centre(c)[0] - bx) ** 2 + (absolute_centre(c)[1] - by) ** 2)
+                pic = _nearest_pic(best_txt, ungrouped_pics, used_pic_ids)
+                items[label] = _item_from_parts(label, [best_txt["text"]], pic)
+                claimed_shape_ids.update({id(badge), id(best_txt)})
+                used_cand_ids.add(id(best_txt))
+                if pic is not None:
+                    used_pic_ids.add(id(pic))
+
+    inline_labels = sum(
+        1 for s in _text_shapes(slide)
+        if _INLINE_ARRANGE_RE.match((s.get("text") or "").strip())
+    )
+    n_labels = sum(1 for s in _text_shapes(slide) if re.fullmatch(r"[1-4]", s["text"].strip())) + inline_labels
+    return items, n_labels, claimed_shape_ids
+
+
+def _arrange_items(slide: Dict[str, Any]) -> Tuple[Dict[int, Dict[str, Any]], int]:
+    """Items bound by GROUP membership (with ungrouped spatial fallback): {label: {text, value, image}}, label count."""
+    items, n_labels, _ = _arrange_items_with_claimed(slide)
     return items, n_labels
 
 
@@ -771,24 +873,28 @@ def _arrange_name_and_value(q: Dict[str, Any], a: Dict[str, Any]) -> Tuple[str, 
 
 
 def is_arrange(ctx: Ctx) -> bool:
-    first_text = " ".join(s["text"] for s in ctx.all_text_shapes())
-    labels = sum(1 for s in ctx.all_text_shapes() if re.fullmatch(r"[1-4]", s["text"].strip()))
+    shapes = ctx.all_text_shapes()
+    first_text = " ".join(s["text"] for s in shapes)
+    labels = sum(
+        1 for s in shapes
+        if re.fullmatch(r"[1-4]", s["text"].strip()) or _INLINE_ARRANGE_RE.match((s["text"] or "").strip())
+    )
     if _ARRANGE_ROUND_RE.search(ctx.round_name):
         return True
     return labels >= 4 and bool(_ARRANGE_WORDS_RE.search(first_text))
 
 
 def extract_arrange(ctx: Ctx) -> Dict[str, Any]:
-    slide = next((s for s in ctx.slides if _arrange_items(s)[1] >= 3), ctx.first)
-    items_q, n_labels = _arrange_items(slide)
-    items_a, _ = _arrange_items(ctx.ans) if ctx.ans else ({}, 0)
+    slide = next((s for s in ctx.slides if _arrange_items_with_claimed(s)[1] >= 3), ctx.first)
+    items_q, n_labels, claimed_q = _arrange_items_with_claimed(slide)
+    items_a, _, _ = _arrange_items_with_claimed(ctx.ans) if ctx.ans else ({}, 0, set())
     conf = 0.95
     if sorted(items_q) != [1, 2, 3, 4]:
         ctx.reasons.append(f"{len(items_q)} complete label/name groups found (of {n_labels} labels); items must be grouped")
         conf = 0.4
     title_parts = []
     for s in _text_shapes(slide):
-        if s.get("path_ids"):
+        if s.get("path_ids") or id(s) in claimed_q:
             continue
         t = " ".join(_lines(s["text"]))
         if _NUMBER_BADGE_RE.match(t) or re.fullmatch(r"[1-4]", t):

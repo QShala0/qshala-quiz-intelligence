@@ -1317,11 +1317,10 @@ ALLOWED_PLAY_MODES = {"BUZZER", "DIRECTED", "PASS", "AUDIENCE", "TIEBREAK", "ALL
 
 @router.put("/{question_id}/arrange-order", response_model=QuestionResponse)
 def set_arrange_order(question_id: str, body: ArrangeOrderUpdate, db: Session = Depends(get_db)):
-    """Enter (or clear) the correct order of an Arrange the Order question by hand.
-
-    The deck never states the order; it is computed only when the reveal values parse. When it could not be, a
-    person enters it here (order_source becomes "human") and the question leaves the format review queue."""
+    """Enter (or clear) the correct order—and optionally items/prompt/direction—of an Arrange the Order question."""
     import copy
+    from backend.app.services.ingestion.format_extractors import direction_from_title, parse_value
+
     item = db.query(Question, Document, Slide).\
         outerjoin(Document, Question.document_id == Document.id).\
         outerjoin(Slide, Question.slide_id == Slide.id).\
@@ -1329,31 +1328,88 @@ def set_arrange_order(question_id: str, body: ArrangeOrderUpdate, db: Session = 
     if not item:
         raise HTTPException(status_code=404, detail="Question not found")
     q, doc, slide = item
-    fp = q.format_payload
-    if (q.question_format or "") != "ARRANGE_ORDER" or not isinstance(fp, dict) or not fp.get("items"):
+    if (q.question_format or "") != "ARRANGE_ORDER":
         raise HTTPException(status_code=400, detail="Not an Arrange the Order question")
-    labels = sorted(int(i["label"]) for i in fp["items"])
-    order = list(body.correct_order)
-    new = copy.deepcopy(fp)
+
+    fp = q.format_payload if isinstance(q.format_payload, dict) else {}
+    new = copy.deepcopy(fp) if fp else {"type": "ARRANGE_ORDER", "scoring": {"all_correct": 20, "two_correct": 10, "one_correct": 5}}
+    new.setdefault("type", "ARRANGE_ORDER")
+    new.setdefault("scoring", {"all_correct": 20, "two_correct": 10, "one_correct": 5})
+
+    if body.prompt is not None:
+        new["prompt"] = body.prompt.strip()
+    elif not new.get("prompt") and (q.question_text or "").strip():
+        new["prompt"] = (q.question_text or "").strip()
+
+    if body.direction in ("asc", "desc"):
+        new["direction"] = body.direction
+    elif body.direction == "" or (body.direction is None and not new.get("direction")):
+        new["direction"] = direction_from_title(str(new.get("prompt") or ""))
+
+    if body.items is not None:
+        cleaned_items = []
+        seen_labels = set()
+        for it in body.items:
+            txt = (it.text or "").strip()
+            if not txt:
+                raise HTTPException(status_code=400, detail=f"Item {it.label} must have non-empty text")
+            if it.label in seen_labels or it.label < 1:
+                raise HTTPException(status_code=400, detail="Item labels must be unique positive integers")
+            seen_labels.add(it.label)
+            val = (it.value or "").strip() or None
+            img = (it.image or "").strip() or None
+            cleaned_items.append({
+                "label": it.label,
+                "text": txt,
+                "value": val,
+                "value_num": parse_value(val) if val else None,
+                "image": img,
+            })
+        if len(cleaned_items) < 2:
+            raise HTTPException(status_code=400, detail="At least 2 Arrange items are required")
+        cleaned_items.sort(key=lambda x: x["label"])
+        new["items"] = cleaned_items
+        q_imgs = [it["image"] for it in cleaned_items if it.get("image")]
+        if q_imgs and not (q.question_images or []):
+            q.question_images = q_imgs
+
+    items_list = new.get("items") or []
+    if not items_list:
+        raise HTTPException(status_code=400, detail="Not an Arrange the Order question")
+
+    labels = sorted(int(i["label"]) for i in items_list)
+    order = list(body.correct_order or [])
     ex = new.setdefault("extraction", {})
-    names = {int(i["label"]): i.get("text") or str(i["label"]) for i in fp["items"]}
+    names = {int(i["label"]): i.get("text") or str(i["label"]) for i in items_list}
+    shown = [names[l] for l in labels]
+
     if not order:
         new["correct_order"], new["order_source"] = [], "none"
         ex.update({"needs_review": True, "reviewed": False, "route": "review"})
+        reasons = [r for r in (ex.get("reasons") or []) if "label/name groups" not in r.lower() and "order" not in r.lower()]
+        ex["reasons"] = reasons + ["correct order not recorded (enter it by hand)"]
         q.format_needs_review = True
         q.answer = "Correct order not recorded"
-        ordered = [names[l] for l in labels]
     else:
         if sorted(order) != labels:
             raise HTTPException(status_code=400, detail=f"correct_order must list each label exactly once: {labels}")
         new["correct_order"], new["order_source"] = order, "human"
-        ex.update({"needs_review": False, "reviewed": True, "route": "accept"})
+        ex.update({
+            "needs_review": False,
+            "reviewed": True,
+            "route": "accept",
+            "confidence": max(float(ex.get("confidence") or 0), 0.95),
+        })
         q.format_needs_review = False
-        reasons = [r for r in (ex.get("reasons") or []) if "order" not in r.lower()]
+        reasons = [
+            r for r in (ex.get("reasons") or [])
+            if "order" not in r.lower() and "label/name groups" not in r.lower()
+        ]
         ex["reasons"] = reasons + ["order entered by hand"]
         ordered = [names[l] for l in order]
         q.answer = " \u2192 ".join(ordered)
-    q.question_text = (str(fp.get("prompt") or "") + " " + ", ".join(ordered)).strip()
+
+    q.question_text = (str(new.get("prompt") or "") + " " + ", ".join(shown)).strip()
     q.format_payload = new
     db.commit()
     db.refresh(q)

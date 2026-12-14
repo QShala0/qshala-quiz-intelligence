@@ -257,6 +257,58 @@ def test_arrange_order_can_be_entered_by_hand():
         _drop(d, q)
 
 
+def test_arrange_order_can_supply_items_when_extraction_found_none():
+    d, q = _store({
+        "question_text": "Countries by GDP per capita in USD (lowest to highest)",
+        "answer": "Correct order not recorded",
+        "question_format": "ARRANGE_ORDER",
+        "format_needs_review": True,
+        "format_payload": {
+            "type": "ARRANGE_ORDER",
+            "prompt": "Countries by GDP per capita in USD (lowest to highest)",
+            "direction": "asc",
+            "scoring": {"all_correct": 20, "two_correct": 10, "one_correct": 5},
+            "items": [],
+            "correct_order": [],
+            "order_source": "none",
+            "extraction": {
+                "confidence": 0.4,
+                "needs_review": True,
+                "route": "review",
+                "reasons": ["0 complete label/name groups found (of 0 labels); items must be grouped"],
+            },
+        },
+        "play_mode": "ALL_ON_SCREEN",
+        "slot": "LIVE",
+    })
+    try:
+        url = f"{API}/questions/{q}/arrange-order"
+        # Still 400 when neither DB nor request has items
+        assert client.put(url, json={"correct_order": []}).status_code == 400
+        # Supplying items + correct_order repairs the question and removes it from Needs Review
+        r = client.put(url, json={
+            "prompt": "Countries by GDP per capita in USD (lowest to highest)",
+            "direction": "asc",
+            "items": [
+                {"label": 1, "text": "India", "value": "$2,700", "image": "/in.png"},
+                {"label": 2, "text": "Liechtenstein", "value": "$184,000", "image": "/li.png"},
+                {"label": 3, "text": "Luxembourg", "value": "$135,000"},
+                {"label": 4, "text": "Monaco", "value": "$240,000"},
+            ],
+            "correct_order": [1, 3, 2, 4],
+        })
+        assert r.status_code == 200
+        body = r.json()
+        p = body["format_payload"]
+        assert len(p["items"]) == 4 and p["items"][0]["value_num"] == 2700.0
+        assert p["correct_order"] == [1, 3, 2, 4] and p["order_source"] == "human"
+        assert body["format_needs_review"] is False
+        assert body["answer"] == "India → Luxembourg → Liechtenstein → Monaco"
+        assert "India, Liechtenstein, Luxembourg, Monaco" in body["question_text"]
+    finally:
+        _drop(d, q)
+
+
 def test_arrange_order_endpoint_rejects_other_formats_and_computed_orders_stay_computed():
     d, q = _store(_arrange_payload(order_known=True))
     try:
