@@ -981,12 +981,25 @@ export const api = {
     return data.count;
   },
 
-  // Arrange the Order: enter (or, with [], clear) the correct order of the four item labels by hand.
-  setArrangeOrder: async (questionId: string, correctOrder: number[]): Promise<HistoricalQuestion> => {
+  // Arrange the Order: enter (or, with [], clear) the correct order—and optionally items/prompt/direction.
+  setArrangeOrder: async (
+    questionId: string,
+    correctOrder: number[],
+    extras?: {
+      items?: { label: number; text: string; value?: string | null; image?: string | null }[];
+      prompt?: string;
+      direction?: 'asc' | 'desc' | null;
+    },
+  ): Promise<HistoricalQuestion> => {
     const res = await fetch(`${getApiBase()}/questions/${questionId}/arrange-order`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ correct_order: correctOrder }),
+      body: JSON.stringify({
+        correct_order: correctOrder,
+        ...(extras?.items ? { items: extras.items } : {}),
+        ...(extras?.prompt !== undefined ? { prompt: extras.prompt } : {}),
+        ...(extras?.direction !== undefined ? { direction: extras.direction } : {}),
+      }),
     });
     return handleResponse<HistoricalQuestion>(res);
   },

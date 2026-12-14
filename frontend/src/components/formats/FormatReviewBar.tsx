@@ -14,7 +14,11 @@ export default function FormatReviewBar({ q, busy, onConfirm }: Props) {
   const ex = extractionOf(q.format_payload);
   if (!q.format_needs_review && !ex?.needs_review) return null;
   const style = formatStyle(q.question_format);
-  const payload = q.format_payload as { order_source?: string } | null;
+  const payload = q.format_payload as { order_source?: string; items?: unknown[] } | null;
+  const missingArrangeItems =
+    (q.question_format || '').toUpperCase() === 'ARRANGE_ORDER'
+    && Array.isArray(payload?.items)
+    && payload.items.length < 2;
   const pct = ex ? Math.round(ex.confidence * 100) : null;
   const reasons = q.review_reasons?.length ? q.review_reasons : ex?.reasons ?? [];
   return (
@@ -43,10 +47,10 @@ export default function FormatReviewBar({ q, busy, onConfirm }: Props) {
         )}
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || missingArrangeItems}
           onClick={() => onConfirm(q.id)}
           className="ml-auto inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
-          title="The question is right as it stands: quizzes may use it again"
+          title={missingArrangeItems ? 'Add the Arrange items and order above before releasing' : 'The question is right as it stands: quizzes may use it again'}
         >
           <CheckCircle className="h-3 w-3" />
           Looks right, release

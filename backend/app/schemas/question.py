@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import List, Optional, Dict, Any
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 class QuestionBase(BaseModel):
     question_text: str
@@ -108,9 +108,19 @@ class QuestionUpdate(BaseModel):
     clue_images: Optional[List[str]] = None
 
 
+class ArrangeItemInput(BaseModel):
+    label: int
+    text: str
+    value: Optional[str] = None
+    image: Optional[str] = None
+
+
 class ArrangeOrderUpdate(BaseModel):
-    """The correct order of an ARRANGE_ORDER question, as the item labels (1-4) in order. [] clears it."""
-    correct_order: List[int]
+    """The correct order of an ARRANGE_ORDER question, plus optional items/prompt/direction edits. [] clears order."""
+    correct_order: List[int] = Field(default_factory=list)
+    items: Optional[List[ArrangeItemInput]] = None
+    prompt: Optional[str] = None
+    direction: Optional[str] = None
 
 
 class QuestionSearchParams(BaseModel):
