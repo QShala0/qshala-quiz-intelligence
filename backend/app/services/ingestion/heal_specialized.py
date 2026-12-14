@@ -162,6 +162,12 @@ def heal_specialized_questions(db: Session) -> Dict[str, int]:
         q.question_type = "STEPPED_CLUE"
         q.format_payload = payload
         q.format_data = payload
+        try:
+            from backend.app.services.ingestion.anomaly_rules import detect_anomalies, HIGH
+            if not any(a.severity == HIGH for a in detect_anomalies(q)):
+                q.format_needs_review = False
+        except Exception:
+            pass
         stats["stepped_healed"] += 1
 
     # 3. Heal CONNECT_4 questions
@@ -255,6 +261,12 @@ def heal_specialized_questions(db: Session) -> Dict[str, int]:
         q.question_type = "CONNECT"
         q.format_payload = payload
         q.format_data = payload
+        try:
+            from backend.app.services.ingestion.anomaly_rules import detect_anomalies, HIGH
+            if not any(a.severity == HIGH for a in detect_anomalies(q)):
+                q.format_needs_review = False
+        except Exception:
+            pass
         stats["connect4_healed"] += 1
 
     db.commit()

@@ -737,18 +737,20 @@ def _format_flagged_clause():
 
 @router.get("/needs-review", response_model=List[QuestionResponse])
 def list_review_candidates(
+    kind: Optional[str] = Query(None, description="Filter queue: all | format | tag"),
     limit: int = Query(100, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
-    """Questions that need human review: truly uncategorized questions or low-confidence/confused tags.
-    Well-tagged questions with valid canonical taxonomy subtopics bypass this queue."""
-    needs_review, well_tagged = _needs_review_ids(db)
+    """Questions that need human review: broken/held format or content, or untrusted/weak topic tags.
+    Use ?kind=format or ?kind=tag to view each bucket separately."""
+    from backend.app.services.review_queue import needs_review_clause
+
     items = db.query(Question, Document, Slide).\
         options(selectinload(Question.duplicate_of)).\
         outerjoin(Document, Question.document_id == Document.id).\
         outerjoin(Slide, Question.slide_id == Slide.id).\
-        filter(or_(and_(Question.id.in_(needs_review), ~Question.id.in_(well_tagged)), _format_flagged_clause())).\
+        filter(needs_review_clause(kind)).\
         order_by(Question.format_needs_review.is_(True).desc(), desc(Question.created_at), asc(Question.id)).\
         offset(offset).limit(limit).all()
     return _enrich(db, [to_question_response(q, doc, slide) for q, doc, slide in items])
@@ -763,11 +765,16 @@ def anomalies_summary(document_id: Optional[str] = None, db: Session = Depends(g
 
 @router.get("/needs-review/count", response_model=Dict[str, int])
 def review_candidates_count(db: Session = Depends(get_db)):
-    needs_review, well_tagged = _needs_review_ids(db)
-    n = db.query(func.count(Question.id)).filter(
-        or_(and_(Question.id.in_(needs_review), ~Question.id.in_(well_tagged)), _format_flagged_clause())
-    ).scalar()
-    return {"count": int(n or 0)}
+    from backend.app.services.review_queue import needs_review_clause
+
+    total = db.query(func.count(Question.id)).filter(needs_review_clause()).scalar()
+    format_count = db.query(func.count(Question.id)).filter(needs_review_clause("format")).scalar()
+    tag_count = db.query(func.count(Question.id)).filter(needs_review_clause("tag")).scalar()
+    return {
+        "count": int(total or 0),
+        "format_count": int(format_count or 0),
+        "tag_count": int(tag_count or 0),
+    }
 
 
 @router.post("/{question_id}/accept-review", response_model=QuestionResponse)

@@ -108,11 +108,11 @@ def detect_and_structure_format(
         except Exception:
             pass
 
+        incomplete_stepped = False
         if not clues:
+            incomplete_stepped = True
             clues = [
                 {"step": 1, "points": "+20/-15", "text": q_text, "image": imgs[0] if imgs else None, "image_url": imgs[0] if imgs else None},
-                {"step": 2, "points": "+15/-10", "text": "Additional context clue", "image": imgs[1] if len(imgs) > 1 else None, "image_url": imgs[1] if len(imgs) > 1 else None},
-                {"step": 3, "points": "+10/-5", "text": "Direct giveaway clue", "image": imgs[2] if len(imgs) > 2 else None, "image_url": imgs[2] if len(imgs) > 2 else None},
             ]
         payload = {
             "type": FMT_STEPPED_CLUE,
@@ -120,6 +120,12 @@ def detect_and_structure_format(
             "clues": clues,
             "rules": "All on buzzer • 1 attempt per clue • Clue 1: +20/-15, Clue 2: +15/-10, Clue 3: +10/-5",
             "answer": answer,
+            "extraction": {
+                "confidence": 0.55 if incomplete_stepped else 0.88,
+                "needs_review": incomplete_stepped,
+                "route": "review" if incomplete_stepped else "accept",
+                "reasons": ["incomplete stepped clues"] if incomplete_stepped else ["parsed stepped clues"],
+            },
         }
         return FMT_STEPPED_CLUE, payload
 

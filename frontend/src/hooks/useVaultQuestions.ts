@@ -23,7 +23,14 @@ const REMEMBER_MS = 10 * 60 * 1000;
 const REMEMBER_MAX_LISTS = 24;
 interface RememberedList { at: number; items: HistoricalQuestion[]; total: number | null; hasMore: boolean }
 interface RememberedMeta {
-  at: number; topics: TopicItem[]; docs: DocumentItem[]; sources: SourceCatalog | null; dups: number; review: number;
+  at: number;
+  topics: TopicItem[];
+  docs: DocumentItem[];
+  sources: SourceCatalog | null;
+  dups: number;
+  review: number;
+  reviewFormat?: number;
+  reviewTag?: number;
 }
 const rememberedLists = new Map<string, RememberedList>();
 let rememberedMeta: RememberedMeta | null = null;
@@ -62,8 +69,11 @@ export function useVaultQuestions(
   initialDeckId: string = ''
 ) {
   const [activeTab, setActiveTab] = useState<'all' | 'duplicates' | 'review'>('all');
+  const [reviewKind, setReviewKind] = useState<'all' | 'format' | 'tag'>('all');
   const [duplicateCount, setDuplicateCount] = useState<number>(() => rememberedMeta?.dups ?? 0);
   const [reviewCount, setReviewCount] = useState<number>(() => rememberedMeta?.review ?? 0);
+  const [reviewFormatCount, setReviewFormatCount] = useState<number>(() => rememberedMeta?.reviewFormat ?? 0);
+  const [reviewTagCount, setReviewTagCount] = useState<number>(() => rememberedMeta?.reviewTag ?? 0);
 
   const [query, setQuery] = useState('');
   // exact: every typed word must appear in the question. smart: semantic ranking (can return loosely related questions).
@@ -110,7 +120,7 @@ export function useVaultQuestions(
       api.listDocuments(),
       api.getDocumentSources(),
       api.getDuplicateCount(),
-      api.getReviewCount(),
+      api.getReviewCounts(),
     ]);
 
     // Keep what came back for next time (a failed part keeps its previously remembered value).
@@ -120,7 +130,9 @@ export function useVaultQuestions(
       docs: docsResult.status === 'fulfilled' ? docsResult.value : rememberedMeta?.docs ?? [],
       sources: sourcesResult.status === 'fulfilled' ? sourcesResult.value : rememberedMeta?.sources ?? null,
       dups: dupsResult.status === 'fulfilled' ? dupsResult.value.count : rememberedMeta?.dups ?? 0,
-      review: reviewResult.status === 'fulfilled' ? reviewResult.value : rememberedMeta?.review ?? 0,
+      review: reviewResult.status === 'fulfilled' ? reviewResult.value.count : rememberedMeta?.review ?? 0,
+      reviewFormat: reviewResult.status === 'fulfilled' ? reviewResult.value.format_count : rememberedMeta?.reviewFormat ?? 0,
+      reviewTag: reviewResult.status === 'fulfilled' ? reviewResult.value.tag_count : rememberedMeta?.reviewTag ?? 0,
     };
 
     if (topicsResult.status === 'fulfilled') {
@@ -148,7 +160,9 @@ export function useVaultQuestions(
     }
 
     if (reviewResult.status === 'fulfilled') {
-      setReviewCount(reviewResult.value);
+      setReviewCount(reviewResult.value.count);
+      setReviewFormatCount(reviewResult.value.format_count);
+      setReviewTagCount(reviewResult.value.tag_count);
     } else {
       // review count is best-effort
       console.warn('Failed to load review count:', reviewResult.reason);
@@ -202,8 +216,10 @@ export function useVaultQuestions(
     setLoadingMore(true);
     setLoadMoreError(null);
     try {
+      const activeReviewTotal =
+        reviewKind === 'format' ? reviewFormatCount : reviewKind === 'tag' ? reviewTagCount : reviewCount;
       const { items, total: matches } = activeTab === 'review'
-        ? { items: await api.getReviewCandidates(controller.signal, questions.length, PAGE_SIZE), total: reviewCount }
+        ? { items: await api.getReviewCandidates(controller.signal, questions.length, PAGE_SIZE, reviewKind), total: activeReviewTotal }
         : await api.searchQuestionsPage(searchParams(questions.length, controller.signal));
       if (inFlightRequest.current !== controller) return;
       const seen = new Set(questions.map((q) => q.id));
@@ -247,15 +263,19 @@ export function useVaultQuestions(
     setLoadingMore(false);
     try {
       if (activeTab === 'review') {
-        const [data, count] = await Promise.all([
-          api.getReviewCandidates(controller.signal, 0, PAGE_SIZE),
-          api.getReviewCount(),
+        const [data, counts] = await Promise.all([
+          api.getReviewCandidates(controller.signal, 0, PAGE_SIZE, reviewKind),
+          api.getReviewCounts(),
         ]);
         if (inFlightRequest.current !== controller) return;
         setQuestions(data);
-        setReviewCount(count);
-        setTotal(count);
-        setHasMore(data.length > 0 && data.length < count);
+        setReviewCount(counts.count);
+        setReviewFormatCount(counts.format_count);
+        setReviewTagCount(counts.tag_count);
+        const activeTotal =
+          reviewKind === 'format' ? counts.format_count : reviewKind === 'tag' ? counts.tag_count : counts.count;
+        setTotal(activeTotal);
+        setHasMore(data.length > 0 && data.length < activeTotal);
         return;
       }
       const { items, total: matches } = await api.searchQuestionsPage(searchParams(0, controller.signal));
@@ -297,7 +317,7 @@ export function useVaultQuestions(
     // state on an unmounted component.
     return () => inFlightRequest.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, topic, subtopic, tagFilter, difficulty, formatFilter, slotFilter, selectedDeckIds, gradeMin, sortBy, sortOrder, matchMode]);
+  }, [activeTab, reviewKind, topic, subtopic, tagFilter, difficulty, formatFilter, slotFilter, selectedDeckIds, gradeMin, sortBy, sortOrder, matchMode]);
 
   useEffect(() => {
     if (prevQueryRef.current !== '' && query === '') {
@@ -342,7 +362,12 @@ export function useVaultQuestions(
       await api.acceptFormatReview(questionId);
       clearVaultCache();
       await fetchQuestions();
-      try { setReviewCount(await api.getReviewCount()); } catch { /* best-effort */ }
+      try {
+        const counts = await api.getReviewCounts();
+        setReviewCount(counts.count);
+        setReviewFormatCount(counts.format_count);
+        setReviewTagCount(counts.tag_count);
+      } catch { /* best-effort */ }
     } catch (err) {
       console.error('Failed to confirm the format reading:', err);
     } finally {
@@ -396,8 +421,10 @@ export function useVaultQuestions(
 
   return {
     activeTab, setActiveTab,
+    reviewKind, setReviewKind,
     duplicateCount, setDuplicateCount,
     reviewCount, setReviewCount,
+    reviewFormatCount, reviewTagCount,
     query, setQuery,
     matchMode, setMatchMode, appliedQuery,
     topic, setTopic,

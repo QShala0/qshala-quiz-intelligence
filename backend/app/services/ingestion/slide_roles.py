@@ -44,13 +44,25 @@ _TIEBREAK_RE = re.compile(r"^\W*tie[\s\-]*breaker?s?(?:\s+questions?)?\W*(?:\d+\
 _BUFFER_RE = re.compile(r"^\W*buffer(?:\s+questions?)?\W*$", re.I)
 _DECOR_LINE_RE = re.compile(
     r"^\W*(?:scores?|scoreboard|leaderboard|thank\s*you|the\s+finalists|break|intermission|"
-    r"winners?|all\s+the\s+best|round\s+of\s+introductions|welcome|ಸುಸ್ವಾಗತ|ಅಂಕಗಳು)\W*$",
+    r"winners?|all\s+the\s+best|round\s+of\s+introductions|welcome|ಸುಸ್ವಾಗತ|ಅಂಕಗಳು|"
+    r"(?:[\w\s]+\s+)?preliminary\s+round\s+answers?|answers?\s+follow)\W*$",
     re.I,
 )
 _DECOR_TEXT_RE = re.compile(
     r"^\W*(?:scores?|scoreboard|leaderboard|thank\s*you|the\s+finalists|break|intermission|"
     r"winners?|all\s+the\s+best|round\s+of\s+introductions)\W*$",
     re.I,
+)
+_PROMO_OR_INTRO_RE = re.compile(
+    r"follow\s+us|follow\s+@|share\s+your\s+experience|use\s+#varsity|like\s+our\s+questions|"
+    r"your\s+child\s+will|sunday\s+family\s+quiz|we\s+are\s+a\s+bangalore[- ]based|"
+    r"what\s+subscribers\s+have\s+been\s+saying|hope\s+you\s+enjoyed|www\.qshala|@qshala|"
+    r"presented\s+by|zonal\s+partner|^\s*quizmaster\s+\w+",
+    re.I,
+)
+_DISTINCT_Q_STEM_RE = re.compile(
+    r"^(?:\s*(?:Q\s*\d+|#?\d{1,2}[\.\):])\s+\S|.*\?\s*$)",
+    re.I | re.S,
 )
 _ROUND_LINE_RE = re.compile(r"^\W*round\s*(\d+)\W*(?:[-–—:]+\s*(.+))?$", re.I)
 _ROUND_ANYWHERE_RE = re.compile(r"\bround\s*(\d+)\b", re.I)
@@ -310,6 +322,9 @@ def classify_slide(slide: Dict[str, Any], noise: set, divider_art: set) -> Slide
         return SlideRole(n, SECTION_BUFFER)
     if _DECOR_TEXT_RE.match(one_line):
         return SlideRole(n, DECOR)
+    # QShala promotional, social media, sponsor, and quizmaster credit slides (never real questions).
+    if _PROMO_OR_INTRO_RE.search(one_line) and len(one_line.split()) <= 65 and "?" not in one_line:
+        return SlideRole(n, DECOR)
     # Bilingual bumper/welcome/winners/scores slides ("ಅಂಕಗಳು \n SCORES", "‘The Sci-Tech Quiz’\nWINNERS!", "Regional Round Prelims - 2\nWelcome!")
     if (
         len(one_line.split()) <= 20
@@ -515,11 +530,26 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
                 run.append(j)
                 j -= 1
             run.reverse()
+            trimmed_merged = False
+            if len(run) >= 5:
+                # Guard against greedily merging 9-23 separate questions (or instruction/intro slides)
+                # when a written round or section has multiple questions before a single ANSWER marker.
+                is_clue_series = any(_CLUE_LABEL_RE.search(by_no[nums[k]].get("extracted_text") or "") for k in run)
+                distinct_qs = sum(
+                    1 for k in run
+                    if _DISTINCT_Q_STEM_RE.match(_norm(by_no[nums[k]].get("extracted_text")))
+                )
+                if (len(run) >= 8 and not is_clue_series) or (distinct_qs >= 2 and not is_clue_series):
+                    run = run[-1:]
+                    trimmed_merged = True
             ans_idx = None
             if i + 1 < len(nums) and roles[nums[i + 1]].role == CONTENT:
                 ans_idx = i + 1
             if run:
                 u = make_unit(run, i, ans_idx, False)
+                if trimmed_merged:
+                    u.needs_review = True
+                    u.review_reason = "trimmed multi-slide run before ANSWER marker"
                 units.append(u)
                 claimed.update(u.content_slides)
                 claimed.add(n)
@@ -554,7 +584,8 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
             continue
 
         followed_by_marker = i + 1 < len(nums) and roles[nums[i + 1]].role == ANSWER_MARKER
-        if not followed_by_marker and looks_like_rules(s, 1 if (rules_open and cur_round is not None) else 2):
+        is_explicit_instr = bool(re.match(r"^\s*(?:instructions?|introduction|scoring|varieties\s+of\s+questions|marking\s+scheme)\b", _norm(s.get("extracted_text")), re.I))
+        if (not followed_by_marker or is_explicit_instr) and looks_like_rules(s, 1 if (is_explicit_instr or (rules_open and cur_round is not None)) else 2):
             number, name = _round_from_rules_slide(s)
             if (cur_round is None and (number is not None or name)) or (
                     cur_round is not None and number is not None and cur_round.number is not None

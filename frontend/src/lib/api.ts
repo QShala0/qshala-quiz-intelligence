@@ -954,8 +954,14 @@ export const api = {
     return handleResponse<{ count: number }>(res);
   },
 
-  getReviewCandidates: async (signal?: AbortSignal, offset = 0, limit = 100): Promise<HistoricalQuestion[]> => {
-    const res = await fetch(`${getApiBase()}/questions/needs-review?limit=${limit}&offset=${offset}`, { cache: 'no-store', signal });
+  getReviewCandidates: async (
+    signal?: AbortSignal,
+    offset = 0,
+    limit = 100,
+    kind?: 'all' | 'format' | 'tag',
+  ): Promise<HistoricalQuestion[]> => {
+    const kindQs = kind && kind !== 'all' ? `&kind=${encodeURIComponent(kind)}` : '';
+    const res = await fetch(`${getApiBase()}/questions/needs-review?limit=${limit}&offset=${offset}${kindQs}`, { cache: 'no-store', signal });
     return handleResponse<HistoricalQuestion[]>(res);
   },
 
@@ -965,9 +971,13 @@ export const api = {
     return handleResponse<AnomalySummary>(res);
   },
 
-  getReviewCount: async (): Promise<number> => {
+  getReviewCounts: async (): Promise<{ count: number; format_count: number; tag_count: number }> => {
     const res = await fetch(`${getApiBase()}/questions/needs-review/count`, { cache: 'no-store' });
-    const data = await handleResponse<{ count: number }>(res);
+    return handleResponse<{ count: number; format_count: number; tag_count: number }>(res);
+  },
+
+  getReviewCount: async (): Promise<number> => {
+    const data = await api.getReviewCounts();
     return data.count;
   },
 

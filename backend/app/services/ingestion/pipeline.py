@@ -992,10 +992,20 @@ class IngestionPipeline:
                     raise
                 except Exception as tag_err:
                     # Tagging is best-effort: questions are already stored. Park the deck's tags for
-                    # review rather than failing the whole ingestion.
+                    # review rather than failing the whole ingestion or leaving zero QshalaTag rows.
                     db.rollback()
-                    logger.warning("batch tagging failed, questions left untagged for review: %s",
+                    logger.warning("batch tagging failed, parking questions for review: %s",
                                    safe_error(tag_err))
+                    try:
+                        from backend.app.services.tagging.qshala_batch import park_untagged_for_review
+                        park_untagged_for_review(
+                            db, question_models,
+                            model=getattr(self.qshala_tagger, "model", "unknown"),
+                            reason=f"batch tagging failed: {safe_error(tag_err)}",
+                        )
+                        db.commit()
+                    except Exception:
+                        db.rollback()
                 t0 = _stage_log(document_id, "C2:tagging", t0)
 
             with short_session() as fin:
@@ -1006,6 +1016,11 @@ class IngestionPipeline:
                         raise IngestionCancelled("Cancelled by user")
                     fin_doc.question_count = len(question_models)
                     fin_doc.processing_status = "COMPLETED"
+                    if len(slide_models) >= 10 and len(question_models) == 0 and len(duplicates) == 0:
+                        fin_doc.processing_error = (
+                            f"Warning: 0 questions extracted from {len(slide_models)} slides — verify deck layout"
+                        )
+                        progress.event(INGESTION_STATUS_REGISTRY[document_id], fin_doc.processing_error)
                     if fin_doc.sharepoint_file_id:
                         from backend.app.models.sharepoint import SharePointFile
                         fin_sp = fin.query(SharePointFile).filter(SharePointFile.id == fin_doc.sharepoint_file_id).first()

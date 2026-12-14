@@ -46,8 +46,11 @@ function KnowledgeBaseContent() {
 
   const {
     activeTab, setActiveTab,
+    reviewKind, setReviewKind,
     duplicateCount,
     reviewCount,
+    reviewFormatCount,
+    reviewTagCount,
     query, setQuery,
     matchMode, setMatchMode, appliedQuery,
     topic, setTopic,
@@ -213,6 +216,35 @@ function KnowledgeBaseContent() {
       )}
 
       {activeTab === 'review' && <AnomalyHealthPanel />}
+
+      {activeTab === 'review' && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <span className="text-[12px] font-medium text-slate-500 mr-1">Review Bucket:</span>
+          {([
+            { id: 'all', label: 'All Needs Review', count: reviewCount },
+            { id: 'format', label: 'Format & Answer Issues', count: reviewFormatCount },
+            { id: 'tag', label: 'Topic Tag Review', count: reviewTagCount },
+          ] as const).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setReviewKind(opt.id)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-semibold transition cursor-pointer ${
+                reviewKind === opt.id
+                  ? 'border-sky-600 bg-sky-600 text-white shadow-xs'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <span>{opt.label}</span>
+              <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                reviewKind === opt.id ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+              }`}>
+                {opt.count}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Professional CMS Data Table */}
       <div className="rounded-xl border border-slate-200/80 bg-white shadow-sm shadow-slate-100/50 overflow-hidden">

@@ -127,6 +127,12 @@ def main(argv) -> int:
                 q.question_type = "CONNECT"
                 q.format_payload = new
                 q.format_data = new
+                try:
+                    from backend.app.services.ingestion.anomaly_rules import detect_anomalies, HIGH
+                    if not any(a.severity == HIGH for a in detect_anomalies(q)):
+                        q.format_needs_review = False
+                except Exception:
+                    pass
         print(f"\n{'APPLIED' if args.apply else 'DRY RUN'}: {changed} to fix, {skipped} already canonical, "
               f"{failed} unfixable (of {len(qs)} connect questions)")
         if args.apply:

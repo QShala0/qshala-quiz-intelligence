@@ -74,6 +74,31 @@ def snapshot(db: Session, kind: str, label: str, document_id: Optional[str] = No
     return sid
 
 
+def snapshot_questions(db: Session, label: str, question_ids: List[str]) -> str:
+    """Snapshot a specific list of questions (and their child tag/meta/repeat rows) before deleting them."""
+    if not question_ids:
+        raise ValueError("question_ids cannot be empty")
+    _ensure_index(db)
+    sid = f"{datetime.now(timezone.utc):%Y%m%d%H%M%S}{secrets.token_hex(2)}"
+    insp = inspect(db.connection())
+    existing = set(insp.get_table_names())
+    safe_ids = [str(qid).replace("'", "''") for qid in question_ids]
+    in_clause = ", ".join(f"'{qid}'" for qid in safe_ids)
+    counts: Dict[str, int] = {}
+    q_tables = ("questions", "qshala_tags", "qshala_question_metadata", "question_topic_paths",
+                "question_edit_history", "qshala_tag_changes", "question_repeats")
+    for table in q_tables:
+        if table not in existing:
+            continue
+        col = "id" if table == "questions" else "question_id"
+        db.execute(text(f"CREATE TABLE trash_{sid}_{table} AS SELECT * FROM {table} WHERE {col} IN ({in_clause})"))
+        counts[table] = int(db.execute(text(f"SELECT COUNT(*) FROM trash_{sid}_{table}")).scalar() or 0)
+    db.execute(text("INSERT INTO trash_index (id, label, kind, created_at, row_counts) VALUES (:i, :l, :k, :c, :r)"),
+               {"i": sid, "l": label[:200], "k": "question_ids", "c": datetime.now(timezone.utc).replace(tzinfo=None),
+                "r": json.dumps(counts)})
+    return sid
+
+
 def list_snapshots(db: Session) -> List[dict]:
     _ensure_index(db)
     rows = db.execute(text("SELECT id, label, kind, created_at, restored_at, row_counts FROM trash_index ORDER BY created_at DESC")).all()

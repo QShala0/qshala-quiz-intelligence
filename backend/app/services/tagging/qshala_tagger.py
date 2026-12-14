@@ -338,6 +338,10 @@ def _route(rules: qshala_rules.RuleSignals, llm: Dict[str, Any], *,
     if fit in ("weak", "none"):
         return ("draft", 0.50, f"model marked fit={fit}")
 
+    sub_l2 = (llm.get("subtopic_l2") or "").strip()
+    if qshala_rules.is_format_or_round_label(sub_l2):
+        return ("draft", 0.40, f"format/round label rejected as topic: {sub_l2}")
+
     # Geography disagreement is the strongest cheap signal we have.
     if (rules.india_international and llm.get("india_international") not in (None, "NA")
             and rules.india_international != llm["india_international"]):
