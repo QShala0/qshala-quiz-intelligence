@@ -517,7 +517,6 @@ export default function QuizzerHome() {
       syncChipsFromBrief(d.brief);
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : 'Refinement failed';
-      setError(errMsg);
       setRefineNotice(errMsg);
     } finally {
       setLoading(false);
@@ -883,9 +882,9 @@ export default function QuizzerHome() {
         {/* Brief chips + Framing sentence / Short note */}
         {draft && (
           <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-            {(draft.fulfillment?.short ? draft.fulfillment.note : draft.brief.framing) && (
+            {((!refineNotice && draft.fulfillment?.short) ? draft.fulfillment.note : draft.brief.framing) && (
               <p className="text-center text-[14px] font-medium text-slate-700">
-                {draft.fulfillment?.short
+                {!refineNotice && draft.fulfillment?.short
                   ? draft.fulfillment.note
                   : `“${draft.brief.framing}”`}
               </p>
@@ -1026,7 +1025,7 @@ export default function QuizzerHome() {
       {draft && (
         <section className="mx-auto mt-10 max-w-2xl">
           {/* Fulfillment Banner */}
-          {draft.fulfillment?.short && (
+          {draft.fulfillment?.short && !refineNotice && (
             <div className="mb-6 rounded-2xl border border-slate-200 bg-slate-50 p-4">
               <p className="text-[14px] text-slate-700">{draft.fulfillment.note}</p>
               {draft.fulfillment.suggestions && draft.fulfillment.suggestions.length > 0 && (
@@ -1066,7 +1065,7 @@ export default function QuizzerHome() {
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[15px] text-slate-600">{draft.message}</p>
+            <p className="text-[15px] text-slate-600">{refineNotice ? '' : draft.message}</p>
             {(() => {
               const isFallback = draft.curator_status === 'fallback' || draft.brief?.source === 'regex';
               const isCurated = draft.curator_status === 'curated' || (draft.brief?.source === 'gemini' && !isFallback);
