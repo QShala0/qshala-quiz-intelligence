@@ -272,17 +272,9 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
       });
       if (append) {
         setNotImportedData((prev) => (prev ? { ...res, files: [...prev.files, ...res.files] } : res));
-        setSelectedIds((prev) => {
-          const next = new Set(prev);
-          for (const f of res.files) {
-            if (next.size >= SHAREPOINT_BATCH_MAX) break;
-            next.add(f.id);
-          }
-          return next;
-        });
       } else {
         setNotImportedData(res);
-        setSelectedIds(new Set(res.files.slice(0, SHAREPOINT_BATCH_MAX).map((f) => f.id)));
+        setSelectedIds(new Set());
       }
       return res;
     } catch (err: unknown) {
@@ -1113,6 +1105,35 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
                 </div>
               </div>
 
+              {/* Frozen Select Files bar */}
+              {!loadingNotImported && !notImportedError && notImportedData && notImportedData.files.length > 0 && (
+                <div className="px-4 py-2.5 border-b border-slate-100 bg-white flex items-center justify-between text-[12px] text-slate-500 shrink-0">
+                  <label className="flex items-center gap-2 cursor-pointer font-medium text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={
+                        notImportedData.files.length > 0 &&
+                        selectedIds.size === Math.min(notImportedData.files.length, SHAREPOINT_BATCH_MAX)
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          const capped = notImportedData.files.slice(0, SHAREPOINT_BATCH_MAX);
+                          if (notImportedData.files.length > SHAREPOINT_BATCH_MAX) {
+                            toast.info(`${SHAREPOINT_BATCH_MAX} of ${notImportedData.files.length} selected, import the rest in the next batch`);
+                          }
+                          setSelectedIds(new Set(capped.map((f) => f.id)));
+                        } else {
+                          setSelectedIds(new Set());
+                        }
+                      }}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                    />
+                    <span>Select all (max {SHAREPOINT_BATCH_MAX})</span>
+                  </label>
+                  <span>{selectedIds.size} of {notImportedData.files.length} selected</span>
+                </div>
+              )}
+
               {/* Body */}
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
                 {loadingNotImported && !notImportedData ? (
@@ -1137,32 +1158,6 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
                   </div>
                 ) : (
                   <>
-                    <div className="flex items-center justify-between pb-2 border-b border-slate-100 text-[12px] text-slate-500">
-                      <label className="flex items-center gap-2 cursor-pointer font-medium text-slate-700">
-                        <input
-                          type="checkbox"
-                          checked={
-                            notImportedData.files.length > 0 &&
-                            selectedIds.size === Math.min(notImportedData.files.length, SHAREPOINT_BATCH_MAX)
-                          }
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              const capped = notImportedData.files.slice(0, SHAREPOINT_BATCH_MAX);
-                              if (notImportedData.files.length > SHAREPOINT_BATCH_MAX) {
-                                toast.info(`${SHAREPOINT_BATCH_MAX} of ${notImportedData.files.length} selected, import the rest in the next batch`);
-                              }
-                              setSelectedIds(new Set(capped.map((f) => f.id)));
-                            } else {
-                              setSelectedIds(new Set());
-                            }
-                          }}
-                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                        />
-                        <span>Select all (max {SHAREPOINT_BATCH_MAX})</span>
-                      </label>
-                      <span>{selectedIds.size} of {notImportedData.files.length} selected</span>
-                    </div>
-
                     <div className="divide-y divide-slate-100 space-y-1">
                       {notImportedData.files.map((file) => (
                         <div

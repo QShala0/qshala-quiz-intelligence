@@ -160,6 +160,7 @@ export default function SharePointImporter({
 
   // Execution States
   const [plan, setPlan] = useState<SpPlan | null>(null);
+  const [confirmImportItems, setConfirmImportItems] = useState<Picked[] | null>(null);
   const [planning, setPlanning] = useState(false);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ total: number; remaining: number } | null>(null);
@@ -1091,15 +1092,17 @@ export default function SharePointImporter({
                           }`}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <input
-                              type="checkbox"
-                              checked={isPicked}
-                              disabled={!isPicked && wouldExceed(folderWeight(f.child_count))}
-                              title={!isPicked && wouldExceed(folderWeight(f.child_count)) ? `Selecting this would go over ${SHAREPOINT_BATCH_MAX} files` : undefined}
-                              onChange={() => toggle({ id: f.id, kind: 'folder', name: f.name || 'Folder', weight: folderWeight(f.child_count) })}
-                              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0 disabled:cursor-not-allowed disabled:opacity-40"
-                              aria-label={`Select folder ${f.name}`}
-                            />
+                            {!f.is_root && (
+                              <input
+                                type="checkbox"
+                                checked={isPicked}
+                                disabled={!isPicked && wouldExceed(folderWeight(f.child_count))}
+                                title={!isPicked && wouldExceed(folderWeight(f.child_count)) ? `Selecting this would go over ${SHAREPOINT_BATCH_MAX} files` : undefined}
+                                onChange={() => toggle({ id: f.id, kind: 'folder', name: f.name || 'Folder', weight: folderWeight(f.child_count) })}
+                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0 disabled:cursor-not-allowed disabled:opacity-40"
+                                aria-label={`Select folder ${f.name}`}
+                              />
+                            )}
                             <Folder className="h-4 w-4 text-amber-500 shrink-0" />
                             <button
                               type="button"
@@ -1112,11 +1115,20 @@ export default function SharePointImporter({
                           </div>
 
                           <div className="flex items-center gap-1 shrink-0">
-                            {typeof f.child_count === 'number' && (
+                            {typeof f.imported_count === 'number' && typeof f.not_imported_count === 'number' ? (
+                              <span
+                                className="inline-flex items-center gap-1 text-[10.5px] font-medium bg-slate-100 rounded-md px-1.5 py-0.5 whitespace-nowrap"
+                                title={`${f.imported_count} imported · ${f.not_imported_count} not imported`}
+                              >
+                                <span className="text-emerald-700 font-semibold">{f.imported_count}✓</span>
+                                <span className="text-slate-300">·</span>
+                                <span className="text-amber-700 font-semibold">{f.not_imported_count} new</span>
+                              </span>
+                            ) : typeof f.child_count === 'number' ? (
                               <span className="text-[11px] font-medium text-slate-400 bg-slate-100 rounded-md px-1.5 py-0.5">
                                 {f.child_count}
                               </span>
-                            )}
+                            ) : null}
                             <button
                               type="button"
                               onClick={() => void open(driveId, [...crumbs, { id: f.id, name: f.name || 'Folder' }])}
@@ -1200,14 +1212,18 @@ export default function SharePointImporter({
                       dotCls: 'bg-slate-400'
                     };
 
+                    const rowBgCls = isPicked
+                      ? 'bg-blue-50/70 hover:bg-blue-50'
+                      : f.status === 'ALREADY_IMPORTED'
+                      ? 'bg-emerald-50/70 hover:bg-emerald-50'
+                      : f.status === 'NEW' || f.status === 'CHANGED' || f.status === 'RETRY'
+                      ? 'bg-amber-50/70 hover:bg-amber-50'
+                      : 'hover:bg-slate-50/80';
+
                     return (
                       <li
                         key={f.id}
-                        className={`group flex items-center justify-between gap-3 px-4 py-3 transition-colors ${
-                          isPicked
-                            ? 'bg-blue-50/50'
-                            : 'hover:bg-slate-50/80'
-                        }`}
+                        className={`group flex items-center justify-between gap-3 px-4 py-3 transition-colors ${rowBgCls}`}
                       >
                         <div className="flex items-center gap-3 min-w-0 flex-1">
                           <input
@@ -1232,6 +1248,13 @@ export default function SharePointImporter({
                             <span>{isPptx ? 'PPTX' : 'PDF'}</span>
                           </div>
 
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold shrink-0 ${statusMeta.cls}`}
+                          >
+                            <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotCls}`} />
+                            <span>{statusMeta.label}</span>
+                          </span>
+
                           <div className="min-w-0 flex-1">
                             <span
                               onClick={() => toggle({ id: f.id, kind: 'file', name: f.name })}
@@ -1249,12 +1272,6 @@ export default function SharePointImporter({
 
                         <div className="flex items-center gap-3 shrink-0">
                           <span className="text-[12px] font-mono text-slate-400">{mb(f.size)}</span>
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusMeta.cls}`}
-                          >
-                            <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotCls}`} />
-                            <span>{statusMeta.label}</span>
-                          </span>
                         </div>
                       </li>
                     );
@@ -1430,7 +1447,7 @@ export default function SharePointImporter({
               <button
                 type="button"
                 disabled={running || plan.to_import === 0}
-                onClick={() => void runImport(wantedItems ?? [currentFolder])}
+                onClick={() => setConfirmImportItems(wantedItems ?? [currentFolder])}
                 className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-[13.5px] font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-40 transition-all cursor-pointer"
               >
                 {running ? (
@@ -1450,6 +1467,77 @@ export default function SharePointImporter({
             </div>
           </div>
         )}
+
+        {/* Preliminary Mindfulness Confirmation Modal before Start Import */}
+        {confirmImportItems && plan && (() => {
+          const nonPptxCount = plan.files.filter(
+            (f) => f.will_import && !f.name.toLowerCase().endsWith('.pptx')
+          ).length;
+          return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+              <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden">
+                <div className="flex items-center justify-between border-b border-slate-100 bg-amber-50/60 px-5 py-3.5">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-600" />
+                    <h3 className="text-[15px] font-bold text-slate-900">Review Before Importing</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmImportItems(null)}
+                    aria-label="Close"
+                    className="rounded-md p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="p-5 space-y-3 text-[13px] text-slate-600 leading-relaxed">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-center justify-between">
+                    <span className="font-medium text-slate-700">Files selected for import</span>
+                    <span className="rounded-full bg-blue-600 px-2.5 py-0.5 text-[12px] font-bold text-white">
+                      {plan.to_import}
+                    </span>
+                  </div>
+
+                  <p>
+                    Please review your selection and confirm that the files you selected are in{' '}
+                    <span className="font-semibold text-slate-900">.pptx</span> format.
+                  </p>
+
+                  {nonPptxCount > 0 && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900">
+                      <span className="font-semibold">Heads up:</span> {nonPptxCount} selected{' '}
+                      {nonPptxCount === 1 ? 'file is' : 'files are'} in a format other than{' '}
+                      <span className="font-semibold">.pptx</span>.
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 bg-slate-50 px-5 py-3.5">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmImportItems(null)}
+                    className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const items = confirmImportItems;
+                      setConfirmImportItems(null);
+                      void runImport(items);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-[13px] font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Proceed to Import</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Transfer Progress Bar */}
         {progress && running && (

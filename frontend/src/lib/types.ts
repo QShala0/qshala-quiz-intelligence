@@ -784,7 +784,14 @@ export interface SpConfig {
   supported_extensions: string[];
 }
 export interface SpDrive { id: string; name?: string | null; web_url?: string | null }
-export interface SpFolder { id: string; name: string | null; child_count?: number | null }
+export interface SpFolder {
+  id: string;
+  name: string | null;
+  child_count?: number | null;
+  is_root?: boolean;
+  imported_count?: number | null;
+  not_imported_count?: number | null;
+}
 export interface SpBrowseFile { id: string; name: string; size: number; status: SpItemStatus; modified?: string | null; match_document_id?: string | null }
 export interface SpBrowse { drive_id: string; folder_id?: string | null; next_url?: string | null; other_files_hidden: number; folders: SpFolder[]; files: SpBrowseFile[] }
 export interface SpFilters { name_contains?: string; folder_contains?: string; modified_after?: string; modified_before?: string }

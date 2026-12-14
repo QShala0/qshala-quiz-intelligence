@@ -697,6 +697,88 @@ async def sharepoint_drives():
         raise _graph_error(e)
 
 
+def _subfolder_import_counts(
+    db: Session,
+    drive_id: str,
+    folder_ids: List[str],
+) -> Dict[str, Tuple[int, int]]:
+    """Return {folder_id: (imported_count, not_imported_count)} using SharePointIndexItem + Document/SharePointFile."""
+    if not folder_ids:
+        return {}
+    rows = (
+        db.query(
+            SharePointIndexItem.id,
+            SharePointIndexItem.parent_id,
+            SharePointIndexItem.is_folder,
+            SharePointIndexItem.name,
+        )
+        .filter(SharePointIndexItem.drive_id == drive_id)
+        .all()
+    )
+    if not rows:
+        return {}
+
+    from backend.app.models.document import Document
+
+    children_by_parent: Dict[str, List[Tuple[str, bool, str]]] = {}
+    for item_id, parent_id, is_folder, name in rows:
+        if parent_id:
+            children_by_parent.setdefault(parent_id, []).append((item_id, bool(is_folder), name or ""))
+
+    folder_files: Dict[str, List[Tuple[str, str]]] = {}
+    all_file_ids: set[str] = set()
+    for fid in folder_ids:
+        if fid not in children_by_parent:
+            continue
+        files: List[Tuple[str, str]] = []
+        stack = [fid]
+        seen = {fid}
+        while stack:
+            cur = stack.pop()
+            for cid, is_folder, cname in children_by_parent.get(cur, []):
+                if is_folder:
+                    if cid not in seen:
+                        seen.add(cid)
+                        stack.append(cid)
+                elif importer._supported(cname):
+                    files.append((cid, cname))
+                    all_file_ids.add(cid)
+        folder_files[fid] = files
+
+    if not folder_files:
+        return {}
+
+    imported_ids: set[str] = set()
+    id_list = list(all_file_ids)
+    for part in importer._chunks(id_list):
+        for (sp_id,) in (
+            db.query(SharePointFile.id)
+            .filter(SharePointFile.id.in_(part), SharePointFile.sync_status == "COMPLETED")
+            .all()
+        ):
+            imported_ids.add(sp_id)
+        for (doc_sp_id,) in (
+            db.query(Document.sharepoint_file_id)
+            .filter(
+                Document.sharepoint_file_id.in_(part),
+                Document.processing_status.notin_(["FAILED", "CANCELLED"]),
+            )
+            .all()
+        ):
+            if doc_sp_id:
+                imported_ids.add(doc_sp_id)
+
+    deck_names = importer.existing_deck_names(db)
+    out: Dict[str, Tuple[int, int]] = {}
+    for fid, files in folder_files.items():
+        imp = 0
+        for cid, cname in files:
+            if cid in imported_ids or importer.find_deck_in_index(deck_names, cname) is not None:
+                imp += 1
+        out[fid] = (imp, len(files) - imp)
+    return out
+
+
 @router.get("/browse")
 async def sharepoint_browse(
     drive_id: str,
@@ -708,14 +790,23 @@ async def sharepoint_browse(
     client = get_sharepoint_client()
     try:
         roots = await importer.scope_roots(client, drive_id, db=db)
+        root_ids = {r["id"] for r in roots if r.get("id")}
         if len(roots) > 1 and (not folder_id or folder_id == "root"):
+            counts_map = _subfolder_import_counts(db, drive_id, [r["id"] for r in roots if r.get("id")])
             return {
                 "drive_id": drive_id,
                 "folder_id": None,
                 "next_url": None,
                 "other_files_hidden": 0,
                 "folders": [
-                    {"id": r["id"], "name": r["name"], "child_count": None}
+                    {
+                        "id": r["id"],
+                        "name": r["name"],
+                        "child_count": None,
+                        "is_root": True,
+                        "imported_count": counts_map[r["id"]][0] if r["id"] in counts_map else None,
+                        "not_imported_count": counts_map[r["id"]][1] if r["id"] in counts_map else None,
+                    }
                     for r in sorted(roots, key=lambda r: (r["name"] or "").lower())
                 ],
                 "files": [],
@@ -743,6 +834,14 @@ async def sharepoint_browse(
                 cands.append(importer.candidate_from_item(it, drive_id))
             else:
                 other += 1
+    counts_map = _subfolder_import_counts(db, drive_id, [f["id"] for f in folders])
+    for f in folders:
+        fid = f["id"]
+        f["is_root"] = fid in root_ids
+        if fid in counts_map:
+            f["imported_count"], f["not_imported_count"] = counts_map[fid]
+        else:
+            f["imported_count"], f["not_imported_count"] = None, None
     importer.classify(db, cands)
     return {
         "drive_id": drive_id, "folder_id": folder_id, "next_url": page["next"], "other_files_hidden": other,

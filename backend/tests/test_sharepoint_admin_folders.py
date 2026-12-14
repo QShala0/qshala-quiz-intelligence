@@ -481,3 +481,58 @@ def test_sharepoint_file_created_date_and_backfill(api_client, db_session, monke
     assert files_res.status_code == 200
     f_row = next(f for f in files_res.json()["files"] if f["id"] == "sp_item_legacy")
     assert f_row["sp_created_at"].startswith("2022-05-01T08:00:00")
+
+
+def test_browse_marks_root_folders_and_subfolder_import_counts(api_client, db_session, monkeypatch):
+    """Root scope folders have is_root=True, and indexed subfolders report imported_count & not_imported_count."""
+    from backend.app.models.auth import AuthUser
+    from backend.app.models.sharepoint import SharePointFile
+    from backend.app.models.sharepoint_index import SharePointIndexItem
+    from backend.app.services.auth.dependencies import require_admin
+
+    app.dependency_overrides[require_admin] = lambda: AuthUser(
+        id="adm1", display_name="Admin", role="admin", status="active", provider="microsoft"
+    )
+    monkeypatch.setattr(settings, "SHAREPOINT_ADMIN_PASSWORD", "secret123")
+    headers = {"x-admin-token": create_admin_token()}
+
+    db_session.add_all([
+        SharePointAllowedFolder(
+            drive_id="D", folder_id="r1", folder_name="Quizzes", folder_path="Quizzes", is_active=True
+        ),
+        SharePointAllowedFolder(
+            drive_id="D", folder_id="r2", folder_name="QShala School", folder_path="QShala School", is_active=True
+        ),
+        SharePointIndexItem(id="sub1", drive_id="D", parent_id="r1", name="Subfolder A", is_folder=True),
+        SharePointIndexItem(id="f1", drive_id="D", parent_id="sub1", name="Deck1.pptx", is_folder=False, ext=".pptx"),
+        SharePointIndexItem(id="f2", drive_id="D", parent_id="sub1", name="Deck2.pptx", is_folder=False, ext=".pptx"),
+        SharePointFile(id="f1", name="Deck1.pptx", drive_id="D", sync_status="COMPLETED"),
+    ])
+    db_session.commit()
+
+    class _BrowseClient:
+        GRAPH_BASE = "https://graph.microsoft.com/v1.0"
+
+        async def list_children(self, drive_id, item_id=None, next_url=None):
+            return {
+                "items": [
+                    {"id": "sub1", "name": "Subfolder A", "folder": {"childCount": 2}},
+                ],
+                "next": None,
+            }
+
+    monkeypatch.setattr("backend.app.routers.sharepoint.get_sharepoint_client", lambda: _BrowseClient())
+
+    # 1. Parent Library root with >1 allowed root marks is_root=True
+    root_res = api_client.get("/api/v1/sharepoint/browse?drive_id=D", headers=headers)
+    assert root_res.status_code == 200
+    root_folders = root_res.json()["folders"]
+    assert all(f["is_root"] is True for f in root_folders)
+
+    # 2. Inside Quizzes, Subfolder A is not a root and reports 1 imported, 1 not imported
+    sub_res = api_client.get("/api/v1/sharepoint/browse?drive_id=D&folder_id=r1", headers=headers)
+    assert sub_res.status_code == 200
+    sub = sub_res.json()["folders"][0]
+    assert sub["is_root"] is False
+    assert sub["imported_count"] == 1
+    assert sub["not_imported_count"] == 1
