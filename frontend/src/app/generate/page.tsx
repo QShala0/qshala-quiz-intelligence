@@ -1477,9 +1477,6 @@ export default function QuizzerHome() {
             <div className="flex flex-wrap gap-1.5 mb-2.5">
               {[
                 { label: '🔥 Make it harder', prompt: 'Make it harder' },
-                { label: '🌱 School friendly', prompt: 'Make it for middle school kids' },
-                { label: '🖼️ Only with images', prompt: 'Only questions with images' },
-                { label: '📝 Text only', prompt: 'Text only, no images' },
                 { label: '➕ Add 5 questions', prompt: 'Give me 5 more questions' },
                 { label: '🇮🇳 India focus', prompt: 'Focus on India' },
               ].map((pill, idx) => (
