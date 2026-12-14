@@ -1028,11 +1028,12 @@ export const api = {
 
   listSharePointFiles: async (
     sync_status?: string,
-    opts?: { limit?: number; importedOnly?: boolean }
+    opts?: { limit?: number; offset?: number; importedOnly?: boolean }
   ): Promise<{ total: number; files: SharePointFileItem[] }> => {
     const q = new URLSearchParams();
     if (sync_status) q.set('sync_status', sync_status);
     if (opts?.limit) q.set('limit', String(opts.limit));
+    if (opts?.offset !== undefined) q.set('offset', String(opts.offset));
     if (opts?.importedOnly) q.set('imported_only', 'true');
     const qs = q.toString();
     const url = `${getApiBase()}/sharepoint/files${qs ? `?${qs}` : ''}`;

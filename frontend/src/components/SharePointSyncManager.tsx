@@ -86,6 +86,11 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
   // SharePoint & Jobs state
   const [syncStatus, setSyncStatus] = useState<SharePointSyncStatus | null>(null);
   const [files, setFiles] = useState<SharePointFileItem[]>([]);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPageSize, setHistoryPageSize] = useState(25);
+  const historyPageRef = useRef(1);
+  const historyPageSizeRef = useRef(25);
   const [jobs, setJobs] = useState<IngestionJobItem[]>([]);
   const [loadingSync, setLoadingSync] = useState(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
@@ -123,6 +128,21 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
   const initialFilesLoadedRef = useRef(false);
   const prevJobStatusMapRef = useRef<Record<string, string>>({});
 
+  const fetchHistoryPage = async (pageNum: number, pageSize: number) => {
+    const res = await api
+      .listSharePointFiles(undefined, {
+        limit: pageSize,
+        offset: (pageNum - 1) * pageSize,
+        importedOnly: true,
+      })
+      .catch(() => null);
+    if (res) {
+      setFiles(res.files);
+      setHistoryTotal(res.total);
+    }
+    return res;
+  };
+
   const loadSharePointData = async (forceRefreshFiles?: boolean | React.MouseEvent) => {
     const isForced = forceRefreshFiles === true;
     if (isPollingInFlightRef.current && !isForced) return;
@@ -149,23 +169,18 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
       const shouldFetchFiles = !initialFilesLoadedRef.current || hasNewlyFinishedJob || isForced;
       if (shouldFetchFiles) {
         initialFilesLoadedRef.current = true;
-        const sFiles = await api
-          .listSharePointFiles(undefined, { limit: 100, importedOnly: true })
-          .then((res) => res.files)
-          .catch(() => null);
-        if (sFiles) {
-          setFiles(sFiles);
-          if (!createdBackfillDoneRef.current && sFiles.some((f) => !f.sp_created_at)) {
-            createdBackfillDoneRef.current = true;
-            void api
-              .backfillSharePointCreatedDates()
-              .then((res) => {
-                if (res.updated > 0) {
-                  return api.listSharePointFiles(undefined, { limit: 100, importedOnly: true }).then((r) => setFiles(r.files));
-                }
-              })
-              .catch(() => {});
-          }
+        const res = await fetchHistoryPage(historyPageRef.current, historyPageSizeRef.current);
+        const sFiles = res?.files;
+        if (sFiles && !createdBackfillDoneRef.current && sFiles.some((f) => !f.sp_created_at)) {
+          createdBackfillDoneRef.current = true;
+          void api
+            .backfillSharePointCreatedDates()
+            .then((bf) => {
+              if (bf.updated > 0) {
+                return fetchHistoryPage(historyPageRef.current, historyPageSizeRef.current);
+              }
+            })
+            .catch(() => {});
         }
       }
 
@@ -784,7 +799,7 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
           <div className="flex items-center gap-2">
             <Cloud className="h-4 w-4 text-blue-600" />
             <h3 className="text-[15px] font-bold text-slate-900">
-              SharePoint History ({importedFiles.length})
+              SharePoint History ({historyTotal || importedFiles.length})
             </h3>
           </div>
         </div>
@@ -869,6 +884,102 @@ export default function SharePointSyncManager({ showImporter = true, onTransferC
             </tbody>
           </table>
         </div>
+
+        {historyTotal > 0 && (() => {
+          const totalPages = Math.max(1, Math.ceil(historyTotal / historyPageSize));
+          const startItem = (historyPage - 1) * historyPageSize + 1;
+          const endItem = Math.min(historyTotal, historyPage * historyPageSize);
+          const pageNumbers: (number | 'ellipsis')[] = [];
+          if (totalPages <= 7) {
+            for (let p = 1; p <= totalPages; p++) pageNumbers.push(p);
+          } else {
+            pageNumbers.push(1);
+            if (historyPage > 3) pageNumbers.push('ellipsis');
+            const winStart = Math.max(2, historyPage - 1);
+            const winEnd = Math.min(totalPages - 1, historyPage + 1);
+            for (let p = winStart; p <= winEnd; p++) pageNumbers.push(p);
+            if (historyPage < totalPages - 2) pageNumbers.push('ellipsis');
+            pageNumbers.push(totalPages);
+          }
+
+          const goToPage = (p: number) => {
+            const clamped = Math.max(1, Math.min(totalPages, p));
+            setHistoryPage(clamped);
+            historyPageRef.current = clamped;
+            void fetchHistoryPage(clamped, historyPageSize);
+          };
+
+          return (
+            <div className="px-4 py-3 border-t border-slate-100 bg-slate-50/50 flex flex-wrap items-center justify-between gap-3 text-[12px] text-slate-600">
+              <div className="flex items-center gap-3">
+                <span>
+                  Showing <span className="font-semibold text-slate-800">{startItem}–{endItem}</span> of{' '}
+                  <span className="font-semibold text-slate-800">{historyTotal}</span>
+                </span>
+                <label className="flex items-center gap-1.5 text-slate-500">
+                  <span>Per page:</span>
+                  <select
+                    value={historyPageSize}
+                    onChange={(e) => {
+                      const nextSize = Number(e.target.value);
+                      setHistoryPageSize(nextSize);
+                      historyPageSizeRef.current = nextSize;
+                      setHistoryPage(1);
+                      historyPageRef.current = 1;
+                      void fetchHistoryPage(1, nextSize);
+                    }}
+                    className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[12px] font-semibold text-slate-700 cursor-pointer"
+                  >
+                    {[10, 25, 50, 100].map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={historyPage <= 1}
+                  onClick={() => goToPage(historyPage - 1)}
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                >
+                  Prev
+                </button>
+                {pageNumbers.map((p, idx) =>
+                  p === 'ellipsis' ? (
+                    <span key={`el-${idx}`} className="px-1.5 text-slate-400">
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => goToPage(p)}
+                      className={`min-w-[28px] rounded-md border px-2 py-1 font-semibold cursor-pointer ${
+                        p === historyPage
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  )
+                )}
+                <button
+                  type="button"
+                  disabled={historyPage >= totalPages}
+                  onClick={() => goToPage(historyPage + 1)}
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Sync Overview Card (placed at bottom of page) */}
