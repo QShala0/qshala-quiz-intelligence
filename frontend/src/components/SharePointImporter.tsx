@@ -57,8 +57,8 @@ import { useToast } from './ui/Feedback';
 const STATUS_STYLE: Record<SpItemStatus, { label: string; cls: string; dotCls: string }> = {
   NEW: {
     label: 'Ready to import',
-    cls: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-    dotCls: 'bg-emerald-500'
+    cls: 'border-amber-300 bg-amber-100 text-amber-900',
+    dotCls: 'bg-amber-500'
   },
   CHANGED: {
     label: 'Updated',
@@ -72,8 +72,8 @@ const STATUS_STYLE: Record<SpItemStatus, { label: string; cls: string; dotCls: s
   },
   ALREADY_IMPORTED: {
     label: 'Already imported',
-    cls: 'border-amber-200 bg-amber-50 text-amber-800',
-    dotCls: 'bg-amber-500'
+    cls: 'border-emerald-300 bg-emerald-100 text-emerald-800',
+    dotCls: 'bg-emerald-600'
   },
   IN_PROGRESS: {
     label: 'In progress',
@@ -1223,9 +1223,9 @@ export default function SharePointImporter({
                     const rowBgCls = isPicked
                       ? 'bg-blue-50/70 hover:bg-blue-50'
                       : f.status === 'ALREADY_IMPORTED'
-                      ? 'bg-amber-50/70 hover:bg-amber-50'
+                      ? 'bg-emerald-100/80 hover:bg-emerald-100'
                       : f.status === 'NEW' || f.status === 'CHANGED' || f.status === 'RETRY'
-                      ? 'bg-emerald-50/70 hover:bg-emerald-50'
+                      ? 'bg-amber-100/80 hover:bg-amber-100'
                       : 'hover:bg-slate-50/80';
 
                     return (
