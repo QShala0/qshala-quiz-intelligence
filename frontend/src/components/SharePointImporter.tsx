@@ -1091,7 +1091,7 @@ export default function SharePointImporter({
                               : 'border-slate-200/80 bg-white hover:border-slate-300 hover:bg-slate-50/60'
                           }`}
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
                             {!f.is_root && (
                               <input
                                 type="checkbox"
@@ -1099,45 +1099,53 @@ export default function SharePointImporter({
                                 disabled={!isPicked && wouldExceed(folderWeight(f.child_count))}
                                 title={!isPicked && wouldExceed(folderWeight(f.child_count)) ? `Selecting this would go over ${SHAREPOINT_BATCH_MAX} files` : undefined}
                                 onChange={() => toggle({ id: f.id, kind: 'folder', name: f.name || 'Folder', weight: folderWeight(f.child_count) })}
-                                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0 disabled:cursor-not-allowed disabled:opacity-40"
+                                className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0 disabled:cursor-not-allowed disabled:opacity-40"
                                 aria-label={`Select folder ${f.name}`}
                               />
                             )}
-                            <Folder className="h-4 w-4 text-amber-500 shrink-0" />
-                            <button
-                              type="button"
-                              onClick={() => void open(driveId, [...crumbs, { id: f.id, name: f.name || 'Folder' }])}
-                              className="text-left font-medium text-[13px] text-slate-800 hover:text-blue-600 hover:underline truncate cursor-pointer"
-                              title={`Open folder: ${f.name}`}
-                            >
-                              <HighlightText text={f.name || 'Folder'} query={searchQuery} />
-                            </button>
+                            <Folder className="mt-0.5 h-4 w-4 text-amber-500 shrink-0" />
+                            <div className="min-w-0 flex-1">
+                              <button
+                                type="button"
+                                onClick={() => void open(driveId, [...crumbs, { id: f.id, name: f.name || 'Folder' }])}
+                                className="block w-full text-left font-medium text-[13px] text-slate-800 hover:text-blue-600 hover:underline truncate cursor-pointer"
+                                title={`Open folder: ${f.name}`}
+                              >
+                                <HighlightText text={f.name || 'Folder'} query={searchQuery} />
+                              </button>
+                              {typeof f.imported_count === 'number' && typeof f.not_imported_count === 'number' ? (
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold">
+                                  {f.not_imported_count === 0 && f.imported_count > 0 ? (
+                                    <span className="rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-emerald-700">
+                                      All {f.imported_count} imported
+                                    </span>
+                                  ) : (
+                                    <>
+                                      <span className="rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-emerald-700">
+                                        {f.imported_count} imported
+                                      </span>
+                                      <span className="rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-amber-700">
+                                        {f.not_imported_count} not imported
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              ) : typeof f.child_count === 'number' ? (
+                                <span className="mt-0.5 inline-block text-[11px] font-medium text-slate-400">
+                                  {f.child_count} {f.child_count === 1 ? 'item' : 'items'}
+                                </span>
+                              ) : null}
+                            </div>
                           </div>
 
-                          <div className="flex items-center gap-1 shrink-0">
-                            {typeof f.imported_count === 'number' && typeof f.not_imported_count === 'number' ? (
-                              <span
-                                className="inline-flex items-center gap-1 text-[10.5px] font-medium bg-slate-100 rounded-md px-1.5 py-0.5 whitespace-nowrap"
-                                title={`${f.imported_count} imported · ${f.not_imported_count} not imported`}
-                              >
-                                <span className="text-emerald-700 font-semibold">{f.imported_count}✓</span>
-                                <span className="text-slate-300">·</span>
-                                <span className="text-amber-700 font-semibold">{f.not_imported_count} new</span>
-                              </span>
-                            ) : typeof f.child_count === 'number' ? (
-                              <span className="text-[11px] font-medium text-slate-400 bg-slate-100 rounded-md px-1.5 py-0.5">
-                                {f.child_count}
-                              </span>
-                            ) : null}
-                            <button
-                              type="button"
-                              onClick={() => void open(driveId, [...crumbs, { id: f.id, name: f.name || 'Folder' }])}
-                              className="p-1 text-slate-400 hover:text-blue-600 rounded-md cursor-pointer"
-                              title="Open"
-                            >
-                              <ChevronRight className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void open(driveId, [...crumbs, { id: f.id, name: f.name || 'Folder' }])}
+                            className="p-1 text-slate-400 hover:text-blue-600 rounded-md cursor-pointer shrink-0"
+                            title="Open"
+                          >
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </button>
                         </div>
                       );
                     })}
