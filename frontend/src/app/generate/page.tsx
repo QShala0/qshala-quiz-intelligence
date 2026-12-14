@@ -223,6 +223,7 @@ export default function QuizzerHome() {
 
   // Refine box state
   const [refineText, setRefineText] = useState('');
+  const [refineNotice, setRefineNotice] = useState('');
 
   // Voice input state tracking
   const mainPromptBaseRef = useRef<string>('');
@@ -325,7 +326,7 @@ export default function QuizzerHome() {
   ) {
     const p = text.trim();
     if (p.length < 2 || loading) return;
-    setError(''); setStage(0); setLoading(true);
+    setError(''); setRefineNotice(''); setStage(0); setLoading(true);
     try {
       const { optionsOverride, ...restPayload } = extraPayload || {};
       const payload: Record<string, unknown> = {
@@ -480,7 +481,7 @@ export default function QuizzerHome() {
       topic: q.subtopic_l2 || q.topic_l1,
     }));
 
-    setError(''); setLoading(true); setStage(0);
+    setError(''); setRefineNotice(''); setLoading(true); setStage(0);
     try {
       const d = await apiFetch<Draft>('/prompt-quiz/draft', {
         prompt: textToUse,
@@ -495,6 +496,18 @@ export default function QuizzerHome() {
       setChecked(new Set(d.questions.map((q) => q.id)));
       setLockedIds((prev) => new Set([...prev].filter((id) => d.questions.some((q) => q.id === id))));
 
+      const msg = (d.message || '').trim();
+      const note = (d.fulfillment?.note || '').trim();
+      const lowerMsg = msg.toLowerCase();
+      if (
+        d.fulfillment?.short ||
+        lowerMsg.includes('could not find') ||
+        lowerMsg.includes('no additional') ||
+        lowerMsg.includes('kept your current')
+      ) {
+        setRefineNotice(msg || note);
+      }
+
       setRefineText('');
       setLastPrompt(textToUse);
       setPromptHistory((prev) => {
@@ -503,7 +516,9 @@ export default function QuizzerHome() {
       });
       syncChipsFromBrief(d.brief);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Refinement failed');
+      const errMsg = e instanceof Error ? e.message : 'Refinement failed';
+      setError(errMsg);
+      setRefineNotice(errMsg);
     } finally {
       setLoading(false);
       refreshEngineStatus();
@@ -1524,6 +1539,15 @@ export default function QuizzerHome() {
                 Refine
               </button>
             </div>
+            {refineNotice && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mt-3 rounded-xl border border-red-200 bg-red-50/90 px-3.5 py-2.5 text-[13px] font-medium text-red-800"
+              >
+                {refineNotice}
+              </div>
+            )}
           </div>
 
           <div className="mt-6 flex items-center gap-4">
