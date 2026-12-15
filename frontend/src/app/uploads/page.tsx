@@ -453,7 +453,7 @@ export default function UploadPage() {
               Imports are paused right now
             </h1>
             <p className="text-[13.5px] text-[#4B5263] leading-relaxed">
-              PPT uploads and SharePoint imports are temporarily paused while we check the question bank. Question creation and the Question Bank remain available.
+              PPT uploads and SharePoint imports are temporarily paused while we check the question bank. Question curation and the Question Bank remain available.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
