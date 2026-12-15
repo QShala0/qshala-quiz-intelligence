@@ -1500,10 +1500,12 @@ export default function SharePointImporter({
                 </div>
 
                 <div className="p-5 space-y-3 text-[13px] text-slate-600 leading-relaxed">
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-center justify-between">
-                    <span className="font-medium text-slate-700">Files selected for import</span>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex items-center gap-2.5">
                     <span className="rounded-full bg-blue-600 px-2.5 py-0.5 text-[12px] font-bold text-white">
                       {plan.to_import}
+                    </span>
+                    <span className="font-medium text-slate-700">
+                      {plan.to_import === 1 ? 'File selected for import' : 'Files selected for import'}
                     </span>
                   </div>
 

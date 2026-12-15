@@ -16,7 +16,7 @@ export default function Logo({ collapsed = false, tagline = false, className = '
       {!collapsed && (
         <span className="flex flex-col leading-none">
           <span className="flex flex-col text-[17px] font-black leading-[1.1] tracking-tight text-slate-900">
-            <span>Qshala</span>
+            <span>QShala</span>
             <span>Library</span>
           </span>
           {tagline && (
