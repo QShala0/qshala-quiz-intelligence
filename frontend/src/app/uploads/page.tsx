@@ -24,6 +24,9 @@ import SharePointSyncManager from '../../components/SharePointSyncManager';
 import { useUpload } from '../../context/UploadContext';
 import { useConfirm, useToast, QT, QTAnim } from '../../components/ui';
 
+// Toggle to temporarily pause all uploads & SharePoint imports on /uploads without removing existing code.
+const IMPORTS_PAUSED = true;
+
 // Decks whose duplicate report was already shown (or that finished before this feature): never shown again.
 const SEEN_KEY = 'qshala_upload_reports_seen';
 
@@ -437,6 +440,40 @@ export default function UploadPage() {
     items.every(
       (it) => it.phase === 'COMPLETED' || it.phase === 'FAILED' || it.phase === 'CANCELLED'
     );
+
+  if (IMPORTS_PAUSED) {
+    return (
+      <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center p-6 bg-[#FBF7EE]">
+        <div className="w-full max-w-md rounded-2xl border border-[#E9DFC9] bg-[#FFFCF5] p-8 text-center shadow-sm space-y-4">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#FBF7EE] border border-[#E9DFC9] text-[#686D7B]">
+            <Clock className="h-5 w-5" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-[20px] font-bold tracking-tight text-[#1E222D]">
+              Imports are paused right now
+            </h1>
+            <p className="text-[13.5px] text-[#4B5263] leading-relaxed">
+              PPT uploads and SharePoint imports are temporarily paused while we check the question bank. Question creation and the Question Bank remain available.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+            <Link
+              href="/generate"
+              className="inline-flex items-center justify-center rounded-lg bg-[#1E222D] px-4 py-2 text-[13px] font-semibold text-[#FFFCF5] hover:bg-[#2B3040] transition-colors"
+            >
+              Create Quiz
+            </Link>
+            <Link
+              href="/knowledge-base"
+              className="inline-flex items-center justify-center rounded-lg border border-[#D8CBB0] bg-[#FFFCF5] px-4 py-2 text-[13px] font-semibold text-[#1E222D] hover:bg-[#FFF6E0] transition-colors"
+            >
+              Question Bank
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-6 sm:p-8 lg:p-10 max-w-6xl mx-auto space-y-8">
