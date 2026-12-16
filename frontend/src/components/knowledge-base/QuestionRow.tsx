@@ -59,6 +59,38 @@ function QuestionRow({
   const confirm = useConfirm();
   const toast = useToast();
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isEditingText, setIsEditingText] = useState(false);
+  const [draftText, setDraftText] = useState(q.question_text);
+  const [isSavingText, setIsSavingText] = useState(false);
+
+  const startEditingText = () => {
+    setDraftText(q.question_text);
+    setIsEditingText(true);
+  };
+
+  const handleSaveText = async () => {
+    const trimmed = draftText.trim();
+    if (!trimmed) {
+      toast.error('Question text cannot be empty.');
+      return;
+    }
+    if (trimmed === q.question_text.trim()) {
+      setIsEditingText(false);
+      return;
+    }
+    try {
+      setIsSavingText(true);
+      const updated = await api.updateQuestionContent(q.id, { question_text: trimmed });
+      onQuestionUpdated(updated);
+      toast.success('Question text saved.');
+      setIsEditingText(false);
+    } catch (err) {
+      console.error('Failed to update question text:', err);
+      toast.error(err instanceof Error && err.message ? err.message : 'Could not save question text.');
+    } finally {
+      setIsSavingText(false);
+    }
+  };
 
   const handleDelete = async () => {
     const confirmed = await confirm({
@@ -139,14 +171,51 @@ function QuestionRow({
             </div>
           )}
           <div className="flex-1 min-w-0">
-            <QuestionFormatDisplay
-              q={q}
-              getImageSrc={getImageSrc}
-              setPreviewImage={setPreviewImage}
-              handleImgError={handleImgError}
-              onQuestionUpdated={onQuestionUpdated}
-              highlight={highlight}
-            />
+            {isEditingText ? (
+              <div className="space-y-2">
+                <textarea
+                  value={draftText}
+                  onChange={(e) => setDraftText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setIsEditingText(false);
+                    }
+                  }}
+                  rows={3}
+                  disabled={isSavingText}
+                  autoFocus
+                  className="w-full rounded-lg border border-amber-300 bg-[#FFFCF5] px-3 py-2 text-[13.5px] text-slate-900 leading-relaxed focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20 disabled:opacity-60"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSaveText}
+                    disabled={isSavingText}
+                    className="rounded-md bg-[#1E222D] px-3 py-1 text-[12px] font-semibold text-[#FFFCF5] hover:bg-[#2B3040] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {isSavingText ? 'Saving...' : 'Save'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingText(false)}
+                    disabled={isSavingText}
+                    className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[12px] font-medium text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <QuestionFormatDisplay
+                q={q}
+                getImageSrc={getImageSrc}
+                setPreviewImage={setPreviewImage}
+                handleImgError={handleImgError}
+                onQuestionUpdated={onQuestionUpdated}
+                highlight={highlight}
+              />
+            )}
           </div>
           {q.star_marked && (
             <span className="mt-0.5 inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10.5px] font-bold text-amber-700">
@@ -444,6 +513,15 @@ function QuestionRow({
                 <span>Accept</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={startEditingText}
+              className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-800 transition-colors cursor-pointer"
+              title="Edit question text"
+              aria-label="Edit question text"
+            >
+              <Pencil className="h-3 w-3" />
+            </button>
             <button
               onClick={() => setSelectedQuestionForTags(q)}
               className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-amber-200/80 bg-amber-50/80 px-2 py-1 text-[12px] font-semibold text-amber-900 hover:border-amber-300 hover:bg-amber-100 transition-colors cursor-pointer"

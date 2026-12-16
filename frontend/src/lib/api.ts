@@ -1318,7 +1318,7 @@ export const api = {
 
   updateQuestionContent: async (
     questionId: string,
-    body: { difficulty?: string; visual_clues?: string }
+    body: { question_text?: string; answer?: string; difficulty?: string; visual_clues?: string }
   ): Promise<HistoricalQuestion> => {
     const res = await fetch(`${getApiBase()}/questions/${questionId}`, {
       method: 'PATCH',
