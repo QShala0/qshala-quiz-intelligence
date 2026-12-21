@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from sqlalchemy import text
 from sqlalchemy.orm import Session, defer
 
+from backend.app.services.ingestion.anomaly_rules import apply_ingest_guard
+
 logger = logging.getLogger(__name__)
 
 _BROKEN_PLACEHOLDER_ANSWERS = {
@@ -645,7 +647,6 @@ def repair_broken_deck_extractions(
                     target.play_mode = item.get("play_mode") or getattr(target, "play_mode", None)
                     target.slot = item.get("slot") or getattr(target, "slot", None) or "LIVE"
                     target.topic_label = item.get("topic_label") or getattr(target, "topic_label", None)
-                    target.format_needs_review = False
                     target.topic = rule_l1
                     target.subtopic = final_subtopic
                     target.topics = [rule_l1]
@@ -658,6 +659,8 @@ def repair_broken_deck_extractions(
                     target.answer_audio = media_info["answer_audio"]
                     target.video_refs = media_info["video_refs"]
                     target.question_videos = media_info["question_videos"]
+                    target.format_needs_review = False
+                    apply_ingest_guard(target)
                     target.answer_videos = media_info["answer_videos"]
                     if media_info["video_transcript"] and not (target.video_transcript or "").strip():
                         target.video_transcript = media_info["video_transcript"]
@@ -744,6 +747,7 @@ def repair_broken_deck_extractions(
                         video_transcript=media_info["video_transcript"],
                         source_slide_range=item.get("source_slide_range"),
                     )
+                    apply_ingest_guard(new_q)
                     db.add(new_q)
                     db.flush()
                     replace_paths(

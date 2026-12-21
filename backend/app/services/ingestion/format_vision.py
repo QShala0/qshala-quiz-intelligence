@@ -122,7 +122,7 @@ async def verify_band(questions: List[Dict[str, Any]], provider: Any,
         if stats["checked"] >= cap:
             stats["skipped"] += 1
             continue
-        urls = list(dict.fromkeys((q.get("question_images") or []) + (q.get("image_refs") or [])))[:MAX_IMAGES]
+        urls = list(dict.fromkeys(q.get("question_images") or []))[:MAX_IMAGES]
         media = []
         for u in urls:
             got = await fetch(u)
