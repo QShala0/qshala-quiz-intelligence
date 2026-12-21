@@ -156,7 +156,7 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
     q_imgs = _urls(_get(row, "question_images"))
     a_imgs = _urls(_get(row, "answer_images"))
     has_media = bool(
-        q_imgs or _urls(_get(row, "image_refs")) or _get(row, "question_audio") or _get(row, "question_videos")
+        q_imgs or _get(row, "question_audio") or _get(row, "question_videos")
         or _payload_images(payload)
     )
 
@@ -196,8 +196,21 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
     if _PROMO.search(f"{qt}\n{ans}") or _CONTACT.search(qt):
         add("PROMO_SLIDE", HIGH)
     span = slide_span(_get(row, "source_slide_range"))
-    if span >= MERGED_SPAN and fmt not in _LONG_FORMATS and (fmt not in ("CONNECT", "CONNECT_4") or len(qt) > _CONNECT_MAX_CHARS):
+    has_items_list = isinstance(payload, dict) and isinstance(payload.get("items"), list)
+    connect_items = len(payload.get("items") or []) if has_items_list else 0
+    if (
+        span >= MERGED_SPAN
+        and fmt not in _LONG_FORMATS
+        and (
+            fmt not in ("CONNECT", "CONNECT_4")
+            or len(qt) > _CONNECT_MAX_CHARS
+            or connect_items > 10
+            or (has_items_list and connect_items < 2)
+        )
+    ):
         add("SLIDES_MERGED", HIGH, f"{span} slides")
+    elif fmt in ("CONNECT", "CONNECT_4") and connect_items > 10:
+        add("SLIDES_MERGED", HIGH, f"{connect_items} connect items")
 
     # ---- format and payload ----
     if fmt == "CONNECT_4":

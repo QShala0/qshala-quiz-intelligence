@@ -599,7 +599,7 @@ class IngestionPipeline:
                 return desc
 
             async def _describe_images(q):
-                target_imgs = list(q.get("question_images") or q.get("image_refs") or [])
+                target_imgs = list(q.get("question_images") or [])
                 # A question's pictures are described in parallel (the semaphore above bounds the total);
                 # gather keeps them in their original order.
                 descs = await asyncio.gather(*[_describe_one_image(p) for p in target_imgs])
@@ -609,7 +609,7 @@ class IngestionPipeline:
                 q["visual_clues"] = visual_clues_str
                 return visual_clues_str
 
-            _img_total = sum(1 for _q in work_questions if (_q.get("question_images") or _q.get("image_refs")))
+            _img_total = sum(1 for _q in work_questions if _q.get("question_images"))
             _img_done = {"n": 0}
 
             async def _describe_guarded(q):

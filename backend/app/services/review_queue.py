@@ -48,13 +48,17 @@ def well_tagged_ids():
 
 
 def not_possible_duplicate_clause():
-    return or_(Question.duplicate_status.is_(None), Question.duplicate_status != "POSSIBLE_DUPLICATE")
+    return or_(
+        Question.duplicate_status.is_(None),
+        ~Question.duplicate_status.in_(("POSSIBLE_DUPLICATE", "CONFIRMED_DUPLICATE")),
+    )
 
 
 def format_or_content_review_clause():
     """True when a question has broken/unverified content or format (held by ingest/remediation guard or blank text/answer)."""
     return or_(
         Question.format_needs_review.is_(True),
+        Question.question_format == "CONNECT_4",
         func.length(func.trim(func.coalesce(Question.answer, ""))) == 0,
         func.length(func.trim(func.coalesce(Question.question_text, ""))) == 0,
     )
