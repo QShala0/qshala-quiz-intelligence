@@ -210,7 +210,17 @@ def exact_duplicate_indices(db: Session, questions: list) -> set:
     already exists in the vault, or the same hash appeared earlier in this batch. Uses the same hash and the
     same rule (Deduplicator.tier1_exact_indices) as Deduplicator.deduplicate_batch. deduplicate_batch still does its
     own vault lookup afterwards on purpose: other decks can land while this one is in its AI stages."""
-    hashes = [Deduplicator.compute_hash(q.get("question_text") or "", q.get("answer") or "") for q in questions]
+    from backend.app.services.ingestion.question_normalizer import normalize_question_dict
+    hashes = []
+    for q in questions:
+        q["question_format"] = (q.get("_meta") or {}).get("question_format") or q.get("question_format") or q.get("question_type") or "QA"
+        normalize_question_dict(q)
+        hashes.append(Deduplicator.compute_hash(
+            q.get("question_text") or "",
+            q.get("answer") or "",
+            media_refs=q.get("question_images") or q.get("image_refs"),
+            question_format=q.get("question_format") or q.get("question_type"),
+        ))
     unique = list(dict.fromkeys(hashes))
     in_vault: set = set()
     for i in range(0, len(unique), 500):
@@ -483,6 +493,13 @@ class IngestionPipeline:
             # one in-flight future rather than each firing their own Gemini call.
             # Exact repeats are dropped by the deduplicator later (their provenance is still recorded there), so
             # they skip vision, enrichment and embedding. Everything kept sees exactly the same inputs as before.
+            # Normalize question text, answer, options, and format BEFORE deduplication so content_hash
+            # always matches what is persisted to the Question table.
+            from backend.app.services.ingestion.question_normalizer import normalize_question_dict
+            for _q in raw_questions:
+                _q["question_format"] = (_q.get("_meta") or {}).get("question_format") or _q.get("question_format") or _q.get("question_type") or "QA"
+                normalize_question_dict(_q)
+
             skip_idx: set = set()
             if DEDUP_BEFORE_AI and raw_questions:
                 try:

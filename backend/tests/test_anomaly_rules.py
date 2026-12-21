@@ -39,9 +39,13 @@ def test_answer_in_question_and_label():
     assert codes["ANSWER_IN_QUESTION"] == MEDIUM
     assert anomaly_codes(row(question_text="Who wrote Hamlet?\nAnswer: Shakespeare"))["ANSWER_LABEL_IN_QUESTION"] == HIGH
     assert "ANSWER_LABEL_IN_QUESTION" not in anomaly_codes(row(question_text="Answer questions & win prizes today"))
-    # list formats may repeat words from the question
+    # LIST_IT must NOT leak its answers into question_text; ARRANGE_ORDER lists unsorted items
+    assert "ANSWER_IN_QUESTION" in anomaly_codes(row(question_format="LIST_IT", format_payload=GOOD_EXTRACTION,
+                                                     question_text="Name the Brazil country list", answer="Brazil country"))
     assert "ANSWER_IN_QUESTION" not in anomaly_codes(row(question_format="LIST_IT", format_payload=GOOD_EXTRACTION,
-                                                         question_text="Name the Brazil country list", answer="Brazil country"))
+                                                         question_text="Name the South American countries", answer="Brazil, Argentina"))
+    assert "ANSWER_IN_QUESTION" not in anomaly_codes(row(question_format="ARRANGE_ORDER", format_payload=GOOD_EXTRACTION,
+                                                         question_text="Order: Brazil country, Chile", answer="Brazil country"))
 
 
 def test_text_classes():

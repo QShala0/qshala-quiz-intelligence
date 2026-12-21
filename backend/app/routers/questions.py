@@ -1115,6 +1115,15 @@ def update_question(
         # otherwise show the answer pictures as question pictures.
         q.image_refs = list(dict.fromkeys(q_imgs + a_imgs)) if q_imgs else []
 
+    if payload.question_text is not None or payload.answer is not None or touches_images:
+        from backend.app.services.deduplication.deduplicator import Deduplicator
+        q.content_hash = Deduplicator.compute_hash(
+            q.question_text,
+            q.answer,
+            media_refs=q.question_images or q.image_refs,
+            question_format=q.question_format,
+        )
+
     db.commit()
     db.refresh(q)
     response = _enrich_one(db, to_question_response(q, doc, slide))
