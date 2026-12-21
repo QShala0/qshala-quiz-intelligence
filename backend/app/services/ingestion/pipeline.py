@@ -584,7 +584,7 @@ class IngestionPipeline:
                         if cand.exists():
                             disk_path = cand
                     elif rel_img_path.startswith("/static/"):
-                        cand = settings.STORAGE_DIR / rel_img_path.lstrip("/static/")
+                        cand = settings.STORAGE_DIR / rel_img_path.removeprefix("/static/")
                         if cand.exists():
                             disk_path = cand
 

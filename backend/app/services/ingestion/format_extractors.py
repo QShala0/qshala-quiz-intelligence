@@ -916,7 +916,21 @@ def extract_arrange(ctx: Ctx) -> Dict[str, Any]:
     if len(items) == 4 and all(n is not None for n in nums) and len(set(nums)) == 4 and direction:
         correct_order = [it["label"] for it in sorted(items, key=lambda it: it["value_num"], reverse=(direction == "desc"))]
         order_source = "computed"
-    elif len(items) == 4:
+    elif len(items) == 4 and ctx.ans:
+        # Infer sequence from answer slide text when item values are non-numeric
+        ans_blob = (ctx.ans.get("extracted_text") or "").lower()
+        positions: List[Tuple[int, int]] = []
+        for it in items:
+            name_low = (it["text"] or "").strip().lower()
+            pos = ans_blob.find(name_low) if name_low else -1
+            if pos >= 0:
+                positions.append((pos, it["label"]))
+        if len(positions) == 4 and len({p for p, _ in positions}) == 4:
+            inferred = [lbl for _, lbl in sorted(positions)]
+            if inferred != [1, 2, 3, 4] or "->" in ans_blob or "→" in ans_blob or "order:" in ans_blob:
+                correct_order = inferred
+                order_source = "computed"
+    if len(items) == 4 and order_source == "none":
         why = []
         if any(n is None for n in nums):
             why.append("a reveal value could not be read as a number")
