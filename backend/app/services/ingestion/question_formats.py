@@ -101,9 +101,9 @@ def detect_and_structure_format(
             c1, c2, c3 = parse_stepped_clues(q_text)
             if c1 and c2 and c3:
                 clues = [
-                    {"step": 1, "points": "+20/-15", "points_correct": 20, "points_wrong": -15, "points_label": "+20 / -15", "difficulty_label": "Hard Clue", "text": c1, "image": imgs[0] if len(imgs) > 0 else None, "image_url": imgs[0] if len(imgs) > 0 else None},
-                    {"step": 2, "points": "+15/-10", "points_correct": 15, "points_wrong": -10, "points_label": "+15 / -10", "difficulty_label": "Medium Clue", "text": c2, "image": imgs[1] if len(imgs) > 1 else None, "image_url": imgs[1] if len(imgs) > 1 else None},
-                    {"step": 3, "points": "+10/-5", "points_correct": 10, "points_wrong": -5, "points_label": "+10 / -5", "difficulty_label": "Giveaway Clue", "text": c3, "image": imgs[2] if len(imgs) > 2 else None, "image_url": imgs[2] if len(imgs) > 2 else None},
+                    {"step": 1, "text": c1, "correct": 20, "wrong": -15, "images": [imgs[0]] if len(imgs) > 0 else []},
+                    {"step": 2, "text": c2, "correct": 15, "wrong": -10, "images": [imgs[1]] if len(imgs) > 1 else []},
+                    {"step": 3, "text": c3, "correct": 10, "wrong": -5, "images": [imgs[2]] if len(imgs) > 2 else []},
                 ]
         except Exception:
             pass
@@ -112,12 +112,13 @@ def detect_and_structure_format(
         if not clues:
             incomplete_stepped = True
             clues = [
-                {"step": 1, "points": "+20/-15", "text": q_text, "image": imgs[0] if imgs else None, "image_url": imgs[0] if imgs else None},
+                {"step": 1, "text": q_text, "correct": 20, "wrong": -15, "images": [imgs[0]] if imgs else []},
             ]
         payload = {
             "type": FMT_STEPPED_CLUE,
             "badge": "Portfolio Builder • Stepped Clues",
             "clues": clues,
+            "scoring_ladder_ok": not incomplete_stepped,
             "rules": "All on buzzer • 1 attempt per clue • Clue 1: +20/-15, Clue 2: +15/-10, Clue 3: +10/-5",
             "answer": answer,
             "extraction": {

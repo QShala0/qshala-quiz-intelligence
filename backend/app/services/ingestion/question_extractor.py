@@ -96,34 +96,50 @@ class QuestionExtractor:
 
         if "list-it" in sub_low or "list it" in sub_low or "list-it" in hdr_low or "list it" in hdr_low or (raw_text or "").count("|") >= 2:
             ans_items = [a.strip() for a in (ans_text or "").split(";") if a.strip()] if ";" in (ans_text or "") else []
-            opts_list = options or []
+            opts_list = [
+                o if isinstance(o, dict) else {"text": str(o), "correct": None}
+                for o in (options or [])
+            ]
             needs_rev = len(opts_list) == 0 and len(ans_items) == 0
-            return "LIST_IT", {
+            payload_li: Dict[str, Any] = {
                 "type": "LIST_IT",
                 "prompt": q_text,
+                "timer_seconds": None,
+                "max_picks": len(ans_items) or len(opts_list),
+                "scoring": {"per_correct": None},
                 "options": opts_list,
                 "answers": ans_items,
-                "extraction": {
+            }
+            if opts_list:
+                payload_li["extraction"] = {
                     "confidence": 0.65 if needs_rev else 0.78,
                     "needs_review": needs_rev,
                     "route": "review" if needs_rev else "vision",
                     "reasons": ["legacy extractor list-it payload"],
-                },
-            }
+                }
+            return "LIST_IT", payload_li
 
         if "image reveal" in sub_low or "reveal round" in sub_low or "image reveal" in hdr_low:
             needs_rev = len(q_imgs) == 0
-            return "IMAGE_REVEAL", {
+            payload_ir: Dict[str, Any] = {
                 "type": "IMAGE_REVEAL",
-                "clues": q_imgs,
                 "prompt": q_text,
-                "extraction": {
-                    "confidence": 0.55 if needs_rev else 0.78,
-                    "needs_review": needs_rev,
-                    "route": "review" if needs_rev else "vision",
-                    "reasons": ["IMAGE_FORMAT_NO_IMAGES"] if needs_rev else ["legacy extractor image-reveal payload"],
-                },
+                "full_image": q_imgs[0] if q_imgs else None,
+                "timer_seconds": None,
+                "reveal_steps": (
+                    [{"step": 1, "cover": q_imgs[0], "position": "top-left", "correct": None, "wrong": None}]
+                    if q_imgs else []
+                ),
+                "answer": ans_text,
             }
+            if q_imgs:
+                payload_ir["extraction"] = {
+                    "confidence": 0.78,
+                    "needs_review": False,
+                    "route": "vision",
+                    "reasons": ["legacy extractor image-reveal payload"],
+                }
+            return "IMAGE_REVEAL", payload_ir
 
         if (
             any(k in sub_low for k in ["connect", "market indicators", "common link"])

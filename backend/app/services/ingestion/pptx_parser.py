@@ -464,6 +464,11 @@ class PPTXParser:
                 ext = Path(zip_name).suffix.lower()
                 if ext not in IMAGE_EXTS and ext not in VIDEO_EXTS and ext not in AUDIO_EXTS:
                     continue
+                dims = self._image_header(zip_name)
+                if dims and dims[1] and (dims[1][0] < 80 or dims[1][1] < 80) and not (sh.get("name") or "").startswith("QSHALA "):
+                    continue
+                if any(tok in Path(zip_name).name.lower() for tok in ("play_icon", "play-button", "video_icon", "video-icon")):
+                    continue
                 info = self._entry_info(zip_name)
                 if info is None or info.file_size < 2048:        # spacer / bullet artefacts
                     continue
@@ -756,10 +761,16 @@ class PPTXParser:
             # 2. Extract embedded audio & video from slide.part.rels
             try:
                 for rel_id, rel in slide.part.rels.items():
-                    if getattr(rel, "is_external", False):
-                        continue
                     rel_type = (rel.reltype or "").lower()
                     target_ref = getattr(rel, "target_ref", "") or ""
+                    if getattr(rel, "is_external", False):
+                        if re.search(r"(?:youtube\.com|youtu\.be|vimeo\.com)", target_ref, re.IGNORECASE) or "video" in rel_type:
+                            if target_ref not in seen_media_names:
+                                seen_media_names.add(target_ref)
+                                media_dict = self._media_item(target_ref, slide_idx, "video", "text/html", "", target_ref)
+                                all_media_items.append(media_dict)
+                                video_items.append(media_dict)
+                        continue
                     ext = Path(target_ref).suffix.lower()
 
                     is_media = (
@@ -785,7 +796,10 @@ class PPTXParser:
                             if part_name not in seen_media_names:
                                 seen_media_names.add(part_name)
                                 media_type = self._classify_media_type(ext)
-                                is_timer_vid = has_timer or any(k in part_name.lower() for k in ["timer", "1min", "countdown"])
+                                is_timer_vid = any(
+                                    k in part_name.lower() or k in target_ref.lower()
+                                    for k in ["timer", "1min", "countdown"]
+                                )
                                 if is_timer_vid and media_type == "video":
                                     has_timer = True
                                     continue
@@ -891,6 +905,22 @@ class PPTXParser:
             })
 
         self._resolve_shape_media(slides_data)
+
+        # Strip repeating decorative template logos from slide image_paths when a deck has >= 5 slides
+        if len(slides_data) >= 5:
+            img_slide_counts: Dict[str, Set[int]] = {}
+            for sd in slides_data:
+                for url in sd.get("image_paths", []):
+                    img_slide_counts.setdefault(url, set()).add(sd["slide_number"])
+            repeated_urls = {url for url, s_nums in img_slide_counts.items() if len(s_nums) >= 3}
+            if repeated_urls:
+                for sd in slides_data:
+                    filtered = [u for u in sd.get("image_paths", []) if u not in repeated_urls]
+                    if len(filtered) != len(sd.get("image_paths", [])):
+                        sd["image_paths"] = filtered
+                        sd["has_images"] = len(filtered) > 0
+                        if isinstance(sd.get("metadata_json"), dict):
+                            sd["metadata_json"]["image_count"] = len(filtered)
 
         logger.info(
             f"PPTX {self.document_id}: {total_slides} slides, stored {self._stats['stored']} media files "

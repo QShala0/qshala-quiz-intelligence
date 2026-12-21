@@ -23,7 +23,6 @@ logger = logging.getLogger(__name__)
 CANONICAL_FORMATS: Set[str] = {
     "STANDARD_QA",
     "CONNECT",
-    "CONNECT_4",
     "LIST_IT",
     "IMAGE_REVEAL",
     "STEPPED_CLUE",
@@ -41,6 +40,8 @@ CANONICAL_FORMATS: Set[str] = {
 FORMAT_ALIASES: Dict[str, str] = {
     "QA": "STANDARD_QA",
     "THREE_CLUE": "STEPPED_CLUE",
+    "AUDIO_CLUE": "AUDIO",
+    "CONNECT_4": "CONNECT",
 }
 
 # Minimum meaningful lengths

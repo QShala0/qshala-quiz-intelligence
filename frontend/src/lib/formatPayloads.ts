@@ -93,20 +93,28 @@ function obj(p: unknown): Record<string, unknown> | null {
   return p && typeof p === 'object' && !Array.isArray(p) ? (p as Record<string, unknown>) : null;
 }
 
-export const isListIt = (p: unknown): p is ListItPayload => obj(p)?.type === 'LIST_IT' && Array.isArray(obj(p)?.options);
+const hasArr = (p: unknown, k: string): boolean => {
+  const v = obj(p)?.[k];
+  return Array.isArray(v) && v.length > 0;
+};
+
+export const isListIt = (p: unknown): p is ListItPayload =>
+  Boolean(extractionOf(p)) && obj(p)?.type === 'LIST_IT' && hasArr(p, 'options');
 export const isImageReveal = (p: unknown): p is ImageRevealPayload =>
-  obj(p)?.type === 'IMAGE_REVEAL' && Array.isArray(obj(p)?.reveal_steps);
-export const isConnect = (p: unknown): p is ConnectPayload => obj(p)?.type === 'CONNECT' && Array.isArray(obj(p)?.items);
+  Boolean(extractionOf(p)) && obj(p)?.type === 'IMAGE_REVEAL' && hasArr(p, 'reveal_steps');
+export const isConnect = (p: unknown): p is ConnectPayload =>
+  Boolean(extractionOf(p)) && obj(p)?.type === 'CONNECT' && hasArr(p, 'items');
 export const isStepped = (p: unknown): p is SteppedCluePayload => {
   const o = obj(p);
-  return o?.type === 'STEPPED_CLUE' && Array.isArray(o.clues) && 'scoring_ladder_ok' in o;
+  return Boolean(extractionOf(p)) && o?.type === 'STEPPED_CLUE' && hasArr(p, 'clues') && 'scoring_ladder_ok' in (o ?? {});
 };
 export const isThreeClue = isStepped;
 export const isArrange = (p: unknown): p is ArrangePayload => {
   const o = obj(p);
-  return o?.type === 'ARRANGE_ORDER' && Array.isArray(o.items) && 'correct_order' in o;
+  return Boolean(extractionOf(p)) && o?.type === 'ARRANGE_ORDER' && hasArr(p, 'items') && 'correct_order' in (o ?? {});
 };
-export const isMcq = (p: unknown): p is McqPayload => obj(p)?.type === 'MCQ' && Array.isArray(obj(p)?.options);
+export const isMcq = (p: unknown): p is McqPayload =>
+  Boolean(extractionOf(p)) && obj(p)?.type === 'MCQ' && hasArr(p, 'options');
 
 /** Does this payload have a structured (format-aware) view? */
 export function hasStructuredView(payload: unknown): boolean {
