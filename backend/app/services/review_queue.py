@@ -58,7 +58,6 @@ def format_or_content_review_clause():
     """True when a question has broken/unverified content or format (held by ingest/remediation guard or blank text/answer)."""
     return or_(
         Question.format_needs_review.is_(True),
-        Question.question_format == "CONNECT_4",
         func.length(func.trim(func.coalesce(Question.answer, ""))) == 0,
         func.length(func.trim(func.coalesce(Question.question_text, ""))) == 0,
     )

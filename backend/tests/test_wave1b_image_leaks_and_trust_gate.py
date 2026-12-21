@@ -84,10 +84,10 @@ def test_trusted_question_clause_excludes_confirmed_duplicate_and_connect4():
             file_type="pptx", storage_path="x", processing_status="COMPLETED",
         ))
         db.flush()
-        for qid, dup_status, fmt in (
-            (q_conf_id, "CONFIRMED_DUPLICATE", "STANDARD_QA"),
-            (q_c4_id, "UNIQUE", "CONNECT_4"),
-            (q_ok_id, "UNIQUE", "STANDARD_QA"),
+        for qid, dup_status, fmt, held in (
+            (q_conf_id, "CONFIRMED_DUPLICATE", "STANDARD_QA", False),
+            (q_c4_id, "UNIQUE", "CONNECT_4", True),
+            (q_ok_id, "UNIQUE", "STANDARD_QA", False),
         ):
             db.add(Question(
                 id=qid, document_id=doc_id,
@@ -97,7 +97,7 @@ def test_trusted_question_clause_excludes_confirmed_duplicate_and_connect4():
                 topic="Science",
                 question_format=fmt,
                 duplicate_status=dup_status,
-                format_needs_review=False,
+                format_needs_review=held,
             ))
             db.add(QshalaTag(
                 id=str(uuid.uuid4()),
