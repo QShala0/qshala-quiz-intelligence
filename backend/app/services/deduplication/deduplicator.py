@@ -33,12 +33,39 @@ class Deduplicator:
         t = re.sub(r"\s+", " ", t).strip()
         return t
 
+    _GENERIC_VISUAL_PROMPTS = {
+        "connect", "what connects", "what connects these", "what connects these clues",
+        "what connects these clues and images", "what common concept connects these clues and images",
+        "what common thread or concept connects all four clues and images",
+        "what connects all these clues and images", "what connects all of these images clues",
+        "image reveal", "identify", "identify what is shown",
+        "identify what is shown in the visual clue s", "identify what is shown in the visual clues",
+        "see the picture", "see the clip", "listen to the clip",
+    }
+
     @classmethod
-    def compute_hash(cls, question_text: str, answer_text: str) -> str:
+    def compute_hash(
+        cls,
+        question_text: str,
+        answer_text: str,
+        *,
+        media_refs: Optional[List[str]] = None,
+        question_format: Optional[str] = None,
+    ) -> str:
         q_norm = cls.canonicalize_text(question_text)
         a_norm = cls.canonicalize_text(answer_text)
-        payload = f"{q_norm}|||{a_norm}".encode("utf-8")
-        return hashlib.sha256(payload).hexdigest()
+        payload_str = f"{q_norm}|||{a_norm}"
+        # Generic/short visual prompts with attached media must not collide on Tier-1 exact hash.
+        clean_media = sorted({str(m).strip() for m in (media_refs or []) if m})
+        fmt_up = (question_format or "").upper()
+        if clean_media and (
+            len(q_norm.split()) < 6
+            or q_norm in cls._GENERIC_VISUAL_PROMPTS
+            or fmt_up in ("CONNECT", "CONNECT_4", "IMAGE_REVEAL")
+        ):
+            media_sig = hashlib.sha256("|".join(clean_media).encode("utf-8")).hexdigest()[:16]
+            payload_str = f"{payload_str}|||m:{media_sig}"
+        return hashlib.sha256(payload_str.encode("utf-8")).hexdigest()
 
     @staticmethod
     def tier1_exact_indices(hashes: List[str], in_vault: Set[str]) -> Set[int]:
@@ -151,7 +178,12 @@ class Deduplicator:
 
         # 1. Compute canonical hashes
         for c in candidates:
-            c["content_hash"] = self.compute_hash(c["question_text"], c["answer"])
+            c["content_hash"] = self.compute_hash(
+                c["question_text"],
+                c["answer"],
+                media_refs=c.get("question_images") or c.get("image_refs"),
+                question_format=c.get("question_format") or c.get("question_type"),
+            )
 
         candidate_hashes = [c["content_hash"] for c in candidates]
 
@@ -200,27 +232,20 @@ class Deduplicator:
             return [], exact_duplicates, warnings
 
         # 3. Tier 2: Nearest-Neighbor Semantic Vector Similarity
-        batch_topics = set()
         for c in tier1_passed:
             c["id"] = c.get("id") or str(uuid.uuid4())
-            pt = c.get("primary_topic") or c.get("topic")
-            if pt:
-                batch_topics.add(pt)
 
         existing_ids = []
         existing_matrix = []
 
         # Only load in-memory matrix if not running on native pgvector
         existing_records_cache = {}
-        # Only load in-memory matrix if not running on native pgvector
         if not (is_postgres and PG_VECTOR_AVAILABLE):
-            query = db.query(Question.id, Question.question_text, Question.answer, Question.embedding).filter(Question.embedding.isnot(None))
-            if batch_topics and len(batch_topics) <= 4:
-                query = query.filter(Question.topic.in_(list(batch_topics)))
-
-            existing_vec_records = query.all()
-            if not existing_vec_records:
-                existing_vec_records = db.query(Question.id, Question.question_text, Question.answer, Question.embedding).filter(Question.embedding.isnot(None)).limit(1000).all()
+            existing_vec_records = (
+                db.query(Question.id, Question.question_text, Question.answer, Question.embedding)
+                .filter(Question.embedding.isnot(None))
+                .all()
+            )
 
             existing_ids = [r[0] for r in existing_vec_records if r[3] and len(r[3]) > 0]
             existing_matrix = [r[3] for r in existing_vec_records if r[3] and len(r[3]) > 0]
@@ -249,8 +274,6 @@ class Deduplicator:
                             Question.answer,
                             Question.embedding.cosine_distance(item_emb).label("distance")
                         ).filter(Question.embedding.isnot(None))
-                        if batch_topics and len(batch_topics) <= 4:
-                            q_query = q_query.filter(Question.topic.in_(list(batch_topics)))
                         nn_recs = q_query.order_by("distance").limit(5).all()
                         for nn_rec in nn_recs:
                             if nn_rec and nn_rec.distance is not None:

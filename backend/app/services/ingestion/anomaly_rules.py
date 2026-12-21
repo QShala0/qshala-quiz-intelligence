@@ -29,8 +29,8 @@ SEVERITY_ORDER = {HIGH: 0, MEDIUM: 1, LOW: 2}
 # Formats whose canonical payload must carry an ``extraction`` dict (see CLAUDE.md domain rules).
 PAYLOAD_FORMATS = {"STEPPED_CLUE", "CONNECT", "CONNECT_4", "LIST_IT", "ARRANGE_ORDER", "IMAGE_REVEAL"}
 IMAGE_FORMATS = {"IMAGE_REVEAL", "CONNECT", "CONNECT_4"}
-# Formats where the answer legitimately repeats words from the question, or is a list.
-_ANSWER_ECHO_SKIP = {"LIST_IT", "CONNECT", "CONNECT_4", "ARRANGE_ORDER", "STEPPED_CLUE", "IMAGE_REVEAL"}
+# Formats where the answer legitimately repeats words from the question, or is a sorted list.
+_ANSWER_ECHO_SKIP = {"CONNECT", "CONNECT_4", "ARRANGE_ORDER", "STEPPED_CLUE", "IMAGE_REVEAL"}
 GENERIC_TOPICS = {"general knowledge", "uncategorised", "uncategorized", "general trivia"}
 
 _PLACEHOLDER_CLUE = "additional context clue"

@@ -393,7 +393,8 @@ def extract_list_it(ctx: Ctx) -> Dict[str, Any]:
         per_correct = ctx.rules.ladder[0][0]
     payload = {"type": FMT_LIST_IT, "prompt": prompt, "timer_seconds": ctx.timer_seconds(), "max_picks": len(correct) or LIST_IT_TICKS,
                "scoring": {"per_correct": per_correct}, "options": options}
-    q_text = (prompt + " " + ", ".join(correct)).strip()
+    # Never append correct answers onto question_text (prevents answer leakage in search & slides).
+    q_text = prompt or "List all matching options."
     return _result(ctx, FMT_LIST_IT, payload, conf, q_text, ", ".join(correct))
 
 
@@ -930,7 +931,8 @@ def extract_arrange(ctx: Ctx) -> Dict[str, Any]:
     ordered = [names_by_label[l] for l in correct_order] if correct_order else []
     answer = " → ".join(ordered) if correct_order else "Correct order not recorded"
     payload = {"type": FMT_ARRANGE_ORDER, "prompt": title, "direction": direction, "timer_seconds": ctx.timer_seconds(),
-               "scoring": scoring, "items": items, "correct_order": correct_order, "order_source": order_source}
+               "scoring": scoring, "items": items, "correct_order": correct_order, "order_source": order_source,
+               "answer": answer}
     # the question lists the items as the slide shows them (1, 2, 3, 4); the correct order is the ANSWER only
     q_text = (title + " " + ", ".join(names_by_label[l] for l in sorted(names_by_label))).strip()
     return _result(ctx, FMT_ARRANGE_ORDER, payload, conf, q_text, answer, extra={"order_source": order_source})
