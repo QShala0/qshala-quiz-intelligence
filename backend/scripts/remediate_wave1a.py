@@ -183,7 +183,7 @@ def main() -> int:
                 overrides={"question_text": sim_text[q.id], "format_payload": sim_payload[q.id]},
             )
             anoms = detect_anomalies(row_d)
-            high_codes = [a.code for a in anoms if getattr(a, "severity", None) == "high"]
+            high_codes = [a.code for a in anoms if str(getattr(a, "severity", "")).upper() == "HIGH"]
 
             if high_codes and not sim_hold[q.id]:
                 sim_hold[q.id] = True
