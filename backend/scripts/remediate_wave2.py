@@ -80,11 +80,13 @@ def main() -> int:
     from sqlalchemy import text
     from backend.app.database import SessionLocal
     from backend.app.models.document import Document, Slide
+    from backend.app.models.qshala_tag import QshalaQuestionMetadata
     from backend.app.models.question import Question
     from backend.app.services.ingestion.anomaly_rules import detect_anomalies
     from backend.app.services.ingestion.format_extractors import _EXTRACTORS, Ctx, with_shapes
     from backend.app.services.ingestion.question_normalizer import FORMAT_ALIASES
     from backend.app.services.ingestion.slide_roles import DeckAnalysis, Unit
+    from backend.app.services.question_meta_service import infer_media_type
     from backend.app.services.review_queue import well_tagged_ids
 
     db = SessionLocal()
@@ -277,6 +279,32 @@ def main() -> int:
                 if q.document_id:
                     video_cue_docs[q.document_id] += 1
 
+        # Sync QshalaQuestionMetadata.media_type where NONE/NULL despite actual media (post-logo strip)
+        meta_rows = {m.question_id: m for m in db.query(QshalaQuestionMetadata).all()}
+        media_type_updates: List[Tuple[str, str, str]] = []
+        media_type_breakdown: Dict[str, int] = defaultdict(int)
+        for q in questions:
+            m = meta_rows.get(q.id)
+            if m is None or "media_type" in (m.manual_fields or []):
+                continue
+            cur = (m.media_type or "NONE").strip().upper()
+            inferred = infer_media_type(
+                {
+                    "question_videos": q.question_videos,
+                    "video_refs": q.video_refs,
+                    "answer_videos": q.answer_videos,
+                    "question_audio": q.question_audio,
+                    "audio_refs": q.audio_refs,
+                    "answer_audio": q.answer_audio,
+                    "question_images": sim_q_imgs[q.id],
+                    "image_refs": sim_img_refs[q.id],
+                    "answer_images": sim_a_imgs[q.id],
+                }
+            )
+            if cur in ("", "NONE", "NULL") and inferred != "NONE":
+                media_type_updates.append((q.id, m.media_type or "NONE", inferred))
+                media_type_breakdown[inferred] += 1
+
         after_counts = defaultdict(int)
         for q in questions:
             after_counts[_bucket(q.id, sim_hold[q.id], q.question_text, sim_ans[q.id], q.duplicate_status)] += 1
@@ -287,6 +315,7 @@ def main() -> int:
         print(f"Questions stripped of repeating template logos (>=10x/deck): {len(logo_cleaned)}")
         print(f"Legacy format labels canonicalized (AUDIO_CLUE/CONNECT_4): {len(format_canonicalized)}")
         print(f"Format payloads repaired from stored slides: {len(payload_repaired)}")
+        print(f"Metadata media_type synced (NONE/NULL -> IMAGE/AUDIO/VIDEO): {len(media_type_updates)} {dict(media_type_breakdown)}")
         print(f"Decks with video cues missing video files (for R2/SharePoint re-ingest): {len(video_cue_docs)}")
         print()
         print("--- Needs Review Impact (Before -> After) ---")
@@ -314,6 +343,8 @@ def main() -> int:
         for qid, _, _ in payload_repaired:
             q_by_id[qid].format_payload = sim_payload[qid]
             q_by_id[qid].answer = sim_ans[qid]
+        for qid, _, new_mt in media_type_updates:
+            meta_rows[qid].media_type = new_mt
         for q in questions:
             q.format_needs_review = sim_hold[q.id]
 

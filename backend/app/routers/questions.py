@@ -1115,6 +1115,14 @@ def update_question(
         # otherwise show the answer pictures as question pictures.
         q.image_refs = list(dict.fromkeys(q_imgs + a_imgs)) if q_imgs else []
 
+    if touches_images:
+        from backend.app.models.qshala_tag import QshalaQuestionMetadata
+        from backend.app.services.question_meta_service import infer_media_type
+
+        meta_row = db.query(QshalaQuestionMetadata).filter(QshalaQuestionMetadata.question_id == q.id).first()
+        if meta_row is not None and "media_type" not in (meta_row.manual_fields or []):
+            meta_row.media_type = infer_media_type(q)
+
     if payload.question_text is not None or payload.answer is not None or touches_images:
         from backend.app.services.deduplication.deduplicator import Deduplicator
         q.content_hash = Deduplicator.compute_hash(

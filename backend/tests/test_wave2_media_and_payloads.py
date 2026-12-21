@@ -116,3 +116,33 @@ def test_normalizer_aliases_and_removeprefix():
     assert q2["question_format"] == "CONNECT"
 
     assert "/static/slides/abc/s1.png".removeprefix("/static/") == "slides/abc/s1.png"
+
+
+def test_infer_media_type_and_metadata_values():
+    from backend.app.services.question_meta_service import _metadata_values, infer_media_type
+
+    q_img = SimpleNamespace(
+        round_number=1, source_year=2025,
+        question_videos=[], video_refs=[], answer_videos=[],
+        question_audio=[], audio_refs=[], answer_audio=[],
+        question_images=["/static/slides/d1/q.png"], image_refs=[], answer_images=[],
+    )
+    q_vid = SimpleNamespace(
+        round_number=1, source_year=2025,
+        question_videos=["/static/slides/d1/v.mp4"], video_refs=[], answer_videos=[],
+        question_audio=[], audio_refs=[], answer_audio=[],
+        question_images=["/static/slides/d1/poster.png"], image_refs=[], answer_images=[],
+    )
+    q_none = SimpleNamespace(
+        round_number=1, source_year=2025,
+        question_videos=[], video_refs=[], answer_videos=[],
+        question_audio=[], audio_refs=[], answer_audio=[],
+        question_images=[], image_refs=[], answer_images=[],
+    )
+
+    assert infer_media_type(q_img) == "IMAGE"
+    assert infer_media_type(q_vid) == "VIDEO"
+    assert infer_media_type(q_none) == "NONE"
+    assert _metadata_values(q_img, {"media_type": "NONE"}, None, None)["media_type"] == "IMAGE"
+    assert _metadata_values(q_vid, {}, None, None)["media_type"] == "VIDEO"
+    assert _metadata_values(q_none, {}, None, None)["media_type"] == "NONE"

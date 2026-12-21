@@ -266,6 +266,21 @@ def add_new_question_metadata(
     return len(rows)
 
 
+def infer_media_type(question: Any) -> str:
+    """Derive IMAGE | AUDIO | VIDEO | NONE from a question's actual media arrays."""
+    def _has(attr: str) -> bool:
+        v = question.get(attr) if isinstance(question, dict) else getattr(question, attr, None)
+        return bool(v)
+
+    if _has("question_videos") or _has("video_refs") or _has("answer_videos"):
+        return "VIDEO"
+    if _has("question_audio") or _has("audio_refs") or _has("answer_audio"):
+        return "AUDIO"
+    if _has("question_images") or _has("image_refs") or _has("answer_images"):
+        return "IMAGE"
+    return "NONE"
+
+
 def _metadata_values(
     question: Question,
     qmeta: Optional[Dict[str, Any]],
@@ -279,6 +294,9 @@ def _metadata_values(
             deck_date = datetime.fromisoformat(deck.deck_date).replace(tzinfo=timezone.utc)
         except ValueError:
             deck_date = None
+    inferred_media = infer_media_type(question)
+    explicit_media = qmeta.get("media_type")
+    media_type = explicit_media if (explicit_media and str(explicit_media).upper() != "NONE") else inferred_media
     return {
         "question_number": qmeta.get("question_number"),
         "round_number": qmeta.get("round_number", question.round_number),
@@ -286,7 +304,7 @@ def _metadata_values(
         "question_format": qmeta.get("question_format") or "QA",
         "star_marked": bool(qmeta.get("star_marked", False)),
         "answer_type": qmeta.get("answer_type"),
-        "media_type": qmeta.get("media_type"),
+        "media_type": media_type,
         "language": qmeta.get("language") or (deck.language if deck else None) or "English",
         "quiz_name": deck.quiz_name if deck else (doc.title if doc else None),
         "college_institution": deck.college if deck else None,
