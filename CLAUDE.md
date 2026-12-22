@@ -76,6 +76,7 @@ Read `graphify-out/GRAPH_REPORT.md` before exploring code (run `graphify update 
 - Verify before claiming done: run the tests, and for slides/UI render and look (LibreOffice `soffice` + `pdftoppm`,
   `pdffonts` to check which fonts are really used).
 - Use graphify/targeted greps instead of reading whole files, to save tokens.
+- **Two-laptop sync & Running Logbook**: Always run `git pull` before starting local work (GB & Akshay both push to this repo). For any noteworthy change (architecture, non-trivial bugfix, schema, prompt/model, or env/console setting), add an entry to `docs/logbook/YYYY-MM.md` (see `docs/LOGBOOK.md`, or run `python scripts/logbook.py`) before committing — never log secrets.
 
 ## Brain and worker (how work flows)
 - Claude Code is the **brain**: analysis, plans, briefs, review, small direct fixes. Antigravity is the **worker** that implements
