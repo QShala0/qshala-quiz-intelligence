@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 # Restore order matters (parents before children). Only these tables are ever snapshotted or restored.
-TABLES = ["documents", "slides", "questions", "qshala_tags", "qshala_question_metadata", "question_topic_paths",
+TABLES = ["documents", "deck_metadata", "slides", "questions", "qshala_tags", "qshala_question_metadata", "question_topic_paths",
           "question_edit_history", "qshala_tag_changes", "question_repeats"]
 
 _QS = "SELECT id FROM questions WHERE document_id = :doc"
@@ -46,7 +46,8 @@ def _where(kind: str, table: str, doc: Optional[str]) -> Tuple[str, dict]:
                                      "question_edit_history", "qshala_tag_changes", "question_repeats") else ("1 = 0", {})
     p = {"doc": doc}
     return {
-        "documents": ("id = :doc", p), "slides": ("document_id = :doc", p), "questions": ("document_id = :doc", p),
+        "documents": ("id = :doc", p), "deck_metadata": ("document_id = :doc", p),
+        "slides": ("document_id = :doc", p), "questions": ("document_id = :doc", p),
         "question_repeats": (f"document_id = :doc OR question_id IN ({_QS})", p),
     }.get(table, (f"question_id IN ({_QS})", p))
 
@@ -82,8 +83,9 @@ def snapshot_questions(db: Session, label: str, question_ids: List[str]) -> str:
     sid = f"{datetime.now(timezone.utc):%Y%m%d%H%M%S}{secrets.token_hex(2)}"
     insp = inspect(db.connection())
     existing = set(insp.get_table_names())
-    safe_ids = [str(qid).replace("'", "''") for qid in question_ids]
-    in_clause = ", ".join(f"'{qid}'" for qid in safe_ids)
+    q_ids_clean = [str(qid) for qid in question_ids if str(qid).strip()]
+    params = {f"qid_{i}": qid for i, qid in enumerate(q_ids_clean)}
+    placeholders = ", ".join(f":{k}" for k in params)
     counts: Dict[str, int] = {}
     q_tables = ("questions", "qshala_tags", "qshala_question_metadata", "question_topic_paths",
                 "question_edit_history", "qshala_tag_changes", "question_repeats")
@@ -91,7 +93,7 @@ def snapshot_questions(db: Session, label: str, question_ids: List[str]) -> str:
         if table not in existing:
             continue
         col = "id" if table == "questions" else "question_id"
-        db.execute(text(f"CREATE TABLE trash_{sid}_{table} AS SELECT * FROM {table} WHERE {col} IN ({in_clause})"))
+        db.execute(text(f"CREATE TABLE trash_{sid}_{table} AS SELECT * FROM {table} WHERE {col} IN ({placeholders})"), params)
         counts[table] = int(db.execute(text(f"SELECT COUNT(*) FROM trash_{sid}_{table}")).scalar() or 0)
     db.execute(text("INSERT INTO trash_index (id, label, kind, created_at, row_counts) VALUES (:i, :l, :k, :c, :r)"),
                {"i": sid, "l": label[:200], "k": "question_ids", "c": datetime.now(timezone.utc).replace(tzinfo=None),
@@ -143,6 +145,28 @@ def restore(db: Session, sid: str) -> Dict[str, int]:
                 sync_document_question_count(db, d_id)
         except Exception as e:
             logger.warning("Failed to sync document question_count after trash restore: %s", e)
+    if restored.get("question_repeats", 0) > 0 and f"trash_{sid}_question_repeats" in existing:
+        try:
+            from backend.app.models.question import Question
+            from backend.app.models.question_meta import QuestionRepeat
+            affected_qids = [r[0] for r in db.execute(text(f"SELECT DISTINCT question_id FROM trash_{sid}_question_repeats WHERE question_id IS NOT NULL")).all()]
+            for qid in affected_qids:
+                q_obj = db.query(Question).filter(Question.id == qid).first()
+                if q_obj is not None:
+                    reps = db.query(QuestionRepeat).filter(QuestionRepeat.question_id == qid).all()
+                    q_obj.occurrence_count = 1 + len(reps)
+                    prov = [p for p in (q_obj.provenance_decks or []) if isinstance(p, dict)]
+                    seen_docs = {p.get("document_id") for p in prov if p.get("document_id")}
+                    if q_obj.document_id and q_obj.document_id not in seen_docs:
+                        prov.insert(0, {"document_id": q_obj.document_id, "slide_id": q_obj.slide_id})
+                        seen_docs.add(q_obj.document_id)
+                    for rep in reps:
+                        if rep.document_id and rep.document_id not in seen_docs:
+                            prov.append({"document_id": rep.document_id, "slide_id": None})
+                            seen_docs.add(rep.document_id)
+                    q_obj.provenance_decks = prov
+        except Exception as e:
+            logger.warning("Failed to recompute repeat provenance after trash restore: %s", e)
     return restored
 
 

@@ -2,12 +2,13 @@ import time
 from typing import Optional
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-from sqlalchemy import func, select, literal, union_all, cast, String, Integer, desc
+from sqlalchemy import func, select, literal, union_all, cast, String, Integer, desc, or_
 from backend.app.database import get_db
 from backend.app.models.document import Document, Slide
 from backend.app.models.question import Question
 from backend.app.models.quiz import Quiz
 from backend.app.schemas.stats import DashboardStatsResponse
+from backend.app.services.review_queue import trusted_question_clause
 
 router = APIRouter(prefix="/stats", tags=["Dashboard Stats"])
 
@@ -34,12 +35,14 @@ def get_stats(db: Session = Depends(get_db)):
         return _stats_cache
 
     # 1. Combined scalar counts (1 query)
+    live_trusted = [trusted_question_clause(), or_(Question.slot == "LIVE", Question.slot.is_(None))]
     counts_stmt = select(
         select(func.count(Document.id)).scalar_subquery().label("doc_count"),
         select(func.count(Slide.id)).scalar_subquery().label("slide_count"),
         select(func.count(Question.id)).scalar_subquery().label("question_count"),
+        select(func.count(Question.id)).where(*live_trusted).scalar_subquery().label("trusted_count"),
         select(func.count(Quiz.id)).scalar_subquery().label("quiz_count"),
-        select(func.count(func.distinct(Question.topic))).scalar_subquery().label("distinct_topics"),
+        select(func.count(func.distinct(Question.topic))).where(*live_trusted).scalar_subquery().label("distinct_topics"),
     )
     counts = db.execute(counts_stmt).first()
 
@@ -106,6 +109,7 @@ def get_stats(db: Session = Depends(get_db)):
 
     # 3. Top topics with question counts (1 query)
     top_topics_query = db.query(Question.topic, func.count(Question.id).label("count")).\
+        filter(*live_trusted).\
         group_by(Question.topic).\
         order_by(desc("count")).\
         limit(6).all()
@@ -115,6 +119,7 @@ def get_stats(db: Session = Depends(get_db)):
         total_documents=counts.doc_count if counts else 0,
         total_slides=counts.slide_count if counts else 0,
         total_questions=counts.question_count if counts else 0,
+        trusted_questions=counts.trusted_count if counts else 0,
         total_topics=counts.distinct_topics if counts else 0,
         total_quizzes=counts.quiz_count if counts else 0,
         recent_documents=recent_documents,

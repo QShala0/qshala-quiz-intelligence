@@ -34,33 +34,37 @@ const TABS: { key: TabKey; label: string }[] = [
 ];
 
 const FORMAT_LABELS: Record<string, string> = {
+  STANDARD_QA: 'Question and Answer (Direct)',
   QA: 'Question and Answer (Direct)',
-  CONNECT_4: 'Connect 4',
-  CONNECT: 'Connect 4',
+  CONNECT: 'Connect',
+  CONNECT_4: 'Connect',
   STEPPED_CLUE: '3 Clue',
   THREE_CLUE: '3 Clue',
   ARRANGE_ORDER: 'Arrange the Order (Ticker Tangle)',
   BUZZER: 'Buzzer (Closing Bell / Rapid Fire)',
   VISUAL_CLUE: 'Text + Image',
+  AUDIO: 'Text + Audio',
   AUDIO_CLUE: 'Text + Audio',
   VIDEO_CLUE: 'Text + Video',
   POTPOURRI: 'Potpourri',
   IMAGE_REVEAL: 'Image Reveal',
   LIST_IT: 'List It',
+  MCQ: 'MCQ',
 };
 
 const CANONICAL_FORMAT_OPTIONS = [
-  'QA',
-  'CONNECT_4',
+  'STANDARD_QA',
+  'CONNECT',
   'STEPPED_CLUE',
   'ARRANGE_ORDER',
   'BUZZER',
   'VISUAL_CLUE',
-  'AUDIO_CLUE',
+  'AUDIO',
   'VIDEO_CLUE',
   'POTPOURRI',
   'IMAGE_REVEAL',
   'LIST_IT',
+  'MCQ',
 ];
 const ANSWER_TYPE_LABELS: Record<string, string> = {
   TEXT: 'Text',

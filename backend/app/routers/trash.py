@@ -27,7 +27,9 @@ def restore_trash(snapshot_id: str, db: Session = Depends(get_db)):
     db.commit()
     try:
         from backend.app.services.prompt_quiz import engine as _pq
+        from backend.app.routers.stats import invalidate_stats_cache
         _pq.invalidate_bank_cache()
+        invalidate_stats_cache()
     except Exception:
         pass
     return {"status": "ok", "restored": restored, "total": sum(restored.values())}

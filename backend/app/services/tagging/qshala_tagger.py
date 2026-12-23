@@ -568,20 +568,8 @@ class QshalaTagger:
             from backend.app.models.question import Question
             q_target = db.query(Question).get(question_id)
         if q_target is not None:
-            from backend.app.services.tagging.format_classifier import classify_and_extract
-            q_format, f_data = classify_and_extract(
-                getattr(q_target, "question_text", "") or "",
-                getattr(q_target, "answer", "") or "",
-                question_images=getattr(q_target, "question_images", None),
-                answer_images=getattr(q_target, "answer_images", None),
-                round_name=getattr(q_target, "round_name", None) or f"{getattr(q_target, 'subtopic', '') or ''} {f'Round {q_target.round_number}' if getattr(q_target, 'round_number', None) else ''}".strip() or None,
-                stored_format=getattr(q_target, "question_format", None),
-                stored_payload=getattr(q_target, "format_payload", None),
-            )
-            if getattr(q_target, "question_format", None) not in ("LIST_IT", "IMAGE_REVEAL"):
-                q_target.question_format = q_format
-            if f_data is not None:
-                q_target.format_data = f_data
+            from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
+            canonicalize_question_orm(q_target)
 
         if commit:
             db.commit()
@@ -645,6 +633,31 @@ class QshalaTagger:
             question_id=question_id, from_tag_id=None, to_tag_id=row.id,
             change_type="PROMOTE", actor=actor, reason="human-confirmed",
         ))
+        try:
+            from backend.app.services.question_meta_service import apply_tag_to_meta
+            apply_tag_to_meta(db, question_id, row)
+        except Exception:
+            pass
+        if notes != "updated via topic-paths":
+            try:
+                from backend.app.models.question import Question
+                q_obj = db.query(Question).filter(Question.id == question_id).first()
+                if q_obj is not None:
+                    if row.topic_l1:
+                        q_obj.topic = row.topic_l1
+                    if row.subtopic_l2:
+                        q_obj.subtopic = row.subtopic_l2
+                    topic_paths.replace_paths(
+                        db,
+                        question_id,
+                        [{"l1": row.topic_l1, "l2": row.subtopic_l2, "keywords": list(row.keywords_l3 or [])}],
+                        source="HUMAN",
+                        actor=actor,
+                        record_history=False,
+                        question=q_obj,
+                    )
+            except Exception:
+                pass
         if commit:
             db.commit()
             db.refresh(row)

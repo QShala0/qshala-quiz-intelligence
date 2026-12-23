@@ -162,7 +162,8 @@ def repair_kannada_only_answers(
                 if not dry_run:
                     q.answer = new_ans
                     q.explanation = new_exp
-                    q.content_hash = Deduplicator.compute_hash(q.question_text, new_ans)
+                    from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
+                    canonicalize_question_orm(q)
                 repaired += 1
                 changed = True
 
@@ -183,7 +184,8 @@ def repair_kannada_only_answers(
                         q.answer = cand_ans
                         if cand_exp:
                             q.explanation = cand_exp
-                        q.content_hash = Deduplicator.compute_hash(q.question_text, cand_ans)
+                        from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
+                        canonicalize_question_orm(q)
                     repaired += 1
                     changed = True
                     break
@@ -204,6 +206,9 @@ def _delete_orphan_questions(db: Session, dead_ids: List[str]) -> None:
         QuestionTopicPath,
     )
     from backend.app.models.quiz import RetrievalSource
+    from backend.app.services import trash as _trash
+
+    _trash.snapshot_questions(db, "repair_bilingual orphan questions", dead_ids)
 
     db.query(Question).filter(Question.duplicate_of_id.in_(dead_ids)).update(
         {Question.duplicate_of_id: None}, synchronize_session=False
@@ -379,6 +384,10 @@ def repair_broken_deck_extractions(
     from backend.app.models.question import Question, generate_uuid
     from backend.app.models.question_meta import DeckMetadata
     from backend.app.services.deduplication.deduplicator import Deduplicator
+    from backend.app.services.ingestion.canonical_gate import (
+        canonicalize_question_orm,
+        sync_document_question_count,
+    )
     from backend.app.services.ingestion.deck_metadata import annotate_questions
     from backend.app.services.ingestion.question_extractor import QuestionExtractor
     from backend.app.services.ingestion.slide_classifier import SlideClassifier
@@ -660,13 +669,12 @@ def repair_broken_deck_extractions(
                     target.video_refs = media_info["video_refs"]
                     target.question_videos = media_info["question_videos"]
                     target.format_needs_review = False
-                    apply_ingest_guard(target)
                     target.answer_videos = media_info["answer_videos"]
                     if media_info["video_transcript"] and not (target.video_transcript or "").strip():
                         target.video_transcript = media_info["video_transcript"]
                     if media_info["audio_transcript"] and not (target.audio_transcript or "").strip():
                         target.audio_transcript = media_info["audio_transcript"]
-                    target.content_hash = c_hash
+                    canonicalize_question_orm(target)
 
                     if not has_human_paths(db, target.id):
                         replace_paths(
@@ -679,13 +687,49 @@ def repair_broken_deck_extractions(
                         )
                     qtags = (
                         db.query(QshalaTag)
-                        .filter(QshalaTag.question_id == target.id, QshalaTag.source != "HUMAN")
+                        .filter(
+                            QshalaTag.question_id == target.id,
+                            QshalaTag.source != "HUMAN",
+                            QshalaTag.status != "superseded",
+                        )
                         .all()
                     )
                     for qtag in qtags:
-                        qtag.topic_l1 = target.topic
-                        qtag.subtopic_l2 = target.subtopic
-                        qtag.keywords_l3 = all_tags
+                        if (qtag.topic_l1, qtag.subtopic_l2) == (target.topic, target.subtopic):
+                            continue
+                        new_qt = QshalaTag(
+                            question_id=target.id,
+                            taxonomy_version=qtag.taxonomy_version or "v6",
+                            model_version=qtag.model_version,
+                            source=qtag.source,
+                            topic_l1=target.topic,
+                            subtopic_l2=target.subtopic,
+                            keywords_l3=all_tags,
+                            secondary_l2=qtag.secondary_l2,
+                            city_name=qtag.city_name,
+                            geo_region=qtag.geo_region,
+                            india_international=qtag.india_international,
+                            relevant_year=qtag.relevant_year,
+                            shelf_life=qtag.shelf_life,
+                            sensitivity=qtag.sensitivity,
+                            entity_type=qtag.entity_type,
+                            fit=qtag.fit,
+                            confidence=qtag.confidence,
+                            status=qtag.status,
+                            verification_notes=qtag.verification_notes,
+                        )
+                        qtag.status = "superseded"
+                        db.add(new_qt)
+                        db.flush()
+                        from backend.app.models.qshala_tag import QshalaTagChange
+                        db.add(QshalaTagChange(
+                            question_id=target.id,
+                            from_tag_id=qtag.id,
+                            to_tag_id=new_qt.id,
+                            change_type="REPAIR_SYNC",
+                            actor="repair_bilingual",
+                            reason="synced topic_l1/subtopic_l2 after repair",
+                        ))
 
                     if deck_row is not None:
                         ensure_question_metadata(db, target, qmeta=meta_dict, deck=deck_row, doc=doc)
@@ -747,7 +791,7 @@ def repair_broken_deck_extractions(
                         video_transcript=media_info["video_transcript"],
                         source_slide_range=item.get("source_slide_range"),
                     )
-                    apply_ingest_guard(new_q)
+                    canonicalize_question_orm(new_q)
                     db.add(new_q)
                     db.flush()
                     replace_paths(
@@ -768,7 +812,7 @@ def repair_broken_deck_extractions(
                 summary["removed_orphans"] += len(dead_ids)
 
             db.flush()
-            doc.question_count = db.query(Question).filter(Question.document_id == doc.id).count()
+            sync_document_question_count(db, doc.id)
             summary["repaired_docs"] += 1
             db.commit()
 
