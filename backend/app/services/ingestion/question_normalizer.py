@@ -103,24 +103,33 @@ def normalize_answer(
     answer: Optional[str], question_format: str = "STANDARD_QA", options: Any = None,
     question_text: Optional[str] = None,
 ) -> str:
-    """Strip MCQ letter prefix from the answer field, but only on a real multiple-choice row.
+    """Strip MCQ letter prefix / stray label prefixes / trailing punctuation from the answer field.
 
     E.g.  ``A. Net Asset Value (NAV)``  →  ``Net Asset Value (NAV)``
-          ``A) Joint Accounts``          →  ``Joint Accounts``
+          ``A) A. Assam``               →  ``Assam``
+          ``A) Joint Accounts``         →  ``Joint Accounts``
     A row counts as multiple choice when its format is MCQ, it has options, or its text lists "A. ... B. ...".
-    Anywhere else the leading letter is part of the answer: ``C. Krishniah Chetty Jewellers`` is a name.
+    Anywhere else a single leading letter + dot is part of the answer: ``C. Krishniah Chetty Jewellers`` is a name.
     """
     if not answer:
         return answer or ""
     original = answer.strip()
+    # Strip trailing dangling comma when the answer is a word/entity phrase rather than punctuation inside quotes
+    if re.search(r"[A-Za-z0-9\u0080-\uffff\)\u2019'\.]\s*,$", original):
+        original = original[:-1].rstrip()
+    # Strip explicit "Answer:" / "Ans:" prefix if it slipped into the answer field
+    original = re.sub(r"^(?:Ans(?:wer)?)\s*[:\-–]\s+", "", original, flags=re.IGNORECASE).strip() or original
     if not looks_multiple_choice(question_format, options, question_text) and not _PAREN_OPTION_PREFIX.match(original):
         return original  # "A. x" without any sign of options is a name or an initial; "A) x" / "(A) x" is always an option marker
-    stripped = _MCQ_ANS_PREFIX.sub("", original, count=1).strip()
-    if not stripped or stripped == original:
-        return original
-    if question_format != "MCQ" and _INITIAL_AFTER.match(stripped):
-        return original
-    return stripped
+    stripped = original
+    for _ in range(2):  # handles double MCQ prefixes like "A) A. occurring once"
+        candidate = _MCQ_ANS_PREFIX.sub("", stripped, count=1).strip()
+        if not candidate or candidate == stripped:
+            break
+        if question_format != "MCQ" and _INITIAL_AFTER.match(candidate) and not _PAREN_OPTION_PREFIX.match(stripped):
+            break
+        stripped = candidate
+    return stripped or original
 
 
 def normalize_question_text(text: Optional[str]) -> str:

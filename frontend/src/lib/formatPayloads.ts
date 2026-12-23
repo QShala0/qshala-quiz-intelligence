@@ -139,7 +139,9 @@ const STYLES: Record<string, FormatStyle> = {
   ARRANGE_ORDER: { label: 'Arrange', chip: 'bg-purple-100 border-purple-200 text-purple-700' },
   MCQ: { label: 'MCQ', chip: 'bg-teal-100 border-teal-200 text-teal-700' },
   BUZZER: { label: 'Buzzer', chip: 'bg-rose-50 border-rose-200 text-rose-700' },
+  POTPOURRI: { label: 'Potpourri', chip: 'bg-orange-50 border-orange-200 text-orange-700' },
   VIDEO_CLUE: { label: 'Text + Video', chip: 'bg-purple-50 border-purple-200 text-purple-700' },
+  AUDIO: { label: 'Text + Audio', chip: 'bg-emerald-50 border-emerald-200 text-emerald-700' },
   AUDIO_CLUE: { label: 'Text + Audio', chip: 'bg-emerald-50 border-emerald-200 text-emerald-700' },
   VISUAL_CLUE: { label: 'Text + Image', chip: 'bg-slate-100 border-slate-200 text-slate-700' },
 };
@@ -155,6 +157,11 @@ export const FORMAT_FILTER_OPTIONS: { value: string; label: string }[] = [
   { value: 'STEPPED_CLUE', label: '3 Clue' },
   { value: 'ARRANGE_ORDER', label: 'Arrange the Order' },
   { value: 'MCQ', label: 'Multiple Choice' },
+  { value: 'VISUAL_CLUE', label: 'Text + Image' },
+  { value: 'VIDEO_CLUE', label: 'Text + Video' },
+  { value: 'AUDIO', label: 'Text + Audio' },
+  { value: 'BUZZER', label: 'Buzzer' },
+  { value: 'POTPOURRI', label: 'Potpourri' },
   { value: 'STANDARD_QA', label: 'Direct Question & Answer' },
 ];
 

@@ -224,6 +224,8 @@ def to_question_response(q: Question, doc: Optional[Document], slide: Optional[S
         slot=getattr(q, "slot", None) or "LIVE",
         topic_label=getattr(q, "topic_label", None),
         format_needs_review=bool(getattr(q, "format_needs_review", False)),
+        anomalies_json=list(getattr(q, "anomalies_json", None) or []),
+        guard_version=getattr(q, "guard_version", None),
         image_refs=clean_imgs,
         question_images=clean_q_imgs,
         answer_images=clean_ans_imgs,

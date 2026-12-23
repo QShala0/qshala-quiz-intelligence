@@ -29,19 +29,59 @@ SEVERITY_ORDER = {HIGH: 0, MEDIUM: 1, LOW: 2}
 # Formats whose canonical payload must carry an ``extraction`` dict (see CLAUDE.md domain rules).
 PAYLOAD_FORMATS = {"STEPPED_CLUE", "CONNECT", "CONNECT_4", "LIST_IT", "ARRANGE_ORDER", "IMAGE_REVEAL"}
 IMAGE_FORMATS = {"IMAGE_REVEAL", "CONNECT", "CONNECT_4"}
-# Formats where the answer legitimately repeats words from the question, or is a sorted list.
-_ANSWER_ECHO_SKIP = {"CONNECT", "CONNECT_4", "ARRANGE_ORDER", "STEPPED_CLUE", "IMAGE_REVEAL"}
+# Formats where the answer legitimately is an unsorted/sorted item prompt inside the text.
+_ANSWER_ECHO_SKIP = {"ARRANGE_ORDER"}
 GENERIC_TOPICS = {"general knowledge", "uncategorised", "uncategorized", "general trivia"}
 
 _PLACEHOLDER_CLUE = "additional context clue"
-_ANSWER_PLACEHOLDER = re.compile(r"^(?:slide|item|image|picture)\s*\d+$", re.IGNORECASE)
+_ANSWER_PLACEHOLDER = re.compile(
+    r"^(?:slide|item|image|picture)\s*\d+$|^select\s+matching\s+items\s+from\b|answer\s+key\s+not\s+in\s+slide\s+notes",
+    re.IGNORECASE,
+)
 _BARE_SMALL_NUMBER = re.compile(r"^\d{1,2}$")
 _ANSWER_LABEL = re.compile(r"(?im)(?:^|\s)(?:answer|ans)\s*[:\-]\s*\S")
+# Inline option lists like "A. ... B. ..." or "(A) ... (B) ..." mean choices belong inside the stem.
+_OPTION_LIST_IN_TEXT = re.compile(r"(?:^|\s)\(?A[.)]\s.*?(?:^|\s)\(?B[.)]\s", re.DOTALL)
+# Disguised Arrange-Order stems (e.g. "from earliest to latest") stored with a single-item answer inside qt.
+_DISGUISED_ARRANGE = re.compile(
+    r"\((?:from\s+)?(?:earliest|oldest|newest|latest|lowest|highest|smallest|largest|youngest|most\s+liquid|chronological)[^)]{0,45}\)",
+    re.IGNORECASE,
+)
+# Workshop, facilitator, onboarding, sales, or credentials slides (not quiz questions).
+_COLLATERAL_TEXT = re.compile(
+    r"facilitator\s*do\s*:|behavior\s+narration|behaviour\s+narration|activity\s+time\s*!|qshala[\-\s]*online\s+sales"
+    r"|gradeazy\s+credentials|mail\s+credentials|are\s+you\s+ready\s+with\s+qshala\s+notebook"
+    r"|quizzing[\-\s]+oriented\s+ideation|developmental\s+workshop|presented\s+by\s+qshala"
+    r"|what\s+is\s+this\s+activity\s*\?|content\s+source\s*:\s*https?://"
+    r"|^(?:here['\u2019]?s\s+what\s+you\s+have\s+to\s+do|let\s+me\s+introduce\s+you\s+to|how\s+to\s+understand)(?:\.{3}|\u2026)",
+    re.IGNORECASE,
+)
+_COLLATERAL_ANS = re.compile(
+    r"^(?:session\s+\d+\s*:|https?://\S+|what\s+can\s+be\s+done\s*\?|let['\u2019]?s\s+get\s+quizzing\s*!)$",
+    re.IGNORECASE,
+)
+# Broken/garbled PDF textbook, syllabus, TOC, or spaced-letter slides.
+_PDF_NON_QUESTION = re.compile(
+    r"\(cid:\d+\)|regula\d+ons|\b(?:R\s+E\s+C\s+A\s+P|C\s+O\s+N\s+T\s+E\s+N\s+T\s+S)\b|\bUnit\s+Code\s*:\s*\d+"
+    r"|^THE\s+CONSTITUTION\s+OF\s+INDIA\s+PREAMBLE\b|\bSummary\s+of\s+program\b.{0,80}\bbuild\s+awareness\b"
+    r"|\bUIZZING\s+TO\s+FOSTER\s+CRITICAL\s+THINKING\b|\bWhat\s+are\s+the\s+different\s+programming\s+languages\?\s+Python,\s+JavaScript"
+    r"|\bListening\s+or\s+getting\s+something\s+from\s+the\s+user\s+is\s+called\b",
+    re.IGNORECASE,
+)
+_PDF_NON_QUESTION_ANS = re.compile(r"^(?:CONTENTS|c\)\s*Session\s+\d+:|03\s+TKinter\s+for|Basics\s+of\s+Python!?|In\s+Python,?)$", re.IGNORECASE)
+_VISUAL_CUE_MISSING_REF = re.compile(
+    r"\b(?:pictured\s+here|shown\s+(?:here|below|above)|identify\s+(?:this|the)\s+(?:logo|picture|image|photo|poster)"
+    r"|this\s+(?:image|picture|photo|logo|poster)|look\s+at\s+(?:this|the)\s+(?:image|picture|photo)|these\s+three\s+reasons)\b",
+    re.IGNORECASE,
+)
+_ANSWER_QUESTION_BAD = re.compile(r"^(?:what|which|who|where|when|why|how|are|can|did|does|is)\b", re.IGNORECASE)
+_DEICTIC_SLIDE_REF = re.compile(r"\b(?:next|previous|following)\s+slide\b", re.IGNORECASE)
+_PIPE_TABLE_LIST = re.compile(r"\s\|\s")
 # The answer is only a pointer to a picture or clip: nobody can read it out.
 _ANSWER_SEE_MEDIA = re.compile(r"^(?:see|refer to)\s+(?:the\s+)?(?:image|picture|video|audio|clip)s?\s*[.!]?$", re.IGNORECASE)
 # A divider, heading or credit line taken as the answer.
 _ANSWER_FURNITURE = re.compile(
-    r"^(?:answers?(?:\s+follows)?|follows|theme\s+answer|clues?|set\s*[–—-]?\s*\d+|thank\s*you|get\s+ready"
+    r"^(?:answers?(?:\s+follows)?|follows|theme\s+answer|clues?|set\s*[–—-]?\s*(?:\d+|[IVX]+)|thank\s*you|get\s+ready"
     r"|image\s+source\b.*|source\s*:.*|one\s+last\s+.*)[\s.!…:]*$",
     re.IGNORECASE,
 )
@@ -84,6 +124,18 @@ REASONS = {
     "STEPPED_PLACEHOLDER_CLUE": "A clue is filler text, not the real clue.",
     "IMAGE_FORMAT_NO_IMAGES": "A picture format with no pictures.",
     "TOPIC_IS_FORMAT_LABEL": "The topic is the name of a round or format.",
+    "ANSWER_ECHO_IN_CONNECT": "The Connect question text or clue labels contain the answer.",
+    "ANSWER_EQUALS_SLICE_OF_QT": "The answer is copied verbatim from the question text.",
+    "ANSWER_IS_QUESTION": "The stored answer looks like another question rather than an answer.",
+    "COLLATERAL_SLIDE": "Workshop, facilitator, sales, or credentials slide instead of a quiz question.",
+    "PDF_GARBLED_OR_NON_QUESTION": "Garbled PDF or textbook/syllabus slide rather than a quiz question.",
+    "EXTRACTION_NEEDS_REVIEW": "Format extraction flagged this question for human review.",
+    "FORMAT_PAYLOAD_MISMATCH": "Stored question format and format payload type disagree.",
+    "ARRANGE_ORDER_INCOMPLETE": "Arrange the Order question is missing its items or correct sequence.",
+    "STEPPED_INCOMPLETE_CLUES": "Stepped Clue question has fewer than 2 clues.",
+    "IMAGE_REVEAL_NO_STEPS": "Image Reveal question has no reveal steps.",
+    "MCQ_ANSWER_MISMATCH": "Multiple-choice answer does not match any of the listed options.",
+    "TRUNCATED_TEXT": "Question text or answer appears cut off mid-sentence.",
 }
 
 
@@ -155,10 +207,12 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
     payload = _get(row, "format_payload")
     q_imgs = _urls(_get(row, "question_images"))
     a_imgs = _urls(_get(row, "answer_images"))
+    opts = _get(row, "options")
     has_media = bool(
         q_imgs or _get(row, "question_audio") or _get(row, "question_videos")
         or _payload_images(payload)
     )
+    is_reviewed = isinstance(payload, dict) and isinstance(payload.get("extraction"), dict) and payload["extraction"].get("reviewed") is True
 
     # ---- answer ----
     if not ans:
@@ -174,10 +228,46 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
             add("ANSWER_TOO_SHORT", HIGH, ans)
         if qt and ans.lower() == qt.lower():
             add("ANSWER_EQUALS_QUESTION", HIGH, ans[:40])
-        if fmt not in _ANSWER_ECHO_SKIP and len(ans) >= 6 and qt and "__" not in qt:
+        elif (
+            qt
+            and fmt not in ("MCQ", "LIST_IT", "ARRANGE_ORDER")
+            and not _OPTION_LIST_IN_TEXT.search(qt)
+            and len(ans) >= 20
+            and re.sub(r"\s+", " ", ans.lower()) in re.sub(r"\s+", " ", qt.lower())
+        ):
+            add("ANSWER_EQUALS_SLICE_OF_QT", HIGH, ans[:40])
+        if (
+            ans.endswith("?")
+            and len(ans.split()) >= 7
+            and _ANSWER_QUESTION_BAD.match(ans)
+            and not _OPTION_LIST_IN_TEXT.search(qt)
+        ):
+            add("ANSWER_IS_QUESTION", HIGH, ans[:40])
+        has_inline_mcq = bool(qt and _OPTION_LIST_IN_TEXT.search(qt))
+        has_list_opts = isinstance(opts, list) and len(opts) >= 2
+        if (
+            fmt not in _ANSWER_ECHO_SKIP
+            and fmt != "MCQ"
+            and not has_inline_mcq
+            and not (fmt == "STANDARD_QA" and has_list_opts)
+            and len(ans) >= 6
+            and qt
+            and "__" not in qt
+        ):
             if re.search(r"(?<!\w)" + re.escape(ans.lower()) + r"(?!\w)", qt.lower()):
                 add("ANSWER_IN_QUESTION", MEDIUM, ans[:40])
-        if normalize_answer(ans, fmt, _get(row, "options"), qt) != ans:
+        if fmt in ("CONNECT", "CONNECT_4") and len(ans) >= 4:
+            payload_bits = []
+            if isinstance(payload, dict):
+                if isinstance(payload.get("text_hint"), str):
+                    payload_bits.append(payload["text_hint"])
+                for lbl in payload.get("item_labels") or []:
+                    if isinstance(lbl, str):
+                        payload_bits.append(lbl)
+            connect_blob = "\n".join([qt] + payload_bits)
+            if connect_blob and re.search(r"(?<!\w)" + re.escape(ans.lower()) + r"(?!\w)", connect_blob.lower()):
+                add("ANSWER_ECHO_IN_CONNECT", HIGH, ans[:40])
+        if normalize_answer(ans, fmt, opts, qt) != ans:
             add("ANSWER_MCQ_PREFIX", LOW, ans[:40])
 
     # ---- question text ----
@@ -192,9 +282,20 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
             add("TEXT_TOO_SHORT", MEDIUM, qt[:40])
         if any(_SCORING_LINE.match(ln.strip()) or _ROUND_HEADER_LINE.match(ln.strip()) for ln in qt.splitlines()):
             add("TEXT_SCORING_LINE", LOW)
+        if _DEICTIC_SLIDE_REF.search(qt):
+            add("DEICTIC_SLIDE_REF", MEDIUM, qt[:40])
+
+    if (qt.endswith(("...", "\u2026")) and not qt.endswith(('..."', '...\u201d', '\u2026"', '\u2026\u201d'))) or (
+        ans.endswith(("...", "\u2026")) and not ans.endswith(('..."', '...\u201d', '\u2026"', '\u2026\u201d'))
+    ):
+        add("TRUNCATED_TEXT", HIGH, (qt or ans)[-40:])
 
     if _PROMO.search(f"{qt}\n{ans}") or _CONTACT.search(qt):
         add("PROMO_SLIDE", HIGH)
+    if _COLLATERAL_TEXT.search(qt) or _COLLATERAL_TEXT.search(ans) or _COLLATERAL_ANS.match(ans):
+        add("COLLATERAL_SLIDE", HIGH, (qt or ans)[:40])
+    if _PDF_NON_QUESTION.search(qt) or _PDF_NON_QUESTION.search(ans) or _PDF_NON_QUESTION_ANS.match(ans):
+        add("PDF_GARBLED_OR_NON_QUESTION", HIGH, qt[:40])
     span = slide_span(_get(row, "source_slide_range"))
     has_items_list = isinstance(payload, dict) and isinstance(payload.get("items"), list)
     connect_items = len(payload.get("items") or []) if has_items_list else 0
@@ -217,22 +318,55 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
         add("LEGACY_CONNECT_4", HIGH, "type must be CONNECT")
     elif fmt in FORMAT_ALIASES or fmt not in CANONICAL_FORMATS:
         add("NONCANONICAL_FORMAT", MEDIUM, fmt)
+    if isinstance(payload, dict):
+        p_type = payload.get("type")
+        if isinstance(p_type, str) and p_type.strip():
+            canon_fmt = FORMAT_ALIASES.get(fmt, fmt)
+            canon_pt = FORMAT_ALIASES.get(p_type.strip(), p_type.strip())
+            if canon_pt != canon_fmt:
+                add("FORMAT_PAYLOAD_MISMATCH", HIGH, f"{fmt}!={p_type}")
+        ex = payload.get("extraction")
+        if isinstance(ex, dict) and ex.get("needs_review") is True and ex.get("reviewed") is not True:
+            add("EXTRACTION_NEEDS_REVIEW", HIGH, ", ".join(str(r) for r in (ex.get("reasons") or [])[:2])[:60])
     if fmt in PAYLOAD_FORMATS and not (isinstance(payload, dict) and isinstance(payload.get("extraction"), dict)):
         add("PAYLOAD_NO_EXTRACTION", HIGH, fmt)
-    if isinstance(payload, dict):
+    if fmt == "ARRANGE_ORDER" and not is_reviewed:
+        items_ok = isinstance(payload, dict) and isinstance(payload.get("items"), list) and len(payload.get("items") or []) >= 2
+        order_ok = isinstance(payload, dict) and bool(payload.get("correct_order")) and payload.get("order_source") != "none"
+        if "not recorded" in ans.lower() or not items_ok or not order_ok:
+            add("ARRANGE_ORDER_INCOMPLETE", HIGH, ans[:40])
+    elif fmt in ("STANDARD_QA", "VISUAL_CLUE", "POTPOURRI") and not is_reviewed and _DISGUISED_ARRANGE.search(qt):
+        if ans and "\u2192" not in ans and "->" not in ans and len(ans) >= 3 and ans.lower() in qt.lower():
+            add("ARRANGE_ORDER_INCOMPLETE", HIGH, f"disguised arrange: {ans[:30]}")
+    if fmt == "STEPPED_CLUE" and isinstance(payload, dict):
         clues = payload.get("clues")
-        if isinstance(clues, list) and any(
-            isinstance(c, dict) and _PLACEHOLDER_CLUE in _text(c.get("text")).lower() for c in clues
-        ):
-            add("STEPPED_PLACEHOLDER_CLUE", HIGH)
-    opts = _get(row, "options")
+        if isinstance(clues, list):
+            if any(isinstance(c, dict) and _PLACEHOLDER_CLUE in _text(c.get("text")).lower() for c in clues):
+                add("STEPPED_PLACEHOLDER_CLUE", HIGH)
+            if len(clues) < 2 and not is_reviewed:
+                add("STEPPED_INCOMPLETE_CLUES", HIGH, f"{len(clues)} clues")
+    if fmt == "IMAGE_REVEAL" and not is_reviewed:
+        steps = payload.get("reveal_steps") if isinstance(payload, dict) else None
+        if not isinstance(steps, list) or len(steps) == 0:
+            add("IMAGE_REVEAL_NO_STEPS", HIGH)
+    if fmt == "LIST_IT" and isinstance(opts, list) and any(isinstance(o, str) and _PIPE_TABLE_LIST.search(o) for o in opts):
+        add("COLLATERAL_SLIDE", HIGH, "unparsed pipe table options")
     if fmt != "MCQ" and isinstance(opts, list) and not opts:
         add("OPTIONS_EMPTY_NON_MCQ", LOW)
     if fmt == "MCQ" and not opts:
         add("MCQ_NO_OPTIONS", MEDIUM)
+    elif fmt == "MCQ" and isinstance(opts, list) and len(opts) >= 2 and ans and not is_reviewed:
+        ans_norm = re.sub(r"^\(?[A-D][.)]\s*", "", ans, flags=re.IGNORECASE)
+        ans_norm = re.sub(r"\W+", "", ans_norm.lower())
+        opt_norms = [
+            re.sub(r"\W+", "", re.sub(r"^\(?[A-D][.)]\s*", "", str(o), flags=re.IGNORECASE).lower())
+            for o in opts
+        ]
+        if ans_norm and not any(ans_norm in ot or ot in ans_norm for ot in opt_norms if ot):
+            add("MCQ_ANSWER_MISMATCH", HIGH, ans[:40])
 
     # ---- media ----
-    if fmt in IMAGE_FORMATS and not has_media:
+    if (fmt in IMAGE_FORMATS or (fmt == "VISUAL_CLUE" and _VISUAL_CUE_MISSING_REF.search(qt))) and not has_media:
         add("IMAGE_FORMAT_NO_IMAGES", HIGH, fmt)
     overlap = set(q_imgs) & set(a_imgs)
     if overlap:

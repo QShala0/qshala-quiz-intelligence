@@ -170,6 +170,8 @@ def apply_question_scope_filters(
             target_fmts = ["CONNECT_4", "CONNECT"]
         elif fmt_str in ("STEPPED_CLUE", "THREE_CLUE"):
             target_fmts = ["STEPPED_CLUE", "THREE_CLUE"]
+        elif fmt_str in ("AUDIO", "AUDIO_CLUE"):
+            target_fmts = ["AUDIO", "AUDIO_CLUE"]
         elif fmt_str in ("STANDARD_QA", "QA"):
             target_fmts.extend(["STANDARD_QA", "QA", "SLIDE_QA"])
         from backend.app.models.qshala_tag import QshalaQuestionMetadata
