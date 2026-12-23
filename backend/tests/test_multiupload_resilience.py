@@ -30,7 +30,7 @@ def _isolate_test_state():
         db.query(UploadSession).delete(synchronize_session=False)
         db.query(IngestionJob).delete(synchronize_session=False)
         db.query(UploadBatch).delete(synchronize_session=False)
-        db.query(Document).delete(synchronize_session=False)
+        db.query(Document).filter(Document.filename != "test_sample.pptx").delete(synchronize_session=False)
         db.commit()
     finally:
         db.close()
@@ -40,7 +40,7 @@ def _isolate_test_state():
         db.query(UploadSession).delete(synchronize_session=False)
         db.query(IngestionJob).delete(synchronize_session=False)
         db.query(UploadBatch).delete(synchronize_session=False)
-        db.query(Document).delete(synchronize_session=False)
+        db.query(Document).filter(Document.filename != "test_sample.pptx").delete(synchronize_session=False)
         db.commit()
     finally:
         db.close()

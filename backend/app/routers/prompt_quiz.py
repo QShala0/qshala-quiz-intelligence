@@ -567,10 +567,31 @@ def save(
 ):
     if not req.question_ids:
         raise HTTPException(status_code=400, detail="Must select at least 1 question")
-    originals = {q.id: q for q in db.query(Question).filter(Question.id.in_(req.question_ids)).all()}
-    ordered_ids = [qid for qid in req.question_ids if qid in originals]
-    if not ordered_ids:
+    from backend.app.models.document import Document
+    from backend.app.services.review_queue import trusted_question_clause
+    existing_ids = {
+        r[0] for r in db.query(Question.id).filter(Question.id.in_(req.question_ids)).all()
+    }
+    if not existing_ids:
         raise HTTPException(status_code=404, detail="None of the selected questions exist")
+    trusted_rows = (
+        db.query(Question)
+        .join(Document, Question.document_id == Document.id)
+        .filter(
+            Question.id.in_(list(existing_ids)),
+            Document.processing_status == "COMPLETED",
+            (Question.slot.in_(("LIVE", "RESERVE")) | Question.slot.is_(None)),
+            trusted_question_clause(),
+        )
+        .all()
+    )
+    originals = {q.id: q for q in trusted_rows}
+    if len(originals) < len(existing_ids):
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot save unreviewed, duplicate, example, or incomplete-deck questions to a quiz",
+        )
+    ordered_ids = [qid for qid in req.question_ids if qid in originals]
 
     # Title: explicit > the prompt the person typed > the AI's framing summary (only when the prompt is blank).
     # The prompt itself is always kept unchanged in raw_prompt, so renaming the quiz never loses it.

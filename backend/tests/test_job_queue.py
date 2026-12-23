@@ -38,7 +38,7 @@ async def test_job_queue_8_steps_lifecycle(test_db, mock_storage, tmp_path):
     service.tmp_dir.mkdir(parents=True, exist_ok=True)
 
     # Locate sample deck
-    root_deck = Path(__file__).resolve().parent.parent.parent / "QShala_General_World_Quiz_20Q.pptx"
+    root_deck = Path(__file__).resolve().parent.parent / "sample_decks" / "Australian_History_Quiz_2022.pptx"
     assert root_deck.exists(), f"Sample deck not found at {root_deck}"
 
     # Stage deck into mock blob storage

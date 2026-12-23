@@ -159,7 +159,9 @@ class QuizGenerator:
             grade_min=None,
             grade_max=None,
             difficulty=req.difficulty,
-            limit=max(req.question_count * 4, 30)
+            limit=max(req.question_count * 4, 30),
+            only_trusted=True,
+            require_completed_doc=True,
         )
 
         # Reserve spares and example slides never go into a generated quiz
@@ -207,9 +209,19 @@ class QuizGenerator:
             for i, item in enumerate(selected_items[:req.question_count], start=1):
                 hist_q = item["question"]
                 assigned_diff = hist_q.difficulty if hist_q.difficulty in ["Easy", "Medium", "Hard"] else (target_difficulties[i - 1] if i - 1 < len(target_difficulties) else "Medium")
-                hist_raw = list(getattr(hist_q, "raw_media_refs", []) or [])
-                hist_videos = [r for r in hist_raw if isinstance(r, str) and r.lower().endswith(('.mp4', '.m4v', '.mov', '.webm'))]
-                hist_audios = list(getattr(hist_q, "question_audio", []) or []) or [r for r in hist_raw if isinstance(r, str) and r.lower().endswith(('.mp3', '.wav', '.m4a', '.ogg'))]
+                hist_q_imgs = list(getattr(hist_q, "question_images", []) or [])
+                hist_a_imgs = list(getattr(hist_q, "answer_images", []) or [])
+                # Keep image_refs scoped strictly to question_images so answer_images never leak
+                # onto question slides when question_images is empty.
+                hist_img_refs = list(hist_q_imgs)
+                hist_videos = [
+                    r for r in (
+                        list(getattr(hist_q, "question_videos", []) or [])
+                        or list(getattr(hist_q, "video_refs", []) or [])
+                    )
+                    if isinstance(r, str) and not re.search(r"(?:^|[/_-])(?:1\s*min|timer|countdown)(?:[/_.-]|$)", r, re.I)
+                ]
+                hist_audios = list(getattr(hist_q, "question_audio", []) or []) or list(getattr(hist_q, "audio_refs", []) or [])
                 generated_raw_questions.append({
                     "question_text": hist_q.question_text,
                     "options": hist_q.options,
@@ -221,16 +233,16 @@ class QuizGenerator:
                     "topic": hist_q.topic,
                     "question_type": hist_q.question_type,
                     "format_payload": getattr(hist_q, "format_payload", None),
-                    "image_refs": list(getattr(hist_q, "image_refs", []) or []),
-                    "question_images": list(getattr(hist_q, "question_images", []) or []),
-                    "answer_images": list(getattr(hist_q, "answer_images", []) or []),
+                    "image_refs": hist_img_refs,
+                    "question_images": hist_q_imgs,
+                    "answer_images": hist_a_imgs,
                     "visual_clues": getattr(hist_q, "visual_clues", None),
                     "audio_refs": list(getattr(hist_q, "audio_refs", []) or []) or hist_audios,
                     "question_audio": hist_audios,
                     "answer_audio": list(getattr(hist_q, "answer_audio", []) or []),
                     "video_refs": hist_videos,
                     "question_video": hist_videos,
-                    "raw_media_refs": hist_raw,
+                    "raw_media_refs": [],
                     "provenance": {
                         "historical_question_id": hist_q.id,
                         "document_id": item["document"].id,

@@ -31,6 +31,16 @@ def _question_with_media():
             question_videos=["https://cdn.example.test/slides/x/media/q.mp4"],
             visual_clues="a banknote", question_type="SLIDE_QA", grade_min=5, grade_max=9,
         ))
+        from backend.app.models.qshala_tag import QshalaTag
+        db.add(QshalaTag(
+            question_id=q_id,
+            status="confirmed",
+            source="human",
+            topic_l1="Finance & Business",
+            subtopic_l2="Banking & Currency",
+            fit="good",
+            confidence=0.95,
+        ))
         db.commit()
     finally:
         db.close()

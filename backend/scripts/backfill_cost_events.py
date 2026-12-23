@@ -65,10 +65,7 @@ def compute_event_cost(
 
 def _get_default_out_dir() -> Path:
     """Return a durable directory outside the repository for reports and rollback files."""
-    if sys.platform == "win32":
-        base = Path(r"C:\Users\bragg\qshala-backups\cost-ledger")
-    else:
-        base = Path.home() / "qshala-backups" / "cost-ledger"
+    base = Path.home() / "qshala-backups" / "cost-ledger"
     base.mkdir(parents=True, exist_ok=True)
     return base
 

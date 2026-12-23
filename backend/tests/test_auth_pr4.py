@@ -63,6 +63,7 @@ def test_prompt_quiz_save_sets_created_by_when_signed_in_and_null_when_anonymous
             title="Geography",
             file_type="pptx",
             storage_path="/tmp/geo.pptx",
+            processing_status="COMPLETED",
         )
         db.add(doc)
         db.flush()
@@ -75,6 +76,17 @@ def test_prompt_quiz_save_sets_created_by_when_signed_in_and_null_when_anonymous
             slot="LIVE",
         )
         db.add(q)
+        db.flush()
+        from backend.app.models.qshala_tag import QshalaTag
+        db.add(QshalaTag(
+            question_id=q.id,
+            status="confirmed",
+            source="human",
+            topic_l1="Geography & Places",
+            subtopic_l2="World Capitals",
+            fit="good",
+            confidence=0.95,
+        ))
         db.commit()
         db.refresh(q)
         qid = q.id

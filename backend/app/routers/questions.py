@@ -534,6 +534,9 @@ async def search_questions(
             slot=slot_str,
             play_mode=play_mode_str,
             question_format=fmt_str,
+            include_untrusted=(not hide_held),
+            only_trusted=hide_held,
+            require_completed_doc=hide_held,
         )
         if hide_held:
             q_builder = q_builder.filter(trusted_question_clause())
@@ -638,6 +641,9 @@ async def search_questions(
             difficulty_strict=bool(diff_str),
             require_tag_match=bool(tag_str),
             allow_relax=not has_hard_scope,
+            include_untrusted=(not hide_held),
+            only_trusted=hide_held,
+            require_completed_doc=hide_held,
         )
 
         def _assemble():

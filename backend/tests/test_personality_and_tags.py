@@ -117,8 +117,10 @@ def test_retriever_tag_overlap_boosting():
         assert len(results) > 0
         print("[PASS] Hybrid retriever successfully scores and weights tag overlap!")
     finally:
+        from backend.app.models.qshala_tag import QshalaTag
         for q in created_qs:
             try:
+                db.query(QshalaTag).filter(QshalaTag.question_id == q.id).delete(synchronize_session=False)
                 db.delete(q)
             except Exception:
                 pass
@@ -137,13 +139,12 @@ def test_quiz_generator_with_tags_and_personality():
     created_doc = None
     try:
         if db.query(Question).filter(Question.topic == "Australian History").count() < 3:
-            doc = db.query(Document).first()
-            if not doc:
-                doc = Document(id="doc_test_aus_gen", filename="aus.pptx", title="Australia", file_type="pptx", storage_path="/tmp")
-                db.add(doc)
-                db.commit()
-                created_doc = doc
+            doc = Document(id="doc_test_aus_gen", filename="aus.pptx", title="Australia", file_type="pptx", storage_path="/tmp", processing_status="COMPLETED")
+            db.add(doc)
+            db.commit()
+            created_doc = doc
             doc_id = doc.id
+            from backend.app.models.qshala_tag import QshalaTag
             for i, (qtxt, atxt, tags) in enumerate([
                 ("Which British explorer charted Botany Bay in 1770?", "Captain James Cook", ["Captain James Cook", "Maritime Exploration"]),
                 ("In what year did the First Fleet arrive in Botany Bay?", "1788", ["Maritime Exploration", "First Fleet"]),
@@ -161,6 +162,16 @@ def test_quiz_generator_with_tags_and_personality():
                     tags=tags
                 )
                 db.add(q)
+                db.flush()
+                db.add(QshalaTag(
+                    question_id=q.id,
+                    status="confirmed",
+                    source="human",
+                    topic_l1="History & Culture",
+                    subtopic_l2="Australian History",
+                    fit="good",
+                    confidence=0.95,
+                ))
                 created_qs.append(q)
             db.commit()
 
@@ -201,8 +212,10 @@ def test_quiz_generator_with_tags_and_personality():
         print("[PASS] Quiz generated and exported with Detective Puzzle Master personality!")
 
     finally:
+        from backend.app.models.qshala_tag import QshalaTag
         for q in created_qs:
             try:
+                db.query(QshalaTag).filter(QshalaTag.question_id == q.id).delete(synchronize_session=False)
                 db.delete(q)
             except Exception:
                 pass

@@ -226,6 +226,7 @@ def _resolve_media_path(rel_url: Optional[str], download_dir: Optional[Path] = N
             return None
 
     # 1. Slide extracts directory (/static/slides/...)
+    _repo_root = Path(__file__).resolve().parents[4]
     if clean_url.startswith("/static/slides/"):
         sub = clean_url[len("/static/slides/"):].lstrip("/\\")
         if not _safe_sub(sub):
@@ -233,11 +234,8 @@ def _resolve_media_path(rel_url: Optional[str], download_dir: Optional[Path] = N
         candidates = [
             settings.SLIDES_DIR / sub,
             Path("frontend/public/static/slides") / sub,
-            Path(__file__).resolve().parents[4] / "frontend" / "public" / "static" / "slides" / sub,
-            Path(r"c:\Users\aaksh\Downloads\qshala-pq-worktree\frontend\public\static\slides") / sub,
-            Path(r"c:\Users\aaksh\Downloads\qshala\frontend\public\static\slides") / sub,
-            Path(r"c:\Users\aaksh\Downloads\qshala-pq-worktree\backend\storage\slides") / sub,
-            Path(r"c:\Users\aaksh\Downloads\qshala\backend\storage\slides") / sub,
+            _repo_root / "frontend" / "public" / "static" / "slides" / sub,
+            _repo_root / "backend" / "storage" / "slides" / sub,
         ]
         for p_cand in candidates:
             if p_cand.exists() and p_cand.is_file():
@@ -267,9 +265,7 @@ def _resolve_media_path(rel_url: Optional[str], download_dir: Optional[Path] = N
         candidates = [
             settings.STORAGE_DIR / sub,
             Path("frontend/public/static") / sub,
-            Path(__file__).resolve().parents[4] / "frontend" / "public" / "static" / sub,
-            Path(r"c:\Users\aaksh\Downloads\qshala-pq-worktree\frontend\public\static") / sub,
-            Path(r"c:\Users\aaksh\Downloads\qshala\frontend\public\static") / sub,
+            _repo_root / "frontend" / "public" / "static" / sub,
         ]
         for p_cand in candidates:
             if p_cand.exists() and p_cand.is_file():
@@ -280,8 +276,7 @@ def _resolve_media_path(rel_url: Optional[str], download_dir: Optional[Path] = N
         name = Path(clean_url).name
         candidates = [
             Path("frontend/public/media/videos") / name,
-            Path(r"c:\Users\aaksh\Downloads\qshala\frontend\public\media\videos") / name,
-            Path(r"c:\Users\aaksh\Downloads\qshala-pq-worktree\frontend\public\media\videos") / name,
+            _repo_root / "frontend" / "public" / "media" / "videos" / name,
         ]
         for p_cand in candidates:
             if p_cand.exists() and p_cand.is_file():
@@ -290,8 +285,7 @@ def _resolve_media_path(rel_url: Optional[str], download_dir: Optional[Path] = N
         name = Path(clean_url).name
         candidates = [
             Path("frontend/public/media") / name,
-            Path(r"c:\Users\aaksh\Downloads\qshala\frontend\public\media") / name,
-            Path(r"c:\Users\aaksh\Downloads\qshala-pq-worktree\frontend\public\media") / name,
+            _repo_root / "frontend" / "public" / "media" / name,
         ]
         for p_cand in candidates:
             if p_cand.exists() and p_cand.is_file():
@@ -310,11 +304,14 @@ def _resolve_media_path(rel_url: Optional[str], download_dir: Optional[Path] = N
     # 6. Check within slides directory recursively by filename if needed
     filename = Path(clean_url).name
     if filename:
-        for root_dir in [settings.SLIDES_DIR, Path("frontend/public/static/slides"), Path(r"c:\Users\aaksh\Downloads\qshala\frontend\public\static\slides")]:
-            if root_dir.exists():
-                matches = list(root_dir.glob(f"**/{filename}"))
-                if matches and matches[0].is_file():
-                    return matches[0]
+        for root_dir in [settings.SLIDES_DIR, Path("frontend/public/static/slides"), _repo_root / "frontend" / "public" / "static" / "slides"]:
+            try:
+                if root_dir.exists():
+                    for match in root_dir.glob(f"**/{filename}"):
+                        if match.is_file():
+                            return match
+            except OSError:
+                continue
 
     return None
 
@@ -882,7 +879,10 @@ def _set_run_font(run, face: str) -> None:
     anchor = latin
     for tag in ("a:ea", "a:cs"):
         el = rPr.makeelement(qn(tag), {"typeface": face})
-        anchor.addnext(el)
+        if anchor is not None:
+            anchor.addnext(el)
+        else:
+            rPr.append(el)
         anchor = el
 
 
@@ -1807,7 +1807,7 @@ class QuizExporter:
                     answer=(_get_val(q, "answer") or "").strip(),
                     explanation=(_get_val(q, "explanation") or "").strip(),
                     options=list(opts_q) if opts_q else None,
-                    meta={}, idx=idx,
+                    meta={"show_answer_divider": (show_answer_divider is not False)}, idx=idx,
                     resolve=lambda u: _resolve_media_path(u, download_dir=media_tmp_dir),
                     question_bg=_connect_backdrop(question_bg, is_qshala_school, is_minimalist, master_prs, blank_layout, custom_template is not None),
                     answer_layout=divider_layout,
@@ -1835,26 +1835,35 @@ class QuizExporter:
                         if a_parts:
                             last_s.notes_slide.notes_text_frame.text = "\n\n".join(a_parts)
                     continue
-            is_starred = (idx % 5 == 0)
+            is_starred = bool(_get_val(q, "star_marked"))
             star_tag = " *" if is_starred else ""
 
             hist_media = _get_hist_q_media(q)
 
             # --- MEDIA DETECTION ---
             cand_videos = (
+                list(_get_val(q, "question_videos", []) or []) +
                 list(_get_val(q, "question_video", []) or []) +
                 list(_get_val(q, "video_refs", []) or []) +
+                list(hist_media.get("question_videos", []) or []) +
+                list(hist_media.get("video_refs", []) or []) +
                 list(_get_val(q, "raw_media_refs", []) or []) +
-                list(_get_val(q, "image_refs", []) or []) +
                 list(hist_media.get("raw_media_refs", []) or [])
             )
             video_path = None
+            external_video_url = None
             for cv in cand_videos:
-                if isinstance(cv, str) and cv.lower().endswith(('.mp4', '.m4v', '.mov', '.webm')):
+                if not isinstance(cv, str):
+                    continue
+                if re.search(r"(?:^|[/_-])(?:1\s*min|timer|countdown)(?:[/_.-]|$)", cv, re.I):
+                    continue
+                if cv.lower().endswith(('.mp4', '.m4v', '.mov', '.webm')):
                     p = _resolve_media_path(cv, download_dir=media_tmp_dir)
                     if p and p.exists():
                         video_path = p
                         break
+                elif re.search(r"^https?://(?:www\.)?(?:youtube\.com|youtu\.be|vimeo\.com)/", cv, re.I) and not external_video_url:
+                    external_video_url = cv
 
             cand_audios = (
                 list(_get_val(q, "question_audio", []) or []) +
@@ -1955,7 +1964,7 @@ class QuizExporter:
                     pn.font.bold = True
                     pn.font.color.rgb = C_TEXT_DARK
 
-            has_media = bool(video_path or audio_path or resolved_q_imgs)
+            has_media = bool(video_path or audio_path or resolved_q_imgs or external_video_url)
 
             if is_qshala_school:
                 # QShala School Style Guide: Header in 40pt bold Causten Round, centered
@@ -2056,6 +2065,28 @@ class QuizExporter:
                                 poster_frame_image=str(poster_path) if poster_path else None,
                                 mime_type="audio/mpeg"
                             )
+                        elif external_video_url:
+                            card = sq.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, media_left, media_top, media_w, Inches(3.20))
+                            card.fill.solid()
+                            card.fill.fore_color.rgb = C_CARD_BG
+                            card.line.color.rgb = C_CARD_BORDER
+                            card.line.width = Pt(1)
+                            tf_v = card.text_frame
+                            tf_v.word_wrap = True
+                            pv1 = tf_v.paragraphs[0]
+                            pv1.text = "▶ VIDEO CLUE"
+                            pv1.font.name = FONT_HEAD
+                            pv1.font.size = Pt(16)
+                            pv1.font.bold = True
+                            pv1.font.color.rgb = C_ACCENT_ORANGE
+                            pv1.alignment = PP_ALIGN.CENTER
+                            pv2 = tf_v.add_paragraph()
+                            pv2.space_before = Pt(12)
+                            pv2.text = external_video_url
+                            pv2.font.name = FONT_BODY
+                            pv2.font.size = Pt(11)
+                            pv2.font.color.rgb = C_TEXT_BODY
+                            pv2.alignment = PP_ALIGN.CENTER
                         elif resolved_q_imgs:
                             _add_scaled_picture(sq, resolved_q_imgs[0], media_left, media_top, media_w, media_h)
                     else:
@@ -2181,6 +2212,28 @@ class QuizExporter:
                                 poster_frame_image=str(poster_path) if poster_path else None,
                                 mime_type="audio/mpeg"
                             )
+                        elif external_video_url:
+                            card = sq_img.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(3.20), Inches(2.20), Inches(6.933), Inches(3.20))
+                            card.fill.solid()
+                            card.fill.fore_color.rgb = C_CARD_BG
+                            card.line.color.rgb = C_CARD_BORDER
+                            card.line.width = Pt(1)
+                            tf_v = card.text_frame
+                            tf_v.word_wrap = True
+                            pv1 = tf_v.paragraphs[0]
+                            pv1.text = "▶ VIDEO CLUE"
+                            pv1.font.name = FONT_HEAD
+                            pv1.font.size = Pt(18)
+                            pv1.font.bold = True
+                            pv1.font.color.rgb = C_ACCENT_ORANGE
+                            pv1.alignment = PP_ALIGN.CENTER
+                            pv2 = tf_v.add_paragraph()
+                            pv2.space_before = Pt(12)
+                            pv2.text = external_video_url
+                            pv2.font.name = FONT_BODY
+                            pv2.font.size = Pt(13)
+                            pv2.font.color.rgb = C_TEXT_BODY
+                            pv2.alignment = PP_ALIGN.CENTER
                         elif resolved_q_imgs:
                             if len(resolved_q_imgs) == 2:
                                 _add_scaled_picture(sq_img, resolved_q_imgs[0], Inches(1.50), Inches(1.65), Inches(4.90), img_h)
@@ -2298,6 +2351,28 @@ class QuizExporter:
                         poster_frame_image=str(poster_path) if poster_path else None,
                         mime_type="audio/mpeg"
                     )
+                elif external_video_url:
+                    card = sq.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(8.80), Inches(1.80), Inches(3.80), Inches(3.60))
+                    card.fill.solid()
+                    card.fill.fore_color.rgb = C_CARD_BG
+                    card.line.color.rgb = C_CARD_BORDER
+                    card.line.width = Pt(1)
+                    tf_v = card.text_frame
+                    tf_v.word_wrap = True
+                    pv1 = tf_v.paragraphs[0]
+                    pv1.text = "▶ VIDEO CLUE"
+                    pv1.font.name = FONT_HEAD
+                    pv1.font.size = Pt(16)
+                    pv1.font.bold = True
+                    pv1.font.color.rgb = C_ACCENT_ORANGE
+                    pv1.alignment = PP_ALIGN.CENTER
+                    pv2 = tf_v.add_paragraph()
+                    pv2.space_before = Pt(12)
+                    pv2.text = external_video_url
+                    pv2.font.name = FONT_BODY
+                    pv2.font.size = Pt(11)
+                    pv2.font.color.rgb = C_TEXT_BODY
+                    pv2.alignment = PP_ALIGN.CENTER
                 elif resolved_q_imgs:
                     # South Zone image placement: aspect ratio preserved, fitting within right column box
                     _add_scaled_picture(sq, resolved_q_imgs[0], Inches(8.80), Inches(1.50), Inches(3.90), Inches(4.80))

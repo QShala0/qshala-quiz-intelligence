@@ -110,7 +110,7 @@ def test_build_draft_invokes_curator_and_attaches_narrative_arc():
     db = TestingSession()
 
     try:
-        doc = Document(id="doc_t1", filename="startups.pptx", title="Bangalore Startups", file_type="pptx", storage_path="/tmp")
+        doc = Document(id="doc_t1", filename="startups.pptx", title="Bangalore Startups", file_type="pptx", storage_path="/tmp", processing_status="COMPLETED")
         db.add(doc)
         distinct_topics = [
             ("Flipkart was founded in a two-bedroom apartment in which Bengaluru neighbourhood?", "Koramangala"),
@@ -176,7 +176,7 @@ def test_curator_honest_rejection_delivers_zero_and_preserves_short_fulfillment(
     db = TestingSession()
 
     try:
-        doc = Document(id="doc_t2", filename="tech.pptx", title="Tech Trivia", file_type="pptx", storage_path="/tmp")
+        doc = Document(id="doc_t2", filename="tech.pptx", title="Tech Trivia", file_type="pptx", storage_path="/tmp", processing_status="COMPLETED")
         db.add(doc)
         for i in range(1, 6):
             q = Question(
