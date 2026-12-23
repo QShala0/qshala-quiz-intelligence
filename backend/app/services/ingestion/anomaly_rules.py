@@ -209,7 +209,7 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
         )
     ):
         add("SLIDES_MERGED", HIGH, f"{span} slides")
-    elif fmt in ("CONNECT", "CONNECT_4") and connect_items > 10:
+    elif fmt in ("CONNECT", "CONNECT_4") and (connect_items > 10 or (has_items_list and connect_items < 2)):
         add("SLIDES_MERGED", HIGH, f"{connect_items} connect items")
 
     # ---- format and payload ----

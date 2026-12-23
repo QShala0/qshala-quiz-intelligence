@@ -278,26 +278,8 @@ def _write_item(db: Session, q: Dict[str, Any], llm_out: Dict[str, Any], model: 
                                   question=q.get("question_obj"),
                                   existing_rows=pre["paths"].get(q["question_id"], []) if pre is not None else None)
 
-    question_obj = q.get("question_obj")
-    if not question_obj:
-        from backend.app.models.question import Question
-        question_obj = db.query(Question).get(q["question_id"])
-    if question_obj:
-        from backend.app.services.tagging.format_classifier import classify_and_extract
-        q_format, f_data = classify_and_extract(
-            q.get("question_text") or getattr(question_obj, "question_text", "") or "",
-            q.get("answer") or getattr(question_obj, "answer", "") or "",
-            question_images=q.get("question_images") or getattr(question_obj, "question_images", None),
-            answer_images=q.get("answer_images") or getattr(question_obj, "answer_images", None),
-            round_name=q.get("round_name") or q.get("round_type") or f"{getattr(question_obj, 'subtopic', '') or ''} {f'Round {question_obj.round_number}' if getattr(question_obj, 'round_number', None) else ''}".strip() or None,
-            stored_format=getattr(question_obj, "question_format", None),
-            stored_payload=getattr(question_obj, "format_payload", None),
-        )
-        if getattr(question_obj, "question_format", None) not in ("LIST_IT", "IMAGE_REVEAL"):
-            question_obj.question_format = q_format
-        if f_data is not None:
-            question_obj.format_data = f_data
-
+    # Format classification belongs exclusively to ingestion/canonical_gate; the tagger never mutates
+    # question_format or format_data out of sync with format_payload.
     return row
 
 

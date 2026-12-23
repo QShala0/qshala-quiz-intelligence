@@ -1872,13 +1872,9 @@ class QuizExporter:
                         audio_path = p
                         break
 
-            direct_or_hist_q_imgs = (
+            cand_q_imgs = (
                 list(_get_val(q, "question_images", []) or []) +
                 list(hist_media.get("question_images", []) or [])
-            )
-            cand_q_imgs = direct_or_hist_q_imgs or (
-                list(_get_val(q, "image_refs", []) or []) +
-                list(hist_media.get("image_refs", []) or [])
             )
             resolved_q_imgs = []
             for ci in cand_q_imgs:

@@ -135,6 +135,14 @@ def restore(db: Session, sid: str) -> Dict[str, int]:
         restored[table] = int(res.rowcount or 0)
     db.execute(text("UPDATE trash_index SET restored_at = :n WHERE id = :i"),
                {"n": datetime.now(timezone.utc).replace(tzinfo=None), "i": sid})
+    if restored.get("questions", 0) > 0 and f"trash_{sid}_questions" in existing:
+        try:
+            doc_rows = db.execute(text(f"SELECT DISTINCT document_id FROM trash_{sid}_questions WHERE document_id IS NOT NULL")).all()
+            from backend.app.services.ingestion.canonical_gate import sync_document_question_count
+            for (d_id,) in doc_rows:
+                sync_document_question_count(db, d_id)
+        except Exception as e:
+            logger.warning("Failed to sync document question_count after trash restore: %s", e)
     return restored
 
 

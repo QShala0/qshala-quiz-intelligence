@@ -907,11 +907,19 @@ class PPTXParser:
         self._resolve_shape_media(slides_data)
 
         # Strip repeating decorative template logos from slide image_paths when a deck has >= 5 slides
+        # (exempt QSHALA-exported shapes so progressive IMAGE_REVEAL clues are never stripped).
         if len(slides_data) >= 5:
+            export_urls = {
+                sh.get("media_url")
+                for sd in slides_data
+                for sh in (sd.get("shapes") or [])
+                if (sh.get("name") or "").startswith("QSHALA ") and sh.get("media_url")
+            }
             img_slide_counts: Dict[str, Set[int]] = {}
             for sd in slides_data:
                 for url in sd.get("image_paths", []):
-                    img_slide_counts.setdefault(url, set()).add(sd["slide_number"])
+                    if url not in export_urls:
+                        img_slide_counts.setdefault(url, set()).add(sd["slide_number"])
             repeated_urls = {url for url, s_nums in img_slide_counts.items() if len(s_nums) >= 3}
             if repeated_urls:
                 for sd in slides_data:

@@ -133,32 +133,48 @@ def detect_and_structure_format(
     # 2. Arrange Order (Ticker Tangle / Chronology)
     if _ARRANGE_RE.search(combined) or deck_round_format in ("ARRANGE_ORDER", "TICKER_TANGLE"):
         items: List[Dict[str, Any]] = []
-        # Check if options contain 4 items (A, B, C, D)
         if opts and len(opts) >= 4:
             for i, opt in enumerate(opts[:4]):
-                items.append({"label": i + 1, "key": str(i + 1), "text": opt, "image": imgs[i] if i < len(imgs) else None})
+                items.append({
+                    "label": i + 1, "key": str(i + 1), "text": str(opt), "value": None, "value_num": None,
+                    "image": imgs[i] if i < len(imgs) else None,
+                })
         elif imgs and len(imgs) >= 4:
             for i in range(4):
-                items.append({"label": i + 1, "key": str(i + 1), "text": f"Item {i + 1}", "image": imgs[i]})
+                items.append({"label": i + 1, "key": str(i + 1), "text": f"Item {i + 1}", "value": None, "value_num": None, "image": imgs[i]})
         else:
-            # Extract lines from question text if separated
             lines = [l.strip(" 1234.ABCD)-") for l in q_text.split("\n") if l.strip()]
             if len(lines) >= 4:
                 for i in range(4):
-                    items.append({"label": i + 1, "key": str(i + 1), "text": lines[i], "image": imgs[i] if i < len(imgs) else None})
+                    items.append({
+                        "label": i + 1, "key": str(i + 1), "text": lines[i], "value": None, "value_num": None,
+                        "image": imgs[i] if i < len(imgs) else None,
+                    })
             else:
-                items = [{"label": n, "key": str(n), "text": f"Item {n}", "image": imgs[n - 1] if len(imgs) >= n else None}
-                         for n in (1, 2, 3, 4)]
+                items = [{
+                    "label": n, "key": str(n), "text": f"Item {n}", "value": None, "value_num": None,
+                    "image": imgs[n - 1] if len(imgs) >= n else None,
+                } for n in (1, 2, 3, 4)]
 
         payload = {
             "type": FMT_ARRANGE_ORDER,
             "badge": "Ticker Tangle • Arrange Order",
-            "instruction": q_text,
-            "items": items,
-            "scoring": {"all_correct": "+20", "two_correct": "+10", "one_correct": "+5"},
+            "prompt": q_text,
+            "direction": None,
             "has_timer": True,
             "timer_seconds": 60,
             "time_limit_seconds": 60,
+            "scoring": {"all_correct": 20, "two_correct": 10, "one_correct": 5},
+            "items": items,
+            "correct_order": [],
+            "order_source": "none",
+            "answer": answer,
+            "extraction": {
+                "confidence": 0.55,
+                "needs_review": True,
+                "route": "review",
+                "reasons": ["legacy fallback arrange order not computed"],
+            },
         }
         return FMT_ARRANGE_ORDER, payload
 
@@ -170,41 +186,68 @@ def detect_and_structure_format(
         or ((answer or "").lower().startswith("select matching items") and len(opts) >= 4)
         or (len(opts) >= 6 and ";" in (answer or ""))
     ):
+        opts_list = [o if isinstance(o, dict) else {"text": str(o), "correct": None} for o in opts]
+        needs_rev = len(opts_list) == 0
         return FMT_LIST_IT, {
             "type": FMT_LIST_IT,
             "badge": "List It",
             "prompt": q_text,
-            "options": opts,
+            "timer_seconds": None,
+            "max_picks": len(opts_list),
+            "scoring": {"per_correct": None},
+            "options": opts_list,
+            "extraction": {
+                "confidence": 0.55 if needs_rev else 0.72,
+                "needs_review": needs_rev,
+                "route": "review" if needs_rev else "accept",
+                "reasons": ["legacy fallback list-it payload"],
+            },
         }
     if deck_round_format == "IMAGE_REVEAL" and not _CONNECT_RE.search(q_text):
-        return FMT_IMAGE_REVEAL, {"type": FMT_IMAGE_REVEAL, "badge": "Image Reveal"}
+        needs_rev = len(imgs) == 0
+        return FMT_IMAGE_REVEAL, {
+            "type": FMT_IMAGE_REVEAL,
+            "badge": "Image Reveal",
+            "prompt": q_text,
+            "full_image": imgs[0] if imgs else None,
+            "timer_seconds": None,
+            "reveal_steps": (
+                [{"step": 1, "cover": imgs[0], "position": "top-left", "correct": None, "wrong": None}]
+                if imgs else []
+            ),
+            "answer": answer,
+            "extraction": {
+                "confidence": 0.55 if needs_rev else 0.72,
+                "needs_review": needs_rev,
+                "route": "review" if needs_rev else "accept",
+                "reasons": ["IMAGE_FORMAT_NO_IMAGES"] if needs_rev else ["legacy fallback image-reveal"],
+            },
+        }
     if deck_round_format in ("BUZZER", "CLOSING_BELL", "RAPID_FIRE") and not _CONNECT_RE.search(q_text):
         return FMT_BUZZER, {"type": FMT_BUZZER, "badge": "Buzzer / Rapid Fire"}
     if deck_round_format == "POTPOURRI" and not _CONNECT_RE.search(q_text):
         return FMT_POTPOURRI, {"type": FMT_POTPOURRI, "badge": "Potpourri"}
 
-    # 3. Connect / Connect 4
+    # 3. Connect (canonical type CONNECT)
     if _CONNECT_RE.search(combined) or deck_round_format in ("CONNECT_4", "CONNECT", "MARKET_INDICATORS") or (imgs and len(imgs) >= 4 and not opts and deck_round_format not in ("IMAGE_REVEAL", "LIST_IT", "BUZZER", "POTPOURRI")):
-        elements: List[Dict[str, Any]] = []
-        for i in range(max(4, len(imgs))):
-            img = imgs[i] if i < len(imgs) else None
-            elements.append({
-                "index": i + 1,
-                "label": f"Clue {i + 1}",
-                "text": f"Clue {i + 1}",
-                "image": img,
-                "image_url": img,
-                "explanation": "",
-            })
+        items = [{"order": i + 1, "image": img} for i, img in enumerate(imgs)]
+        needs_rev = len(items) < 2
         payload = {
-            "type": FMT_CONNECT_4,
-            "badge": "Connect 4 • Common Link",
-            "prompt": q_text or "What common thread or concept connects all four clues and images?",
-            "elements": elements,
-            "common_link": answer,
-            "connection_reveal": answer,
+            "type": FMT_CONNECT,
+            "badge": "Connect • Common Link",
+            "items": items,
+            "text_hint": q_text or "What common thread or concept connects all four clues and images?",
+            "item_labels": [],
+            "scoring": {"correct": None, "wrong": None},
+            "answer": answer,
+            "extraction": {
+                "confidence": 0.55 if needs_rev else 0.75,
+                "needs_review": needs_rev,
+                "route": "review" if needs_rev else "accept",
+                "reasons": ["CONNECT_TOO_FEW_ITEMS"] if needs_rev else ["legacy fallback connect payload"],
+            },
         }
-        return FMT_CONNECT_4, payload
+        return FMT_CONNECT, payload
 
     # 4. Specific deck round formats
     if deck_round_format in ("BUZZER", "CLOSING_BELL", "RAPID_FIRE"):

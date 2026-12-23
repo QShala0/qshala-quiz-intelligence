@@ -66,6 +66,8 @@ class Question(Base):
     topic_label = Column(String(100), nullable=True)
     # True while the format reading (confidence < 0.7, an Arrange order that could not be computed...) waits for a person.
     format_needs_review = Column(Boolean, nullable=False, default=False, server_default=false())
+    anomalies_json = Column(JSON, nullable=True)
+    guard_version = Column(String(16), nullable=True)
     source_year = Column(Integer, nullable=True)
     round_number = Column(Integer, nullable=True)
 

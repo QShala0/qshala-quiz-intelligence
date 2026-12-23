@@ -157,9 +157,9 @@ def test_qshala_school_causten_regular_bold_headings_black_answer_and_media_fit(
             refs.append(f"backend/storage/_pytest_qs_fit/{name}.png")
         quiz = {"title": "t", "topic": "GK", "questions": [
             {"question_text": "Name this landmark.", "answer": "Taj Mahal", "explanation": "Built by Shah Jahan.",
-             "image_refs": [refs[0]], "is_approved": True},
+             "question_images": [refs[0]], "image_refs": [refs[0]], "is_approved": True},
             {"question_text": "x " * 140, "answer": "Kabaddi", "explanation": "y " * 60,
-             "image_refs": [refs[1]], "is_approved": True},
+             "question_images": [refs[1]], "image_refs": [refs[1]], "is_approved": True},
         ]}
         prs = Presentation(io.BytesIO(QuizExporter.to_pptx(
             quiz, quiz_type="qshala_school", custom_title="Quiz Hobby Class!",

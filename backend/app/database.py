@@ -303,6 +303,11 @@ def _expected_extra_columns(eng_is_postgres: bool) -> dict[str, list[tuple[str, 
             ("slot", "VARCHAR(10) NOT NULL DEFAULT 'LIVE'"),
             ("topic_label", "VARCHAR(100)"),
             ("format_needs_review", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("anomalies_json", "JSON"),
+            ("guard_version", "VARCHAR(16)"),
+        ],
+        "slides": [
+            ("layout_json", "JSON"),
         ],
         "ingestion_jobs": [
             ("batch_id", "VARCHAR(36)"),

@@ -70,6 +70,7 @@ class Slide(Base):
     image_paths = Column(JSON, default=list)
     has_images = Column(Boolean, default=False)
     metadata_json = Column(JSON, default=dict)
+    layout_json = Column(JSON, nullable=True)
     embedding = Column(get_vector_column_type(settings.EMBEDDING_DIM), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
