@@ -66,6 +66,7 @@ class GeneratedQuestionResponse(BaseModel):
     answer_audio: List[str] = []
     video_refs: List[str] = []
     question_video: List[str] = []
+    answer_videos: List[str] = []
     raw_media_refs: List[str] = []
     visual_clues: Optional[str] = None
     validation_status: Optional[str] = "APPROVED"
@@ -75,6 +76,18 @@ class GeneratedQuestionResponse(BaseModel):
     created_at: datetime
     retrieval_sources: List[RetrievalSourceResponse] = []
     model_config = ConfigDict(from_attributes=True)
+
+    @computed_field
+    @property
+    def source_year(self) -> Optional[int]:
+        if isinstance(self.validation_details, dict):
+            prov = self.validation_details.get("provenance")
+            if isinstance(prov, dict) and prov.get("source_year") is not None:
+                try:
+                    return int(prov["source_year"])
+                except (TypeError, ValueError):
+                    return None
+        return None
 
     @computed_field
     @property

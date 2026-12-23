@@ -604,11 +604,32 @@ def extract_connect(ctx: Ctx) -> Dict[str, Any]:
             continue                      # the title block, the instruction, "Question for our Audience"
         hint_parts.append(t)
     hint = " / ".join(h for h in hint_parts if h) or None
+    answer, expl = ctx.answer()
+    if not answer:
+        ctx.reasons.append("no answer found")
+        conf = min(conf, 0.5)
     raw_notes_1 = ctx.first.get("speaker_notes") or ""
     if raw_notes_1 and hasattr(ctx.extractor, "_strip_data_uris"):
         raw_notes_1 = ctx.extractor._strip_data_uris(raw_notes_1)
-    notes = [l for l in _lines(raw_notes_1) if not re.match(r"^https?://", l)]
-    labels = notes if notes else []
+    ans_clean = re.sub(r"[^\w\s]", " ", (answer or "").lower()).strip()
+    ans_words_re = (
+        re.compile(r"(?<!\w)" + re.escape(answer.strip()) + r"(?!\w)", re.IGNORECASE)
+        if answer and len(answer.strip()) >= 4 else None
+    )
+    ans_label_re = re.compile(r"^(?:answer|ans|solution)\s*[:\-\u2013\u2014]", re.IGNORECASE)
+    labels: List[str] = []
+    leaked_notes: List[str] = []
+    for ln in _lines(raw_notes_1):
+        if re.match(r"^https?://", ln):
+            continue
+        is_leak = bool(ans_label_re.match(ln)) or (ans_words_re is not None and bool(ans_words_re.search(ln)))
+        if is_leak and ans_clean:
+            leaked_notes.append(ln)
+        else:
+            labels.append(ln)
+    if leaked_notes:
+        extra_expl = " | ".join(leaked_notes)
+        expl = f"{expl}\n{extra_expl}".strip() if expl else extra_expl
     conf = 0.95
     n = len(items)
     if n > 9:
@@ -621,10 +642,6 @@ def extract_connect(ctx: Ctx) -> Dict[str, Any]:
         else:
             ctx.reasons.append(f"only {n} picture and no video")
             conf = 0.5
-    answer, expl = ctx.answer()
-    if not answer:
-        ctx.reasons.append("no answer found")
-        conf = min(conf, 0.5)
     scoring = {"correct": None, "wrong": None}
     m = re.search(r"\+\s*(\d+)", ctx.rules.scoring_text or "")
     w = re.search(r"[-–]\s*(\d+)", ctx.rules.scoring_text or "")

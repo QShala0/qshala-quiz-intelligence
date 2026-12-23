@@ -94,18 +94,83 @@ def _scrub_payload_answer_media(
     return updated
 
 
+def _reconcile_format_and_payload(
+    fmt: str,
+    payload: Any,
+    q_imgs: List[str],
+    q_vids: List[str],
+    q_auds: List[str],
+    question_text: str = "",
+) -> tuple[str, Any]:
+    """Keep question_format and format_payload.type aligned deterministically without dropping payloads."""
+    if not isinstance(payload, dict):
+        return fmt, payload
+
+    raw_pt = payload.get("type")
+    pt = FORMAT_ALIASES.get(raw_pt, raw_pt) if isinstance(raw_pt, str) and raw_pt.strip() else ""
+
+    if fmt == "STANDARD_QA" and pt and pt != "STANDARD_QA":
+        if pt == "VISUAL_CLUE":
+            if q_imgs:
+                fmt = "VISUAL_CLUE"
+            elif q_vids:
+                fmt = "VIDEO_CLUE"
+            else:
+                pt = "STANDARD_QA"
+        elif pt == "VIDEO_CLUE":
+            if q_vids:
+                fmt = "VIDEO_CLUE"
+            elif q_imgs:
+                fmt = "VISUAL_CLUE"
+                pt = "VISUAL_CLUE"
+            else:
+                pt = "STANDARD_QA"
+        elif pt == "AUDIO":
+            if q_auds:
+                fmt = "AUDIO"
+            else:
+                pt = "STANDARD_QA"
+        elif pt in ("BUZZER", "POTPOURRI"):
+            fmt = pt
+        elif pt == "STEPPED_CLUE" and isinstance(payload.get("clues"), list) and len(payload.get("clues") or []) > 0:
+            fmt = "STEPPED_CLUE"
+        elif pt == "LIST_IT" and isinstance(payload.get("options"), list) and len(payload.get("options") or []) > 0:
+            fmt = "LIST_IT"
+        elif pt == "IMAGE_REVEAL" and isinstance(payload.get("reveal_steps"), list) and len(payload.get("reveal_steps") or []) > 0:
+            fmt = "IMAGE_REVEAL"
+        elif pt == "ARRANGE_ORDER" and isinstance(payload.get("items"), list) and len(payload.get("items") or []) >= 2:
+            fmt = "ARRANGE_ORDER"
+        elif pt == "CONNECT" and isinstance(payload.get("items"), list) and len(payload.get("items") or []) >= 1:
+            fmt = "CONNECT"
+
+    elif fmt == "VISUAL_CLUE" and not q_imgs and not q_vids and isinstance(payload, dict) and payload.get("type") == "VISUAL_CLUE":
+        # Answer-image-only question where no question image exists and stem isn't visually deictic -> STANDARD_QA
+        from backend.app.services.ingestion.anomaly_rules import _VISUAL_CUE_MISSING_REF
+        if not _VISUAL_CUE_MISSING_REF.search(question_text or ""):
+            fmt = "STANDARD_QA"
+            payload = {k: v for k, v in payload.items() if k != "image_url"}
+            payload["type"] = "STANDARD_QA"
+
+    updated = dict(payload)
+    updated["type"] = fmt
+    if fmt == "VIDEO_CLUE" and q_vids and not updated.get("video_url"):
+        updated["video_url"] = q_vids[0]
+    elif fmt == "AUDIO" and q_auds and not updated.get("audio_url"):
+        updated["audio_url"] = q_auds[0]
+    elif fmt == "VISUAL_CLUE" and q_imgs and not updated.get("image_url"):
+        updated["image_url"] = q_imgs[0]
+    return fmt, updated
+
+
 def canonicalize_format_payload(payload: Any, canonical_fmt: str) -> Any:
     """Ensure format_payload.type matches canonical format names (e.g. CONNECT_4 -> CONNECT)."""
     if not isinstance(payload, dict):
         return payload
+    canonical_fmt = FORMAT_ALIASES.get(canonical_fmt, canonical_fmt)
     p_type = payload.get("type")
-    if isinstance(p_type, str) and p_type in FORMAT_ALIASES:
+    if p_type != canonical_fmt:
         updated = dict(payload)
-        updated["type"] = FORMAT_ALIASES[p_type]
-        return updated
-    if p_type == "CONNECT_4" or (canonical_fmt == "CONNECT" and p_type == "CONNECT_4"):
-        updated = dict(payload)
-        updated["type"] = "CONNECT"
+        updated["type"] = canonical_fmt
         return updated
     return payload
 
@@ -127,15 +192,21 @@ def canonicalize_question_record(
     # 2. Role-separate media (never let answer_images overlap question_images or leak via image_refs)
     q_imgs = _clean_str_list(q.get("question_images"))
     a_imgs = [u for u in _clean_str_list(q.get("answer_images")) if u not in q_imgs]
+    q_vids = _clean_str_list(q.get("question_videos"))
+    q_auds = _clean_str_list(q.get("question_audio"))
     q["question_images"] = q_imgs
     q["answer_images"] = a_imgs
     q["image_refs"] = list(dict.fromkeys(q_imgs + a_imgs)) if q_imgs else []
 
-    # 3. Canonicalize format_payload.type and strip any answer media leaked into clue-side payload fields
+    # 3. Strip answer media from clue-side payload slots & reconcile question_format <-> format_payload.type
     if q.get("format_payload") is not None:
         a_vids = _clean_str_list(q.get("answer_videos"))
         cleaned_payload = _scrub_payload_answer_media(q.get("format_payload"), a_imgs, a_vids, q_imgs)
-        q["format_payload"] = canonicalize_format_payload(cleaned_payload, fmt)
+        fmt, reconciled_payload = _reconcile_format_and_payload(
+            fmt, cleaned_payload, q_imgs, q_vids, q_auds, q.get("question_text") or "",
+        )
+        q["question_format"] = fmt
+        q["format_payload"] = canonicalize_format_payload(reconciled_payload, fmt)
 
     # 4. Question-only media_type
     q["media_type"] = infer_media_type(q)

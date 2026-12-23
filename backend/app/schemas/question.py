@@ -31,6 +31,8 @@ class QuestionBase(BaseModel):
     slot: str = "LIVE"                   # LIVE | RESERVE | EXAMPLE
     topic_label: Optional[str] = None
     format_needs_review: bool = False
+    anomalies_json: List[str] = []
+    guard_version: Optional[str] = None
     source_year: Optional[int] = None
     # Multi-modal media & canonical representations
     image_refs: List[str] = []

@@ -9,7 +9,10 @@ from typing import Any, Dict, Iterable, Optional
 from backend.app.services.prompt_quiz.audience import canon_format
 
 # Canonical formats a quiz can be split by. "Picture" means a VISUAL_CLUE question.
-MIX_FORMATS = ("STEPPED_CLUE", "CONNECT", "VISUAL_CLUE", "ARRANGE_ORDER", "BUZZER", "STANDARD_QA")
+MIX_FORMATS = (
+    "STEPPED_CLUE", "CONNECT", "VISUAL_CLUE", "ARRANGE_ORDER", "BUZZER",
+    "POTPOURRI", "VIDEO_CLUE", "AUDIO", "LIST_IT", "IMAGE_REVEAL", "MCQ", "STANDARD_QA",
+)
 
 _NUM_WORDS = {
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
@@ -17,13 +20,19 @@ _NUM_WORDS = {
 }
 _NUM = r"(\d{1,2}|" + "|".join(sorted(_NUM_WORDS, key=len, reverse=True)) + r")"
 
-# Alternation order matters: "stepped clue" must win before a bare "clue" could be read as anything else.
+# Alternation order matters: "stepped clue" and "video clue"/"audio clue" must win before bare words.
 _FORMAT_WORDS = (
     ("STEPPED_CLUE", r"stepped[\s-]*clues?|three[\s-]*clues?|3[\s-]*clues?|clue[\s-]*ladders?"),
+    ("IMAGE_REVEAL", r"image[\s-]*reveals?|picture[\s-]*reveals?|reveals?"),
     ("CONNECT", r"connect(?:[\s-]*(?:4|four))?"),
+    ("LIST_IT", r"list[\s-]*its?"),
+    ("VIDEO_CLUE", r"videos?|video[\s-]*clues?"),
+    ("AUDIO", r"audio(?:[\s-]*clues?)?|songs?|clips?"),
     ("VISUAL_CLUE", r"pictures?|visuals?|images?|photos?"),
     ("ARRANGE_ORDER", r"arrange(?:ment)?|ordering|sequenc(?:e|ing)"),
+    ("POTPOURRI", r"potpourri"),
     ("BUZZER", r"buzzers?"),
+    ("MCQ", r"mcqs?|multiple[\s-]*choice"),
     ("STANDARD_QA", r"normal|standard|plain|regular|text"),
 )
 _PATTERN = re.compile(
@@ -34,7 +43,9 @@ _PATTERN = re.compile(
 # Display names for messages.
 FORMAT_LABELS = {
     "STEPPED_CLUE": "stepped clue", "CONNECT": "connect", "VISUAL_CLUE": "picture",
-    "ARRANGE_ORDER": "ordering", "BUZZER": "buzzer", "STANDARD_QA": "normal",
+    "ARRANGE_ORDER": "ordering", "BUZZER": "buzzer", "POTPOURRI": "potpourri",
+    "VIDEO_CLUE": "video", "AUDIO": "audio", "LIST_IT": "list it",
+    "IMAGE_REVEAL": "image reveal", "MCQ": "mcq", "STANDARD_QA": "normal",
 }
 
 
