@@ -11,17 +11,47 @@ from backend.app.services.ingestion.question_formats import detect_and_structure
 from backend.app.services.ingestion.question_normalizer import normalize_question_dict
 
 
-def test_timer_video_does_not_suppress_clue_video_and_external_links_captured():
-    # Per-rel timer check must not rely on slide-wide `has_timer`
-    has_timer = True  # simulate a timer already seen on the slide
-    part_name = "clue_clip.mp4"
-    target_ref = "../media/clue_clip.mp4"
-    is_timer_vid = any(k in part_name.lower() or k in target_ref.lower() for k in ["timer", "1min", "countdown"])
-    assert is_timer_vid is False
-    assert has_timer is True
+def test_timer_video_does_not_suppress_clue_video_and_external_links_captured(tmp_path):
+    """Build a minimal real PPTX containing both a timer video and a clue video + external YouTube rel,
+    and verify PPTXParser.parse() keeps the clue video and external link while filtering the timer."""
+    from pptx import Presentation
+    from pptx.util import Inches
+    import zipfile
 
-    timer_name = "1min_countdown.mp4"
-    assert any(k in timer_name.lower() for k in ["timer", "1min", "countdown"]) is True
+    pptx_path = tmp_path / "video_test.pptx"
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    tx = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(5), Inches(1))
+    tx.text = "Watch the video clue and name the brand."
+    prs.save(pptx_path)
+
+    # Inject a timer video, a real clue video, and an external YouTube relationship into slide1.xml.rels
+    with zipfile.ZipFile(pptx_path, "r") as zin:
+        entries = {name: zin.read(name) for name in zin.namelist()}
+    rels_key = "ppt/slides/_rels/slide1.xml.rels"
+    rels_xml = entries[rels_key].decode("utf-8")
+    extra_rels = (
+        '<Relationship Id="rId90" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/video" Target="../media/1min_countdown.mp4"/>'
+        '<Relationship Id="rId91" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/video" Target="../media/clue_clip.mp4"/>'
+        '<Relationship Id="rId92" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://www.youtube.com/watch?v=dQw4w9WgXcQ" TargetMode="External"/>'
+    )
+    entries[rels_key] = rels_xml.replace("</Relationships>", extra_rels + "</Relationships>").encode("utf-8")
+    ct_xml = entries["[Content_Types].xml"].decode("utf-8")
+    if 'Extension="mp4"' not in ct_xml:
+        entries["[Content_Types].xml"] = ct_xml.replace("</Types>", '<Default Extension="mp4" ContentType="video/mp4"/></Types>').encode("utf-8")
+    entries["ppt/media/1min_countdown.mp4"] = b"0" * 4096
+    entries["ppt/media/clue_clip.mp4"] = b"1" * 4096
+    with zipfile.ZipFile(pptx_path, "w") as zout:
+        for name, data in entries.items():
+            zout.writestr(name, data)
+
+    parser = PPTXParser(str(pptx_path), "doc-video-fixture", write_to_disk=False)
+    parsed = parser.parse()
+    assert len(parsed) == 1
+    vid_names = [v.get("filename") or v.get("rel_url") or "" for v in parsed[0]["video_items"]]
+    assert any("clue_clip.mp4" in n for n in vid_names)
+    assert any("youtube.com" in n for n in vid_names)
+    assert not any("1min_countdown.mp4" in n for n in vid_names)
 
 
 def test_resolve_shape_media_filters_small_icons_and_play_buttons(tmp_path):
