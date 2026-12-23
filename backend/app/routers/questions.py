@@ -210,11 +210,15 @@ def to_question_response(q: Question, doc: Optional[Document], slide: Optional[S
         curiosity_score=getattr(q, "curiosity_score", 7) or 7,
         temporal_nature=getattr(q, "temporal_nature", "EVERGREEN") or "EVERGREEN",
         occurrence_count=getattr(q, "occurrence_count", 1) or 1,
-        provenance_decks=getattr(q, "provenance_decks", []) or [],
+        provenance_decks=[
+            p if isinstance(p, dict) else {"document_id": str(p), "slide_id": None}
+            for p in (getattr(q, "provenance_decks", []) or [])
+            if isinstance(p, (dict, str))
+        ],
         round_number=getattr(q, "round_number", None),
         question_type=q.question_type or "SLIDE_QA",
         question_format=getattr(q, "question_format", None) or getattr(q, "question_type", "STANDARD_QA") or "STANDARD_QA",
-        format_data=getattr(q, "format_data", None) or getattr(q, "format_payload", None),
+        format_data=getattr(q, "format_payload", None) or getattr(q, "format_data", None),
         format_payload=getattr(q, "format_payload", None) or getattr(q, "format_data", None),
         play_mode=getattr(q, "play_mode", None),
         slot=getattr(q, "slot", None) or "LIVE",
@@ -246,15 +250,29 @@ def to_question_response(q: Question, doc: Optional[Document], slide: Optional[S
         slide_number=slide.slide_number if slide else None
     )
 
+def _invalidate_caches() -> None:
+    try:
+        from backend.app.services.prompt_quiz import engine as _pq
+        from backend.app.routers.stats import invalidate_stats_cache
+        _pq.invalidate_bank_cache()
+        invalidate_stats_cache()
+    except Exception:
+        pass
+
+
 @router.get("/topics", response_model=List[Dict[str, Any]])
 def list_vault_topics(db: Session = Depends(get_db)):
     """
-    Returns all distinct topics currently stored in the Question Vault along with their counts.
+    Returns all distinct trusted, live topics currently stored in the Question Vault along with their counts.
     Used for predictive topic autocomplete and topic browsing.
     """
     results = (
         db.query(Question.topic, func.count(Question.id).label("count"))
-        .filter(Question.topic.isnot(None))
+        .filter(
+            Question.topic.isnot(None),
+            trusted_question_clause(),
+            or_(Question.slot == "LIVE", Question.slot.is_(None)),
+        )
         .group_by(Question.topic)
         .order_by(desc("count"))
         .all()
@@ -269,7 +287,11 @@ def get_topic_summary(topic: str, db: Session = Depends(get_db)):
     """
     questions = (
         db.query(Question)
-        .filter(or_(Question.topic.ilike(f"%{topic}%"), Question.subtopic.ilike(f"%{topic}%")))
+        .filter(
+            or_(Question.topic.ilike(f"%{topic}%"), Question.subtopic.ilike(f"%{topic}%")),
+            trusted_question_clause(),
+            or_(Question.slot == "LIVE", Question.slot.is_(None)),
+        )
         .all()
     )
 
@@ -324,7 +346,10 @@ def list_vault_tags(
     their frequency counts, linked macro-topics, and co-occurring tags.
     """
     topic_str = topic if isinstance(topic, str) and topic.strip() else None
-    q_query = db.query(Question.tags, Question.topic)
+    q_query = db.query(Question.tags, Question.topic).filter(
+        trusted_question_clause(),
+        or_(Question.slot == "LIVE", Question.slot.is_(None)),
+    )
     if topic_str:
         q_query = q_query.filter(Question.topic.ilike(f"%{topic_str}%"))
     questions = q_query.all()
@@ -380,6 +405,9 @@ def preview_tag_quiz_availability(
     all_questions = db.query(
         Question.id, Question.question_text, Question.answer, Question.difficulty,
         Question.topic, Question.tags, Question.grade_min, Question.grade_max,
+    ).filter(
+        trusted_question_clause(),
+        or_(Question.slot == "LIVE", Question.slot.is_(None)),
     ).all()
 
     exact_matches = []
@@ -540,6 +568,8 @@ async def search_questions(
         )
         if hide_held:
             q_builder = q_builder.filter(trusted_question_clause())
+            if not slot_str:
+                q_builder = q_builder.filter(or_(Question.slot.is_(None), Question.slot != "EXAMPLE"))
         if keywords:
             q_builder = apply_keyword_filter(q_builder, keywords)
         if topic_str:
@@ -797,20 +827,26 @@ def accept_review(question_id: str, db: Session = Depends(get_db)):
         filter(Question.id == question_id).first()
     if not item:
         raise HTTPException(status_code=404, detail="Question not found")
-    _confirm_format_reading(item[0])
+    q, doc, slide = item
+    if not (q.question_text or "").strip() or not (q.answer or "").strip():
+        raise HTTPException(status_code=400, detail="Cannot accept a question with empty text or answer")
+    _confirm_format_reading(q)
+    from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
+    canonicalize_question_orm(q, preserve_human_release=True)
 
     tag = db.query(QshalaTag).filter(
-        QshalaTag.question_id == question_id).\
-        order_by(desc(QshalaTag.created_at)).first()
+        QshalaTag.question_id == question_id,
+        QshalaTag.status != "superseded",
+    ).order_by(desc(QshalaTag.created_at)).first()
     if tag is not None:
         for prev in db.query(QshalaTag).filter(
                 QshalaTag.question_id == question_id, QshalaTag.status == "confirmed").all():
-            prev.status = "superseded"
+            if prev.id != tag.id:
+                prev.status = "superseded"
         tag.status = "confirmed"
         tag.verified_by = "quizmaster"
         tag.verified_at = datetime.now(timezone.utc)
         if not tag.subtopic_l2 or tag.subtopic_l2 in ("Uncategorized", "General Knowledge", "None", "Unknown"):
-            q, doc, slide = item
             tag.subtopic_l2 = q.subtopic or tag.topic_l1 or q.topic or "General Knowledge"
         if tag.fit in ("weak", "none", None):
             tag.fit = "good"
@@ -820,12 +856,18 @@ def accept_review(question_id: str, db: Session = Depends(get_db)):
                                change_type="PROMOTE", actor="quizmaster", reason="accepted from review"))
         try:
             from backend.app.services.question_meta_service import apply_tag_to_meta
+            from backend.app.services.tagging import topic_paths as _tp
             apply_tag_to_meta(db, question_id, tag)
+            if not _tp.has_human_paths(db, question_id) and (tag.topic_l1 or tag.subtopic_l2):
+                _tp.replace_paths(
+                    db, question_id,
+                    [{"l1": tag.topic_l1 or q.topic, "l2": tag.subtopic_l2, "keywords": list(tag.keywords_l3 or [])}],
+                    source="HUMAN", actor="quizmaster", record_history=False, question=q,
+                )
         except Exception:
             pass
         db.commit()
     else:
-        q, doc, slide = item
         topic_l1 = q.topic or "General Knowledge"
         subtopic_l2 = q.subtopic or topic_l1
         tag = QshalaTag(
@@ -850,7 +892,7 @@ def accept_review(question_id: str, db: Session = Depends(get_db)):
             pass
         db.commit()
 
-    q, doc, slide = item
+    _invalidate_caches()
     return _enrich_one(db, to_question_response(q, doc, slide))
 
 
@@ -891,137 +933,186 @@ def resolve_question_duplicate(
     action = req.action.upper()
 
     if action in ["CONFIRM_DUPLICATE", "MERGE"]:
+        if not q.duplicate_of_id:
+            raise HTTPException(status_code=400, detail="Cannot confirm duplicate without a target duplicate_of_id")
+        original = db.query(Question).filter(Question.id == q.duplicate_of_id).first()
+        if not original:
+            raise HTTPException(status_code=404, detail="Target original question for duplicate merge no longer exists")
         q.duplicate_status = "CONFIRMED_DUPLICATE"
         keep_target = (getattr(req, "keep", None) or "EXISTING").upper()
-        if q.duplicate_of_id:
-            original = db.query(Question).filter(Question.id == q.duplicate_of_id).first()
-            if original:
-                from backend.app.models.qshala_tag import QshalaQuestionMetadata
-                from backend.app.services.question_meta_service import add_repeat, meta_to_dict
-                dup_meta = db.query(QshalaQuestionMetadata).filter(QshalaQuestionMetadata.question_id == q.id).first()
-                orig_meta = db.query(QshalaQuestionMetadata).filter(QshalaQuestionMetadata.question_id == original.id).first()
+        from backend.app.models.qshala_tag import QshalaQuestionMetadata, QshalaTag, QshalaTagChange
+        from backend.app.models.question_meta import QuestionEditHistory, QuestionRepeat, QuestionTopicPath
+        from backend.app.models.quiz import RetrievalSource
+        from backend.app.services.question_meta_service import add_repeat, meta_to_dict
+        from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm, sync_document_question_count
 
-                prev_doc_id = original.document_id
-                prev_slide_range = original.source_slide_range
+        dup_meta = db.query(QshalaQuestionMetadata).filter(QshalaQuestionMetadata.question_id == q.id).first()
+        orig_meta = db.query(QshalaQuestionMetadata).filter(QshalaQuestionMetadata.question_id == original.id).first()
 
-                if keep_target == "CANDIDATE":
-                    # User chose to keep newly ingested candidate: copy candidate's text & media to original
-                    original.question_text = q.question_text
-                    original.answer = q.answer
-                    if q.options is not None:
-                        original.options = q.options
-                    if q.explanation is not None:
-                        original.explanation = q.explanation
-                    if q.topic:
-                        original.topic = q.topic
-                    if q.subtopic:
-                        original.subtopic = q.subtopic
-                    if q.topics:
-                        original.topics = q.topics
-                    if q.tags:
-                        original.tags = q.tags
-                    if q.question_format:
-                        original.question_format = q.question_format
-                    if q.format_payload is not None:
-                        original.format_payload = q.format_payload
-                    if q.format_data is not None:
-                        original.format_data = q.format_data
-                    if q.difficulty:
-                        original.difficulty = q.difficulty
-                    if q.difficulty_score is not None:
-                        original.difficulty_score = q.difficulty_score
-                    if q.cognitive_level:
-                        original.cognitive_level = q.cognitive_level
-                    if q.grade_min is not None:
-                        original.grade_min = q.grade_min
-                    if q.grade_max is not None:
-                        original.grade_max = q.grade_max
-                    if q.audience_suitability:
-                        original.audience_suitability = q.audience_suitability
-                    if q.image_refs:
-                        original.image_refs = q.image_refs
-                    if q.question_images:
-                        original.question_images = q.question_images
-                    if q.answer_images:
-                        original.answer_images = q.answer_images
-                    if q.audio_refs:
-                        original.audio_refs = q.audio_refs
-                    if q.question_audio:
-                        original.question_audio = q.question_audio
-                    if q.answer_audio:
-                        original.answer_audio = q.answer_audio
-                    if q.video_refs:
-                        original.video_refs = q.video_refs
-                    if q.question_videos:
-                        original.question_videos = q.question_videos
-                    if q.answer_videos:
-                        original.answer_videos = q.answer_videos
-                    if q.visual_clues:
-                        original.visual_clues = q.visual_clues
-                    if q.audio_transcript:
-                        original.audio_transcript = q.audio_transcript
-                    if q.video_transcript:
-                        original.video_transcript = q.video_transcript
-                    if q.raw_media_refs:
-                        original.raw_media_refs = q.raw_media_refs
-                    if q.embedding is not None:
-                        original.embedding = q.embedding
-                    if q.embedding_model:
-                        original.embedding_model = q.embedding_model
-                    if q.content_hash:
-                        original.content_hash = q.content_hash
+        prev_doc_id = original.document_id
+        prev_slide_range = original.source_slide_range
 
-                    # Switch primary deck & slide pointers to candidate deck
-                    original.document_id = q.document_id
-                    original.slide_id = q.slide_id
-                    original.answer_slide_id = q.answer_slide_id
-                    original.source_slide_range = q.source_slide_range
-                    if q.source_year:
-                        original.source_year = q.source_year
+        if keep_target == "CANDIDATE":
+            # User chose to keep newly ingested candidate: copy candidate's text, format, & media cleanly (is not None so [] clears stale arrays)
+            original.question_text = q.question_text
+            original.answer = q.answer
+            if q.options is not None:
+                original.options = q.options
+            if q.explanation is not None:
+                original.explanation = q.explanation
+            if q.topic:
+                original.topic = q.topic
+            if q.subtopic is not None:
+                original.subtopic = q.subtopic
+            if q.topics is not None:
+                original.topics = q.topics
+            if q.tags is not None:
+                original.tags = q.tags
+            if q.question_format:
+                original.question_format = q.question_format
+            original.format_payload = q.format_payload
+            original.format_data = q.format_data
+            if q.difficulty:
+                original.difficulty = q.difficulty
+            if q.difficulty_score is not None:
+                original.difficulty_score = q.difficulty_score
+            if q.cognitive_level:
+                original.cognitive_level = q.cognitive_level
+            if q.grade_min is not None:
+                original.grade_min = q.grade_min
+            if q.grade_max is not None:
+                original.grade_max = q.grade_max
+            if q.audience_suitability is not None:
+                original.audience_suitability = q.audience_suitability
+            if q.image_refs is not None:
+                original.image_refs = q.image_refs
+            if q.question_images is not None:
+                original.question_images = q.question_images
+            if q.answer_images is not None:
+                original.answer_images = q.answer_images
+            if q.audio_refs is not None:
+                original.audio_refs = q.audio_refs
+            if q.question_audio is not None:
+                original.question_audio = q.question_audio
+            if q.answer_audio is not None:
+                original.answer_audio = q.answer_audio
+            if q.video_refs is not None:
+                original.video_refs = q.video_refs
+            if q.question_videos is not None:
+                original.question_videos = q.question_videos
+            if q.answer_videos is not None:
+                original.answer_videos = q.answer_videos
+            if q.visual_clues is not None:
+                original.visual_clues = q.visual_clues
+            if q.audio_transcript is not None:
+                original.audio_transcript = q.audio_transcript
+            if q.video_transcript is not None:
+                original.video_transcript = q.video_transcript
+            if q.raw_media_refs is not None:
+                original.raw_media_refs = q.raw_media_refs
+            if q.embedding is not None:
+                original.embedding = q.embedding
+            if q.embedding_model:
+                original.embedding_model = q.embedding_model
+            if q.content_hash:
+                original.content_hash = q.content_hash
 
-                    if prev_doc_id != q.document_id:
-                        add_repeat(db, original, prev_doc_id, meta_to_dict(orig_meta), prev_slide_range,
-                                   match_type="CONFIRMED")
-
-                if q.document_id == original.document_id:
-                    # Same deck: count it
-                    original.occurrence_count = (original.occurrence_count or 1) + 1
+            # Migrate candidate tags/paths/metadata onto canonical `original.id` before deleting candidate
+            cand_tags = db.query(QshalaTag).filter(QshalaTag.question_id == q.id).all()
+            if cand_tags:
+                for prev_t in db.query(QshalaTag).filter(QshalaTag.question_id == original.id, QshalaTag.status != "superseded").all():
+                    prev_t.status = "superseded"
+                for ct in cand_tags:
+                    ct.question_id = original.id
+                db.query(QshalaTagChange).filter(QshalaTagChange.question_id == q.id).update(
+                    {QshalaTagChange.question_id: original.id}, synchronize_session=False
+                )
+            cand_paths = db.query(QuestionTopicPath).filter(QuestionTopicPath.question_id == q.id).all()
+            if cand_paths:
+                db.query(QuestionTopicPath).filter(QuestionTopicPath.question_id == original.id).delete(synchronize_session=False)
+                for cp in cand_paths:
+                    cp.question_id = original.id
+            if dup_meta is not None:
+                if orig_meta is not None:
+                    orig_meta.question_format = dup_meta.question_format
+                    orig_meta.media_type = dup_meta.media_type
+                    orig_meta.quiz_name = dup_meta.quiz_name or orig_meta.quiz_name
+                    orig_meta.round_number = dup_meta.round_number if dup_meta.round_number is not None else orig_meta.round_number
+                    orig_meta.question_number = dup_meta.question_number if dup_meta.question_number is not None else orig_meta.question_number
                 else:
-                    repeat_doc_id = prev_doc_id if keep_target == "CANDIDATE" else q.document_id
-                    repeat_meta = orig_meta if keep_target == "CANDIDATE" else dup_meta
-                    repeat_range = prev_slide_range if keep_target == "CANDIDATE" else q.source_slide_range
+                    dup_meta.question_id = original.id
 
-                    rep = add_repeat(db, original, repeat_doc_id, meta_to_dict(repeat_meta), repeat_range,
-                                     match_type="CONFIRMED")
-                    if rep is not None:
-                        original.occurrence_count = (original.occurrence_count or 1) + 1
-                    prov = list(original.provenance_decks or [])
-                    for d_id, s_id in [(q.document_id, q.slide_id), (prev_doc_id, None)]:
-                        if d_id and not any(p.get("document_id") == d_id for p in prov):
-                            prov.append({"document_id": d_id, "slide_id": s_id})
-                    original.provenance_decks = prov
+            # Switch primary deck & slide pointers to candidate deck
+            original.document_id = q.document_id
+            original.slide_id = q.slide_id
+            original.answer_slide_id = q.answer_slide_id
+            original.source_slide_range = q.source_slide_range
+            if q.source_year:
+                original.source_year = q.source_year
 
-                # The question is stored once: remove candidate copy and sync both decks' counts
-                cand_doc_id = q.document_id
-                orig_doc_id = original.document_id
-                db.delete(q)
-                db.flush()
-                from backend.app.services.ingestion.canonical_gate import sync_document_question_count
-                sync_document_question_count(db, cand_doc_id)
-                sync_document_question_count(db, orig_doc_id)
-                db.commit()
-                o_item = db.query(Question, Document, Slide).\
-                    outerjoin(Document, Question.document_id == Document.id).\
-                    outerjoin(Slide, Question.slide_id == Slide.id).\
-                    filter(Question.id == original.id).first()
-                return _enrich_one(db, to_question_response(*o_item))
+            if prev_doc_id != q.document_id:
+                add_repeat(db, original, prev_doc_id, meta_to_dict(orig_meta), prev_slide_range,
+                           match_type="CONFIRMED")
+
+        if q.document_id == original.document_id:
+            original.occurrence_count = (original.occurrence_count or 1) + 1
+        else:
+            repeat_doc_id = prev_doc_id if keep_target == "CANDIDATE" else q.document_id
+            repeat_meta = orig_meta if keep_target == "CANDIDATE" else dup_meta
+            repeat_range = prev_slide_range if keep_target == "CANDIDATE" else q.source_slide_range
+
+            rep = add_repeat(db, original, repeat_doc_id, meta_to_dict(repeat_meta), repeat_range,
+                             match_type="CONFIRMED")
+            if rep is not None:
+                original.occurrence_count = (original.occurrence_count or 1) + 1
+            prov = [
+                p if isinstance(p, dict) else {"document_id": str(p), "slide_id": None}
+                for p in (original.provenance_decks or [])
+                if isinstance(p, (dict, str))
+            ]
+            for d_id, s_id in [(q.document_id, q.slide_id), (prev_doc_id, None)]:
+                if d_id and not any(p.get("document_id") == d_id for p in prov):
+                    prov.append({"document_id": d_id, "slide_id": s_id})
+            original.provenance_decks = prov
+
+        # Repoint any downstream duplicate chains and quiz provenance links before deleting candidate `q`
+        db.query(Question).filter(Question.duplicate_of_id == q.id).update(
+            {Question.duplicate_of_id: original.id}, synchronize_session=False
+        )
+        db.query(RetrievalSource).filter(RetrievalSource.historical_question_id == q.id).update(
+            {RetrievalSource.historical_question_id: original.id}, synchronize_session=False
+        )
+        db.query(QuestionRepeat).filter(QuestionRepeat.question_id == q.id).update(
+            {QuestionRepeat.question_id: original.id}, synchronize_session=False
+        )
+        db.query(QuestionEditHistory).filter(QuestionEditHistory.question_id == q.id).update(
+            {QuestionEditHistory.question_id: original.id}, synchronize_session=False
+        )
+
+        canonicalize_question_orm(original)
+        cand_doc_id = q.document_id
+        orig_doc_id = original.document_id
+        db.delete(q)
+        db.flush()
+        sync_document_question_count(db, cand_doc_id)
+        sync_document_question_count(db, orig_doc_id)
+        db.commit()
+        _invalidate_caches()
+        o_item = db.query(Question, Document, Slide).\
+            outerjoin(Document, Question.document_id == Document.id).\
+            outerjoin(Slide, Question.slide_id == Slide.id).\
+            filter(Question.id == original.id).first()
+        return _enrich_one(db, to_question_response(*o_item))
     elif action in ["DISMISS_UNIQUE", "RESOLVE"]:
         q.duplicate_status = "RESOLVED"
+        from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
+        canonicalize_question_orm(q)
     else:
         raise HTTPException(status_code=400, detail=f"Unknown resolution action: {req.action}")
 
     db.commit()
     db.refresh(q)
+    _invalidate_caches()
     return _enrich_one(db, to_question_response(q, doc, slide))
 
 @router.patch("/{question_id}", response_model=QuestionResponse)
@@ -1127,18 +1218,18 @@ def update_question(
         # otherwise show the answer pictures as question pictures.
         q.image_refs = list(dict.fromkeys(q_imgs + a_imgs)) if q_imgs else []
 
-    if payload.question_text is not None or payload.answer is not None or touches_images:
-        from backend.app.models.qshala_tag import QshalaQuestionMetadata
-        from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
-        from backend.app.services.question_meta_service import infer_media_type
+    from backend.app.models.qshala_tag import QshalaQuestionMetadata
+    from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
+    from backend.app.services.question_meta_service import infer_media_type
 
-        canonicalize_question_orm(q)
-        meta_row = db.query(QshalaQuestionMetadata).filter(QshalaQuestionMetadata.question_id == q.id).first()
-        if meta_row is not None and "media_type" not in (meta_row.manual_fields or []):
-            meta_row.media_type = infer_media_type(q)
+    canonicalize_question_orm(q)
+    meta_row = db.query(QshalaQuestionMetadata).filter(QshalaQuestionMetadata.question_id == q.id).first()
+    if meta_row is not None and "media_type" not in (meta_row.manual_fields or []):
+        meta_row.media_type = infer_media_type(q)
 
     db.commit()
     db.refresh(q)
+    _invalidate_caches()
     response = _enrich_one(db, to_question_response(q, doc, slide))
     if touches_images:
         # Pictures taken off this question are deleted from storage too, unless anything else still uses them
@@ -1433,8 +1524,11 @@ def set_arrange_order(question_id: str, body: ArrangeOrderUpdate, db: Session = 
 
     q.question_text = (str(new.get("prompt") or "") + " " + ", ".join(shown)).strip()
     q.format_payload = new
+    from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
+    canonicalize_question_orm(q, preserve_human_release=bool(order))
     db.commit()
     db.refresh(q)
+    _invalidate_caches()
     return _enrich_one(db, to_question_response(q, doc, slide))
 
 
@@ -1448,9 +1542,14 @@ def accept_format_review(question_id: str, db: Session = Depends(get_db)):
     if not item:
         raise HTTPException(status_code=404, detail="Question not found")
     q, doc, slide = item
+    if not (q.question_text or "").strip() or not (q.answer or "").strip():
+        raise HTTPException(status_code=400, detail="Cannot accept a question with empty text or answer")
     if _confirm_format_reading(q):
+        from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
+        canonicalize_question_orm(q, preserve_human_release=True)
         db.commit()
         db.refresh(q)
+        _invalidate_caches()
     return _enrich_one(db, to_question_response(q, doc, slide))
 
 
@@ -1479,6 +1578,7 @@ def add_question_tag(
         q.tags = current_tags
         db.commit()
         db.refresh(q)
+        _invalidate_caches()
 
     return _enrich_one(db, to_question_response(q, doc, slide))
 
@@ -1506,6 +1606,7 @@ def delete_question_tag(
     q.tags = updated_tags
     db.commit()
     db.refresh(q)
+    _invalidate_caches()
     return _enrich_one(db, to_question_response(q, doc, slide))
 
 
@@ -1561,6 +1662,7 @@ def delete_all_questions_endpoint(
     for d_id in affected_docs:
         sync_document_question_count(db, d_id)
     db.commit()
+    _invalidate_caches()
     try:
         _trash.purge_expired(db)
         db.commit()
@@ -1581,13 +1683,20 @@ def delete_question_endpoint(
     question_id: str,
     db: Session = Depends(get_db)
 ):
-    """Delete a single question from the question bank."""
+    """Delete a single question from the question bank (recoverable via Trash snapshot)."""
     from backend.app.models.qshala_tag import QshalaTag, QshalaTagChange, QshalaQuestionMetadata
     from backend.app.models.question_meta import QuestionTopicPath, QuestionEditHistory, QuestionRepeat
+    from backend.app.services import trash as _trash
 
     q = db.query(Question).filter(Question.id == question_id).first()
     if not q:
         raise HTTPException(status_code=404, detail="Question not found")
+
+    urls_to_check = _picture_urls(q)
+    trash_id = _trash.snapshot_questions(db, f"question {question_id[:8]}", [question_id])
+    db.query(Question).filter(Question.duplicate_of_id == question_id).update(
+        {Question.duplicate_of_id: q.duplicate_of_id}, synchronize_session=False
+    )
 
     db.query(QshalaQuestionMetadata).filter(QshalaQuestionMetadata.question_id == question_id).delete(synchronize_session=False)
     db.query(QuestionTopicPath).filter(QuestionTopicPath.question_id == question_id).delete(synchronize_session=False)
@@ -1602,5 +1711,11 @@ def delete_question_endpoint(
     from backend.app.services.ingestion.canonical_gate import sync_document_question_count
     sync_document_question_count(db, doc_id)
     db.commit()
+    _invalidate_caches()
+    if urls_to_check:
+        try:
+            media_cleanup.delete_unreferenced(db, urls_to_check)
+        except Exception:
+            pass
 
-    return {"status": "ok", "message": f"Question {question_id} deleted successfully"}
+    return {"status": "ok", "trash_id": trash_id, "message": f"Question {question_id} deleted successfully"}

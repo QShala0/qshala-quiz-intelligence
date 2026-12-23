@@ -133,6 +133,13 @@ def put_meta(question_id: str, body: MetaUpdate, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(status_code=422, detail=str(e))
     db.commit()
+    try:
+        from backend.app.services.prompt_quiz import engine as _pq
+        from backend.app.routers.stats import invalidate_stats_cache
+        _pq.invalidate_bank_cache()
+        invalidate_stats_cache()
+    except Exception:
+        pass
     return build_detail(db, q)
 
 
@@ -140,10 +147,38 @@ def put_meta(question_id: str, body: MetaUpdate, db: Session = Depends(get_db)):
 def put_topic_paths(question_id: str, body: PathsUpdate, db: Session = Depends(get_db)):
     q = _question(db, question_id)
     paths = [p.model_dump() for p in body.paths]
-    if not topic_paths.normalise_paths(paths) and paths:
+    norm = topic_paths.normalise_paths(paths)
+    if not norm and paths:
         raise HTTPException(status_code=422, detail="Each path needs a theme or a subtopic")
     topic_paths.replace_paths(db, question_id, paths, source="HUMAN", actor=body.actor or "user", question=q)
+    # Keep QshalaTag synchronized so editing topic paths in TagManagerModal satisfies well_tagged_ids()
+    if norm:
+        from backend.app.services.tagging.qshala_tagger import QshalaTagger
+        first = norm[0]
+        QshalaTagger().human_override(
+            db,
+            question_id=question_id,
+            new_tags={
+                "topic_l1": first.get("l1") or q.topic,
+                "subtopic_l2": first.get("l2") or first.get("l1") or q.subtopic or q.topic,
+                "secondary_l2": [p["l2"] for p in norm[1:] if p.get("l2")],
+                "keywords_l3": [k for p in norm for k in (p.get("keywords") or [])],
+                "fit": "good",
+            },
+            actor=body.actor or "user",
+            notes="updated via topic-paths",
+            commit=False,
+        )
+    from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
+    canonicalize_question_orm(q)
     db.commit()
+    try:
+        from backend.app.services.prompt_quiz import engine as _pq
+        from backend.app.routers.stats import invalidate_stats_cache
+        _pq.invalidate_bank_cache()
+        invalidate_stats_cache()
+    except Exception:
+        pass
     return build_detail(db, q)
 
 
@@ -232,8 +267,17 @@ async def retag(question_id: str, force: bool = Query(False), db: Session = Depe
         from backend.app.services.tagging.qshala_tagger import safe_error
         raise HTTPException(status_code=502, detail=f"Tagging failed: {safe_error(e)}")
     svc.apply_tag_to_meta(db, q.id, tag)
+    from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
+    canonicalize_question_orm(q)
     svc.log_edit(db, q.id, "retag", None, "re-tagged by AI", kind="RETAG", actor="retag")
     db.commit()
+    try:
+        from backend.app.services.prompt_quiz import engine as _pq
+        from backend.app.routers.stats import invalidate_stats_cache
+        _pq.invalidate_bank_cache()
+        invalidate_stats_cache()
+    except Exception:
+        pass
     return build_detail(db, q)
 
 
@@ -252,17 +296,18 @@ def get_taxonomy(db: Session = Depends(get_db)):
         } for g in tax["raw"]["level1"]],
         "custom": [{"l1": r[0], "l2": r[1], "count": r[2]} for r in custom_rows],
         "formats": [
-            "QA",
-            "CONNECT_4",
+            "STANDARD_QA",
+            "CONNECT",
             "STEPPED_CLUE",
             "ARRANGE_ORDER",
             "BUZZER",
             "VISUAL_CLUE",
-            "AUDIO_CLUE",
+            "AUDIO",
             "VIDEO_CLUE",
             "POTPOURRI",
             "IMAGE_REVEAL",
             "LIST_IT",
+            "MCQ",
         ],
         "format_labels": getattr(svc, "FORMAT_LABELS", {}),
         "answer_types": svc.ANSWER_TYPES,

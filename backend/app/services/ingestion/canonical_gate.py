@@ -158,6 +158,7 @@ def canonicalize_question_orm(
     q: Any,
     *,
     has_embedding: Optional[bool] = None,
+    preserve_human_release: bool = False,
 ) -> List[str]:
     """Apply canonicalize_question_record invariants onto a Question ORM instance in-place.
     Returns detected anomaly codes. Does not commit."""
@@ -205,7 +206,7 @@ def canonicalize_question_orm(
     codes = [a.code for a in anoms]
     q.anomalies_json = codes
     q.guard_version = GUARD_VERSION
-    if should_flag_for_review(anoms):
+    if not preserve_human_release and should_flag_for_review(anoms):
         q.format_needs_review = True
     return codes
 

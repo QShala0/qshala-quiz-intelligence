@@ -185,6 +185,13 @@ def human_tag(question_id: str, body: HumanTagIn, db: Session = Depends(get_db))
         notes=body.notes,
         commit=True,
     )
+    try:
+        from backend.app.services.prompt_quiz import engine as _pq
+        from backend.app.routers.stats import invalidate_stats_cache
+        _pq.invalidate_bank_cache()
+        invalidate_stats_cache()
+    except Exception:
+        pass
     return _tag_to_dict(row)
 
 
@@ -353,9 +360,21 @@ def bulk_accept(body: BulkAcceptIn, db: Session = Depends(get_db)):
             reason=body.notes or "Bulk accepted"
         )
         db.add(change)
+        try:
+            from backend.app.services.question_meta_service import apply_tag_to_meta
+            apply_tag_to_meta(db, tag.question_id, tag)
+        except Exception:
+            pass
         accepted_count += 1
 
     db.commit()
+    try:
+        from backend.app.services.prompt_quiz import engine as _pq
+        from backend.app.routers.stats import invalidate_stats_cache
+        _pq.invalidate_bank_cache()
+        invalidate_stats_cache()
+    except Exception:
+        pass
     return {"status": "ok", "accepted": accepted_count}
 
 
@@ -387,14 +406,27 @@ def review_action(tag_id: str, body: ReviewActionIn, db: Session = Depends(get_d
             actor=body.actor,
             reason=body.notes or "Accepted"
         ))
+        try:
+            from backend.app.services.question_meta_service import apply_tag_to_meta
+            apply_tag_to_meta(db, tag.question_id, tag)
+        except Exception:
+            pass
         db.commit()
+        try:
+            from backend.app.services.prompt_quiz import engine as _pq
+            from backend.app.routers.stats import invalidate_stats_cache
+            _pq.invalidate_bank_cache()
+            invalidate_stats_cache()
+        except Exception:
+            pass
         return {"status": "ok", "action": "accept", "tag": _tag_to_dict(tag)}
 
     elif body.action == "change":
         if not body.new_subtopic_l2:
             raise HTTPException(400, "new_subtopic_l2 required for change action")
+        from backend.app.services.tagging.qshala_tagger import _load_taxonomy
         tagger = QshalaTagger()
-        tax = tagger.taxonomy
+        tax = _load_taxonomy()
         parent_l1 = tax["l2_to_l1"].get(body.new_subtopic_l2, tag.topic_l1)
         override_row = tagger.human_override(
             db,
@@ -414,6 +446,13 @@ def review_action(tag_id: str, body: ReviewActionIn, db: Session = Depends(get_d
             notes=body.notes or f"Changed from {tag.subtopic_l2} to {body.new_subtopic_l2}",
             commit=True
         )
+        try:
+            from backend.app.services.prompt_quiz import engine as _pq
+            from backend.app.routers.stats import invalidate_stats_cache
+            _pq.invalidate_bank_cache()
+            invalidate_stats_cache()
+        except Exception:
+            pass
         return {"status": "ok", "action": "change", "tag": _tag_to_dict(override_row)}
 
     elif body.action == "skip":
@@ -445,6 +484,13 @@ async def clarify_question(question_id: str, body: ClarifyIn, db: Session = Depe
         db.rollback()   # drop the uncommitted draft; human_override writes the authoritative row
         human = tagger.human_override(db, question_id=question_id, new_tags=new_tags,
                                       actor=body.actor, notes=f"clarified: {body.hint[:300]}")
+        try:
+            from backend.app.services.prompt_quiz import engine as _pq
+            from backend.app.routers.stats import invalidate_stats_cache
+            _pq.invalidate_bank_cache()
+            invalidate_stats_cache()
+        except Exception:
+            pass
         return {"status": "ok", "confirmed": True, "tag": _tag_to_dict(human)}
 
     db.commit()

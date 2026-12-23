@@ -47,18 +47,22 @@ INT_FIELDS = {"question_number", "round_number", "question_in_round", "deck_year
 BOOL_FIELDS = {"star_marked", "is_varsity"}
 
 QUESTION_FORMATS = [
-    "QA",
-    "CONNECT_4",
+    "STANDARD_QA",
+    "CONNECT",
     "STEPPED_CLUE",
     "ARRANGE_ORDER",
     "BUZZER",
     "VISUAL_CLUE",
-    "AUDIO_CLUE",
+    "AUDIO",
     "VIDEO_CLUE",
     "POTPOURRI",
     "IMAGE_REVEAL",
     "LIST_IT",
-    "CONNECT",
+    "MCQ",
+    # Legacy aliases kept for backwards-compatible input validation; normalized on write.
+    "QA",
+    "CONNECT_4",
+    "AUDIO_CLUE",
     "THREE_CLUE",
 ]
 
@@ -398,45 +402,43 @@ def update_question_metadata(db: Session, question_id: str, changes: Dict[str, A
             if field == "round_number":
                 q.round_number = val
             if field == "question_format":
-                canonical_fmt = (
-                    "CONNECT_4" if val in ("CONNECT", "CONNECT_4")
-                    else ("STEPPED_CLUE" if val in ("THREE_CLUE", "STEPPED_CLUE")
-                    else val)
-                )
+                from backend.app.services.ingestion.question_normalizer import FORMAT_ALIASES
+                canonical_fmt = FORMAT_ALIASES.get(val, val)
+                setattr(meta, field, canonical_fmt)
                 q.question_format = canonical_fmt
                 q.question_type = canonical_fmt
                 short_tag = (
-                    "Connect 4" if canonical_fmt == "CONNECT_4"
+                    "Connect" if canonical_fmt == "CONNECT"
                     else "3 Clue" if canonical_fmt == "STEPPED_CLUE"
                     else "Arrange Order" if canonical_fmt == "ARRANGE_ORDER"
                     else "Buzzer" if canonical_fmt == "BUZZER"
-                    else "Direct QA" if canonical_fmt in ("QA", "STANDARD_QA")
+                    else "Direct QA" if canonical_fmt == "STANDARD_QA"
                     else FORMAT_LABELS.get(canonical_fmt, canonical_fmt)
                 )
                 fmt_tag_names = set(FORMAT_LABELS.values()) | set(FORMAT_LABELS.keys()) | {
                     "Connect 4", "Connect", "Stepped Clue", "3 Clue", "Portfolio Builder",
                     "Arrange Order", "Ticker Tangle", "Buzzer", "Closing Bell",
-                    "Standard QA", "Direct QA", "QA"
+                    "Standard QA", "Direct QA", "QA", "Audio", "Audio Clue"
                 }
                 current_tags = [t for t in (q.tags or []) if t not in fmt_tag_names]
                 current_tags.append(short_tag)
                 q.tags = current_tags
 
-                if canonical_fmt == "CONNECT_4" and not q.format_data:
+                if canonical_fmt == "CONNECT" and not q.format_data and not q.format_payload:
                     q.format_data = {
-                        "type": "CONNECT_4",
-                        "badge": "Market Indicators • Connect 4",
+                        "type": "CONNECT",
+                        "badge": "Connect",
                         "clues": q.question_images or [],
                         "connection_reveal": q.answer
                     }
-                elif canonical_fmt == "STEPPED_CLUE" and not q.format_data:
+                elif canonical_fmt == "STEPPED_CLUE" and not q.format_data and not q.format_payload:
                     q.format_data = {
                         "type": "STEPPED_CLUE",
                         "badge": "Portfolio Builder • Stepped Clues",
                         "clues": [{"step": 1, "points": "+20/-15", "text": q.question_text, "image": None}],
                         "answer": q.answer
                     }
-                elif canonical_fmt == "ARRANGE_ORDER" and not q.format_data:
+                elif canonical_fmt == "ARRANGE_ORDER" and not q.format_data and not q.format_payload:
                     q.format_data = {
                         "type": "ARRANGE_ORDER",
                         "badge": "Ticker Tangle • Arrange Order",
@@ -445,7 +447,7 @@ def update_question_metadata(db: Session, question_id: str, changes: Dict[str, A
                         "has_timer": True,
                         "timer_seconds": 60
                     }
-                elif canonical_fmt == "BUZZER" and not q.format_data:
+                elif canonical_fmt == "BUZZER" and not q.format_data and not q.format_payload:
                     q.format_data = {
                         "type": "BUZZER",
                         "badge": "Closing Bell • Buzzer Round",
@@ -453,6 +455,8 @@ def update_question_metadata(db: Session, question_id: str, changes: Dict[str, A
                     }
             manual.add(field)
     meta.manual_fields = sorted(manual)
+    from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
+    canonicalize_question_orm(q)
     db.flush()
     return meta
 
@@ -559,6 +563,9 @@ def remove_repeats_for_document(db: Session, document_id: str) -> int:
             continue
         remaining = db.query(QuestionRepeat).filter(QuestionRepeat.question_id == qid).count()
         q.occurrence_count = 1 + remaining
-        prov = [p for p in (q.provenance_decks or []) if p.get("document_id") != document_id]
+        prov = [
+            p for p in (q.provenance_decks or [])
+            if (p.get("document_id") if isinstance(p, dict) else p) != document_id
+        ]
         q.provenance_decks = prov
     return len(reps)

@@ -365,7 +365,7 @@ def test_repair_broken_deck_extractions_and_kannada_fallback_idempotent():
     fixed_real = db.query(Question).filter(Question.id == "q-real-1").one()
     assert fixed_real.answer == "Pineapple"
     # Existing confirmed tag must survive intact
-    assert db.query(QshalaTag).filter(QshalaTag.question_id == "q-real-1").count() == 1
+    assert db.query(QshalaTag).filter(QshalaTag.question_id == "q-real-1", QshalaTag.status != "superseded").count() == 1
     assert db.query(Question).filter(Question.id == "q-orphan-bumper").first() is None
     assert db.query(RetrievalSource).filter(RetrievalSource.id == "rs-1").one().historical_question_id is None
 
@@ -775,7 +775,7 @@ def test_repair_broken_deck_extractions_end_to_end_and_idempotent():
     assert all(q.topic == "Science" for q in repaired_qs)
     ir_q = next(q for q in repaired_qs if q.question_format == "IMAGE_REVEAL")
     assert ir_q.answer == "Mercury Barometer"
-    qt = db.query(QshalaTag).filter(QshalaTag.question_id == ir_q.id).first()
+    qt = db.query(QshalaTag).filter(QshalaTag.question_id == ir_q.id, QshalaTag.status != "superseded").first()
     assert qt is not None and qt.topic_l1 == "Science"
     assert db.query(QshalaQuestionMetadata).filter(QshalaQuestionMetadata.question_id == ir_q.id).count() == 1
 

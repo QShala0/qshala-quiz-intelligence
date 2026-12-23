@@ -1142,18 +1142,24 @@ def delete_document(document_id: str, db: Session = Depends(get_db)):
         j.error_message = "Document deleted"
     db.commit()
 
-    if os.path.exists(doc.storage_path):
+    from backend.app.services import trash as _trash
+    trash_id = _trash.snapshot(db, "deck", f"deck: {doc.title or doc.filename}", document_id)   # recoverable copy, same transaction
+    if doc.storage_path and os.path.exists(doc.storage_path):
         try:
             os.remove(doc.storage_path)
         except Exception:
             pass
-
-    from backend.app.services import trash as _trash
-    trash_id = _trash.snapshot(db, "deck", f"deck: {doc.title or doc.filename}", document_id)   # recoverable copy, same transaction
     from backend.app.services.question_meta_service import remove_repeats_for_document
     remove_repeats_for_document(db, document_id)  # other questions stop listing this deck as a repeat
     db.delete(doc)
     db.commit()
+    try:
+        from backend.app.services.prompt_quiz import engine as _pq
+        from backend.app.routers.stats import invalidate_stats_cache
+        _pq.invalidate_bank_cache()
+        invalidate_stats_cache()
+    except Exception:
+        pass
     try:
         _trash.purge_expired(db)
         db.commit()

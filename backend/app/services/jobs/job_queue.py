@@ -465,6 +465,7 @@ class JobQueueService:
 
         question_models = []
         from backend.app.services.ingestion.anomaly_rules import apply_deck_guard
+        from backend.app.services.ingestion.canonical_gate import canonicalize_question_record, sync_document_question_count
         apply_deck_guard(tagged_questions)
         for q_data in tagged_questions:
             c_idx = q_data.get("canonical_idx")
@@ -472,9 +473,13 @@ class JobQueueService:
             if c_idx is not None and 0 <= c_idx < len(embeddings):
                 emb = embeddings[c_idx]
 
-            from backend.app.services.ingestion.anomaly_rules import apply_ingest_guard
-            apply_ingest_guard(q_data, topic=q_data.get("primary_topic"), subtopic=q_data.get("subtopic"),
-                               has_embedding=bool(emb))
+            canonicalize_question_record(
+                q_data,
+                topic=q_data.get("primary_topic"),
+                subtopic=q_data.get("subtopic"),
+                has_embedding=bool(emb),
+            )
+            ingest_meta = q_data.get("_ingest") or {}
             q_obj = Question(
                 id=q_data.get("id") or str(uuid.uuid4()),
                 content_hash=q_data.get("content_hash"),
@@ -506,11 +511,21 @@ class JobQueueService:
                 play_mode=q_data.get("play_mode"),
                 slot=q_data.get("slot") or "LIVE",
                 topic_label=q_data.get("topic_label"),
-                format_needs_review=bool((q_data.get("_ingest") or {}).get("needs_review")),
+                format_needs_review=bool(ingest_meta.get("needs_review")),
+                anomalies_json=ingest_meta.get("anomalies") or [],
+                guard_version=ingest_meta.get("guard_version"),
                 source_year=q_data.get("source_year", 2024),
                 round_number=q_data.get("round_number"),
                 # Multi-modal & duplicate fields
                 image_refs=q_data.get("image_refs", []),
+                question_images=q_data.get("question_images", []),
+                answer_images=q_data.get("answer_images", []),
+                question_audio=q_data.get("question_audio", []),
+                answer_audio=q_data.get("answer_audio", []),
+                audio_refs=q_data.get("audio_refs", []),
+                question_videos=q_data.get("question_videos", []),
+                answer_videos=q_data.get("answer_videos", []),
+                video_refs=q_data.get("video_refs", []),
                 visual_clues=q_data.get("visual_clues"),
                 audio_transcript=q_data.get("audio_transcript"),
                 video_transcript=q_data.get("video_transcript"),
@@ -525,7 +540,8 @@ class JobQueueService:
             question_models.append(q_obj)
 
         if doc:
-            doc.question_count = len(question_models)
+            db.flush()
+            sync_document_question_count(db, doc.id)
             doc.processing_status = "COMPLETED"
 
         # Update SharePointFile if linked

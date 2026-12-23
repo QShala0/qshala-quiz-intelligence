@@ -486,6 +486,7 @@ export interface DashboardStats {
   total_documents: number;
   total_slides: number;
   total_questions: number;
+  trusted_questions?: number;
   total_topics: number;
   total_quizzes: number;
   recent_documents: {
