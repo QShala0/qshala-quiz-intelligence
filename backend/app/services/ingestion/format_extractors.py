@@ -274,6 +274,8 @@ class Ctx:
         return None
 
     def answer(self) -> Tuple[str, str]:
+        if getattr(self.unit, "summary_answer", None):
+            return str(self.unit.summary_answer).strip(), ""
         return _answer_of(self.ans, self.extractor)
 
 
