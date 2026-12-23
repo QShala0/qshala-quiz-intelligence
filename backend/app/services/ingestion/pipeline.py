@@ -482,12 +482,12 @@ class IngestionPipeline:
                         progress.event(INGESTION_STATUS_REGISTRY[document_id], f"Format check: {_fv}")
             except Exception as _fv_err:
                 logger.warning('format vision check skipped: %s', safe_error(_fv_err))
-            # Show a clean quiz name in Recent Uploads instead of the raw ".pptx" filename: the deck
-            # parser already pulled a quiz_name out of the filename. Only override an auto-derived
-            # title (the filename), never a title the user typed in.
-            if getattr(deck_row, "quiz_name", None) and (doc.title or "") in ("", doc.filename,
-                    os.path.splitext(doc.filename)[0].replace("_", " ").title()):
-                doc.title = deck_row.quiz_name
+            # Keep a full, human-readable deck title (preserving school/round prefixes like "Kumarans Grade 4&5 Finals 2023-24")
+            # whenever the title was auto-derived from the filename.
+            from backend.app.services.ingestion.deck_metadata import clean_deck_display_title, is_truncated_deck_title
+            auto_titles = ("", doc.filename, os.path.splitext(doc.filename)[0].replace("_", " ").title())
+            if (doc.title or "") in auto_titles or is_truncated_deck_title(doc.title, doc.filename):
+                doc.title = clean_deck_display_title(doc.filename, doc.title)
             # Values needed later, captured BEFORE the commit expires the ORM rows.
             deck_year = deck_row.deck_year or doc.year
             doc_title = doc.title

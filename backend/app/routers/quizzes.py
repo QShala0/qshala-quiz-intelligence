@@ -103,9 +103,40 @@ def list_quizzes(db: Session = Depends(get_db)):
 
 @router.get("/{quiz_id}", response_model=QuizResponse)
 def get_quiz(quiz_id: str, db: Session = Depends(get_db)):
-    quiz = db.query(Quiz).options(selectinload(Quiz.questions)).filter(Quiz.id == quiz_id).first()
+    from backend.app.models.document import Document
+    from backend.app.models.quiz import GeneratedQuestion
+    from backend.app.services.ingestion.deck_metadata import clean_deck_display_title, is_truncated_deck_title
+
+    quiz = (
+        db.query(Quiz)
+        .options(selectinload(Quiz.questions).selectinload(GeneratedQuestion.retrieval_sources))
+        .filter(Quiz.id == quiz_id)
+        .first()
+    )
     if not quiz:
         raise HTTPException(status_code=404, detail="Quiz not found")
+
+    doc_ids = {
+        str(src.document_id)
+        for gq in (quiz.questions or [])
+        for src in (gq.retrieval_sources or [])
+        if src.document_id
+    }
+    if doc_ids:
+        docs_by_id = {
+            str(d.id): (
+                clean_deck_display_title(d.filename, d.title)
+                if is_truncated_deck_title(d.title, d.filename)
+                else (d.title or clean_deck_display_title(d.filename))
+            )
+            for d in db.query(Document.id, Document.title, Document.filename).filter(Document.id.in_(list(doc_ids))).all()
+        }
+        for gq in (quiz.questions or []):
+            for src in (gq.retrieval_sources or []):
+                if src.document_id and str(src.document_id) in docs_by_id:
+                    best = docs_by_id[str(src.document_id)]
+                    if best and (not src.document_title or is_truncated_deck_title(src.document_title)):
+                        src.document_title = best
     return quiz
 
 def _touch_quiz_last_modified(quiz: Optional[Quiz], current_user: Optional[AuthUser]) -> None:

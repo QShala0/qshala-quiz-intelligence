@@ -468,6 +468,38 @@ ${err.message}` : ''),
           <span className="text-emerald-600 font-medium">Question → Next Slide Answer Format</span>
         </div>
 
+        {/* Compiled Sources Summary (so hosts/compilers can cite all source decks at a glance) */}
+        {(() => {
+          const uniqueSources = Array.from(
+            new Set(
+              (quiz.questions || [])
+                .map(
+                  (q) =>
+                    q.retrieval_sources?.[0]?.document_title ||
+                    q.document_title ||
+                    q.validation_details?.provenance?.doc_title ||
+                    '',
+                )
+                .map((s) => s.trim())
+                .filter(Boolean),
+            ),
+          );
+          if (uniqueSources.length === 0) return null;
+          return (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[12px]">
+              <span className="font-semibold text-sky-900 mr-1">Sources:</span>
+              {uniqueSources.map((src) => (
+                <span
+                  key={src}
+                  className="inline-flex items-center rounded-md border border-sky-200/90 bg-sky-50/85 px-2 py-0.5 font-medium text-slate-800"
+                >
+                  {src}
+                </span>
+              ))}
+            </div>
+          );
+        })()}
+
         {/* Author / Last Modified info */}
         <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-slate-500 font-normal pt-0.5">
           {quiz.last_modified_at && quiz.last_modified_by_name ? (

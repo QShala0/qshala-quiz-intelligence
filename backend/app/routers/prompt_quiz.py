@@ -601,7 +601,15 @@ def save(
     slide_numbers = {}
     if doc_ids:
         from backend.app.models.document import Document
-        doc_titles = {d.id: (d.title or d.filename) for d in db.query(Document).filter(Document.id.in_(doc_ids)).all()}
+        from backend.app.services.ingestion.deck_metadata import clean_deck_display_title, is_truncated_deck_title
+        doc_titles = {
+            d.id: (
+                clean_deck_display_title(d.filename, d.title)
+                if is_truncated_deck_title(d.title, d.filename)
+                else (d.title or d.filename)
+            )
+            for d in db.query(Document).filter(Document.id.in_(doc_ids)).all()
+        }
     if slide_ids:
         from backend.app.models.document import Slide
         slide_numbers = {s.id: s.slide_number for s in db.query(Slide).filter(Slide.id.in_(slide_ids)).all()}

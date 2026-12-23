@@ -100,6 +100,12 @@ export default function QuestionCard({
   };
 
   const primarySource = question.retrieval_sources?.[0];
+  const sourceLabel = (
+    primarySource?.document_title ||
+    question.document_title ||
+    question.validation_details?.provenance?.doc_title ||
+    ''
+  ).trim();
 
   return (
     <div
@@ -214,6 +220,16 @@ export default function QuestionCard({
           ) : null}
         </div>
       )}
+
+      {sourceLabel ? (
+        <div className="mb-3.5 inline-flex items-center rounded-lg border border-sky-200/90 bg-sky-50/85 px-2.5 py-1 text-[12px] leading-snug">
+          <span className="font-bold text-sky-800 mr-1.5">Source —</span>
+          <span className="font-medium text-slate-900">
+            {sourceLabel}
+            {primarySource?.slide_number ? ` · Slide ${primarySource.slide_number}` : ''}
+          </span>
+        </div>
+      ) : null}
 
       {/* Question Content */}
       {/* Question Content: QShala Slide Pair Presentation */}
