@@ -332,6 +332,7 @@ class GeminiLLMProvider(LLMProvider):
         model: Optional[str] = None,
         thinking_level: Optional[str] = None,
         temperature: float = 0.0,
+        max_output_tokens: Optional[int] = None,
     ) -> tuple[Dict[str, Any], Dict[str, int]]:
         """Generate JSON constrained by `schema` (OpenAPI-style, upper-case types, enums supported).
 
@@ -345,18 +346,17 @@ class GeminiLLMProvider(LLMProvider):
 
         chosen_model = model or self.model
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{chosen_model}:generateContent"
+        out_cap = int(max_output_tokens or os.getenv("TAG_MAX_OUTPUT_TOKENS", "8192"))
         gen_cfg: Dict[str, Any] = {
             "response_mime_type": "application/json",
             "response_schema": schema,
             "temperature": temperature,
+            "maxOutputTokens": out_cap,
         }
         if thinking_level is not None:
-            # Gemini 3.x uses thinking_level; 2.5 uses thinking_budget. Pass thinking_level if the model name
-            # suggests 3.x, otherwise thinking_budget=0 for minimal. Caller can set thinking_level=None to skip.
-            if any(tag in chosen_model for tag in ("3.1", "3.5", "3.6", "3.8", "4-")):
-                gen_cfg["thinking_config"] = {"thinking_level": thinking_level.upper()}
-            else:
-                gen_cfg["thinking_config"] = {"thinking_budget": 0 if thinking_level == "low" else 128}
+            tc = _thinking_config(chosen_model, thinking_level)
+            if tc:
+                gen_cfg["thinking_config"] = tc
 
         payload: Dict[str, Any] = {
             "contents": [{"parts": [{"text": prompt}]}],
