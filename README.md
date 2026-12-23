@@ -4,6 +4,18 @@ An enterprise AI platform engineered for **QShala** to transform 13 years of his
 
 ---
 
+## 📖 Documentation & Running Logbook
+
+- **[Documentation Hub (`docs/README.md`)](docs/README.md)** — Start here for platform onboarding & architecture guides:
+  1. [Overview & Tech Stack](docs/architecture/01-overview-and-tech-stack.md)
+  2. [Database & Storage](docs/architecture/02-database-and-storage.md)
+  3. [Ingestion & Hybrid Retrieval](docs/architecture/03-ingestion-and-retrieval.md)
+  4. [Prompting, Generation & Tagging](docs/architecture/04-prompting-and-ai.md)
+  5. [Export, Auth, Deploy & Env Reference](docs/architecture/05-export-auth-deploy-env.md)
+- **[Running Engineering Logbook (`docs/LOGBOOK.md`)](docs/LOGBOOK.md)** — Continuous monthly log (`docs/logbook/YYYY-MM.md`) of architecture changes, bug root causes, console settings, and env updates. Add entries via `python scripts/logbook.py` (always `git pull` first).
+
+---
+
 ## 🚀 Key Features
 
 1. **Multimodal Document Ingestion Pipeline**:

@@ -37,3 +37,13 @@ This document outlines mandatory guidelines for all AI agents and contributors w
 
 2. **UI & API Consistency**:
    - Keep TypeScript types (`frontend/src/lib/types.ts`) synchronized with backend Pydantic schemas (`backend/app/schemas/`).
+
+---
+
+## 3. Running Engineering Logbook & Two-Laptop Sync (Strictly Enforced)
+
+1. **Always `git pull` First**:
+   - Multiple contributors (GB & Akshay) push to `QShala0/qshala-quiz-intelligence` from different laptops. Before making **any** local change, run `git pull` (or `git checkout main && git pull` before branching).
+2. **Log Every Noteworthy Change**:
+   - Whenever you complete a noteworthy change (new feature, architectural change, non-trivial bugfix with root cause, schema change, prompt/model update, or env/console setting change), add an entry to the current monthly logbook (`docs/logbook/YYYY-MM.md`, indexed in `docs/LOGBOOK.md`) using `python scripts/logbook.py` or the template in `docs/LOGBOOK.md` before committing.
+   - **Never log secrets** (API keys, passwords, tokens, emails) — this repository is public.

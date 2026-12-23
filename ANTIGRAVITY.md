@@ -404,6 +404,8 @@ something is genuinely unused, delete it.
 - [ ] Commit message explains **why**, matches repo style, heredoc-formatted
 
 ### Before saying "done"
+- [ ] Ran `git pull` before starting work (two laptops push to this repo)
+- [ ] For any noteworthy change (architecture, non-trivial bugfix, schema, prompt/model, env/console setting), added a secret-free entry to `docs/logbook/YYYY-MM.md` (via `python scripts/logbook.py` or `docs/LOGBOOK.md` template)
 - [ ] Tests actually ran — I have the output, I am not assuming
 - [ ] For slides/UI: rendered and visually inspected, or explicitly stated I could not
 - [ ] Frontend: `npx tsc --noEmit` clean, `npx eslint` adds zero new findings
