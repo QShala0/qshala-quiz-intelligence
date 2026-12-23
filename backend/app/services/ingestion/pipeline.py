@@ -1027,6 +1027,10 @@ class IngestionPipeline:
                         apply_latest_tags_to_meta(db, [q_m.id for q_m in question_models])
                     except Exception as meta_err:
                         logger.warning("copying tags to question metadata failed: %s", safe_error(meta_err))
+                    # Re-run canonical guard AFTER tagging so anomalies_json & format_needs_review reflect final tags.
+                    from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
+                    for q_m in question_models:
+                        canonicalize_question_orm(q_m, has_embedding=(q_m.embedding is not None))
                     db.commit()
                 except IngestionCancelled:
                     raise
@@ -1054,7 +1058,9 @@ class IngestionPipeline:
                 if fin_doc:
                     if fin_doc.cancel_requested:
                         raise IngestionCancelled("Cancelled by user")
-                    fin_doc.question_count = len(question_models)
+                    from backend.app.services.ingestion.canonical_gate import sync_document_question_count
+                    synced_cnt = sync_document_question_count(fin, document_id)
+                    fin_doc.question_count = synced_cnt if synced_cnt is not None else len(question_models)
                     fin_doc.processing_status = "COMPLETED"
                     if len(slide_models) >= 10 and len(question_models) == 0 and len(duplicates) == 0:
                         fin_doc.processing_error = (

@@ -303,6 +303,23 @@ def _write_to_review(db: Session, q: Dict[str, Any], model: str, reason: str,
     return row
 
 
+def park_untagged_for_review(db: Session, questions: List[Question], model: str, reason: str) -> int:
+    """Fallback used by pipeline.py when batch tagging raises an exception.
+    Ensures no question is left with zero QshalaTag rows."""
+    qids = [q.id for q in questions if getattr(q, "id", None)]
+    if not qids:
+        return 0
+    pre = _prefetch(db, qids)
+    parked = 0
+    for q in questions:
+        if not getattr(q, "id", None):
+            continue
+        _write_to_review(db, {"question_id": q.id}, model, reason, pre=pre)
+        parked += 1
+    db.flush()
+    return parked
+
+
 # --------------------------------------------------------------------- orchestrator
 
 async def tag_questions_batched(db: Session, questions: List[Question], *, provider, model: str,
@@ -340,54 +357,63 @@ async def tag_questions_batched(db: Session, questions: List[Question], *, provi
     stats = {"confirmed": 0, "draft": 0, "chunks": len(chunks), "failed_chunks": 0,
              "tokens_in": 0, "tokens_out": 0, "tokens_think": 0, "tokens_cached": 0, "calls": 0}
 
-    async def run_chunk(chunk: List[Dict[str, Any]]) -> Dict[int, Any]:
-        """Tags one chunk. Returns {n: (result, latency_ms, usage_share)}. If the model returns fewer
-        items than asked, only the missing ones are asked again (a few tokens) rather than the whole
-        chunk or parking them straight into review."""
-        got: Dict[int, Any] = {}
-        pending = list(chunk)
-        async with sem:
-            for attempt in range(MAX_CHUNK_RETRIES):
-                if not pending:
-                    break
-                try:
-                    if rpm and rpm > 0:
-                        await asyncio.sleep(60.0 / rpm)
-                    prompt = _batch_user_prompt(pending, exemplars)
-                    t0 = time.perf_counter()
-                    data, usage = await asyncio.wait_for(
-                        provider.generate_json_schema(
-                            prompt=prompt, schema=schema, system_instruction=system,
-                            model=model, thinking_level=thinking_level, temperature=0.0),
-                        timeout=CHUNK_TIMEOUT_S)
-                    latency = int((time.perf_counter() - t0) * 1000)
-                    asked = {it["n"] for it in pending}
-                    returned = {int(r["n"]): r for r in (data.get("results") or [])
-                                if isinstance(r, dict) and "n" in r and int(r["n"]) in asked}
-                    usage = usage or {}
-                    stats["calls"] += 1
-                    stats["tokens_in"] += int(usage.get("in", 0) or 0)
-                    stats["tokens_out"] += int(usage.get("out", 0) or 0)
-                    stats["tokens_think"] += int(usage.get("think", 0) or 0)
-                    stats["tokens_cached"] += int(usage.get("cached", 0) or 0)
-                    k = max(1, len(returned))
-                    share = {"in": int(usage.get("in", 0) or 0) // k, "out": int(usage.get("out", 0) or 0) // k,
-                             "think": int(usage.get("think", 0) or 0) // k,
-                             "cached": int(usage.get("cached", 0) or 0) // k}
-                    for n, r in returned.items():
-                        got[n] = (r, latency, share)
-                    pending = [it for it in pending if it["n"] not in got]
-                except Exception as e:
-                    if attempt == MAX_CHUNK_RETRIES - 1:
-                        logger.error("batch chunk failed after %d attempts: %s",
-                                     MAX_CHUNK_RETRIES, safe_error(e))
-                        break
-                    # Match the per-question tagger's proven 429 backoff: 6s, 12s, 24s (honour
-                    # Retry-After when Google sends it). Non-rate-limit errors retry faster.
-                    wait = (retry_after_seconds(e) or min(60, 6 * (2 ** attempt))) if is_rate_limit(e) \
-                        else 1.5 * (attempt + 1)
+    async def _call_once(sub_chunk: List[Dict[str, Any]]) -> Dict[int, Any]:
+        prompt = _batch_user_prompt(sub_chunk, exemplars)
+        t0 = time.perf_counter()
+        data, usage = await asyncio.wait_for(
+            provider.generate_json_schema(
+                prompt=prompt, schema=schema, system_instruction=system,
+                model=model, thinking_level=thinking_level, temperature=0.0),
+            timeout=CHUNK_TIMEOUT_S)
+        latency = int((time.perf_counter() - t0) * 1000)
+        asked = {it["n"] for it in sub_chunk}
+        returned = {int(r["n"]): r for r in (data.get("results") or [])
+                    if isinstance(r, dict) and "n" in r and int(r["n"]) in asked}
+        usage = usage or {}
+        stats["calls"] += 1
+        stats["tokens_in"] += int(usage.get("in", 0) or 0)
+        stats["tokens_out"] += int(usage.get("out", 0) or 0)
+        stats["tokens_think"] += int(usage.get("think", 0) or 0)
+        stats["tokens_cached"] += int(usage.get("cached", 0) or 0)
+        k = max(1, len(returned))
+        share = {"in": int(usage.get("in", 0) or 0) // k, "out": int(usage.get("out", 0) or 0) // k,
+                 "think": int(usage.get("think", 0) or 0) // k,
+                 "cached": int(usage.get("cached", 0) or 0) // k}
+        return {n: (r, latency, share) for n, r in returned.items()}
+
+    async def _run_bisect(sub_chunk: List[Dict[str, Any]]) -> Dict[int, Any]:
+        """Adaptive bisection (20 -> 10 -> 5 -> 1): rate limits retry at same size;
+        truncation/parse/timeout errors bisect to isolate a single bad item."""
+        if not sub_chunk:
+            return {}
+        for attempt in range(MAX_CHUNK_RETRIES):
+            try:
+                if rpm and rpm > 0:
+                    await asyncio.sleep(60.0 / rpm)
+                got = await _call_once(sub_chunk)
+                missing = [it for it in sub_chunk if it["n"] not in got]
+                if missing and len(missing) < len(sub_chunk):
+                    got.update(await _run_bisect(missing))
+                return got
+            except Exception as e:
+                if is_rate_limit(e) and attempt < MAX_CHUNK_RETRIES - 1:
+                    wait = retry_after_seconds(e) or min(60, 6 * (2 ** attempt))
                     await asyncio.sleep(wait)
-        return got
+                    continue
+                if len(sub_chunk) > 1:
+                    mid = len(sub_chunk) // 2
+                    logger.warning("bisecting chunk (%d -> %d+%d) after error: %s",
+                                   len(sub_chunk), mid, len(sub_chunk) - mid, safe_error(e))
+                    left = await _run_bisect(sub_chunk[:mid])
+                    right = await _run_bisect(sub_chunk[mid:])
+                    return {**left, **right}
+                logger.error("single-item tag chunk failed: %s", safe_error(e))
+                return {}
+        return {}
+
+    async def run_chunk(chunk: List[Dict[str, Any]]) -> Dict[int, Any]:
+        async with sem:
+            return await _run_bisect(list(chunk))
 
     results = await asyncio.gather(*[run_chunk(c) for c in chunks])
     stats["failed_chunks"] = sum(1 for got in results if not got)
