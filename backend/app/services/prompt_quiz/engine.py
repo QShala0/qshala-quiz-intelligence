@@ -837,8 +837,12 @@ def _load_bank_uncached(db: Session, slots: tuple = LIVE_ONLY) -> List[Dict[str,
     docs_filename_map = {}
     try:
         from backend.app.models.document import Document
+        from backend.app.services.ingestion.deck_metadata import clean_deck_display_title, is_truncated_deck_title
         for d in db.query(Document.id, Document.title, Document.filename).all():
-            docs_map[d.id] = (d.title or d.filename or "")
+            raw_title = (d.title or d.filename or "").strip()
+            if is_truncated_deck_title(raw_title, d.filename):
+                raw_title = clean_deck_display_title(d.filename, raw_title)
+            docs_map[d.id] = raw_title
             docs_filename_map[d.id] = (d.filename or "")
     except Exception:
         docs_map = {}

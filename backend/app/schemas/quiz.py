@@ -119,6 +119,18 @@ class GeneratedQuestionResponse(BaseModel):
                 return prov.get("star_marked")
         return None
 
+    @computed_field
+    @property
+    def document_title(self) -> Optional[str]:
+        for src in self.retrieval_sources or []:
+            if src.document_title:
+                return src.document_title
+        if isinstance(self.validation_details, dict):
+            prov = self.validation_details.get("provenance")
+            if isinstance(prov, dict) and prov.get("doc_title"):
+                return str(prov.get("doc_title"))
+        return None
+
 class GeneratedQuestionUpdate(BaseModel):
     question_text: Optional[str] = None
     options: Optional[List[str]] = None

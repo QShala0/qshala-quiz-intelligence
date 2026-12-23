@@ -402,7 +402,7 @@ export interface GeneratedQuestion {
   question_video?: string[];
   raw_media_refs?: string[];
   validation_status: 'PASSED' | 'WARNING' | 'FAILED';
-  validation_details?: ValidationDetails;
+  validation_details?: ValidationDetails & { provenance?: { doc_title?: string | null } };
   duplicate_score: number;
   is_approved: boolean;
   occurrence_count?: number;
@@ -410,6 +410,7 @@ export interface GeneratedQuestion {
   round_stage?: string;
   star_marked?: boolean;
   source_year?: number;
+  document_title?: string | null;
   created_at: string;
   retrieval_sources: RetrievalSource[];
 }

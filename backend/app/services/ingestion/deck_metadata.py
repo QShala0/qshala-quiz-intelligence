@@ -134,6 +134,10 @@ def _extract_date(text: str) -> Tuple[Optional[date], Optional[int], str]:
             if dt and 2000 <= dt.year <= 2100:
                 cleaned = (text[:m.start()] + " " + text[m.end():])
                 return dt, dt.year, cleaned
+    # Academic / tournament year ranges like "2023-24", "2025-26", "2023-2024"
+    m = re.search(r"(?<!\d)(20\d{2})\s*[-–/]\s*(?:20)?(\d{2})(?!\d)", text)
+    if m:
+        return None, int(m[1]), text[:m.start()] + " " + text[m.end():]
     # Month + year only ("March 2024") or a bare year.
     m = re.search(r"(?<![A-Za-z])([A-Za-z]{3,9})\.?[\s\-]+(20\d{2})(?!\d)", text)
     if m and m[1][:3].lower() in _MONTHS:
@@ -184,6 +188,40 @@ def is_varsity_name(*texts: Optional[str]) -> bool:
 
 
 _NOISE = re.compile(r"\b(?:w(?:ith)?\.?\s+answers?|answers?|copy(?:\s+of)?|final\s+version|v\d+)\b|\(\d+\)", re.I)
+
+_FILE_EXT_RE = re.compile(r"\.(?:pptx|ppt|pdf|docx?|xlsx?)$", re.IGNORECASE)
+_LOW_SIGNAL_QUIZ_TOKENS = {
+    "final", "finals", "prelim", "prelims", "preliminary", "used", "reserve",
+    "av", "zvq", "quiz", "set", "round", "part", "elim", "elims", "copy", "draft",
+}
+
+
+def clean_deck_display_title(filename: Optional[str], title: Optional[str] = None) -> str:
+    """Return the clean, full human-readable deck name without losing school/quiz prefixes."""
+    raw = (filename or title or "").strip()
+    cleaned = _FILE_EXT_RE.sub("", raw).replace("_", " ")
+    return re.sub(r"\s+", " ", cleaned).strip() or raw
+
+
+def is_truncated_deck_title(title: Optional[str], filename: Optional[str] = None) -> bool:
+    """True when `title` was truncated to a bare year fragment ('24'), suffix ('-26'), or marker ('Reserve'/'USED')."""
+    t = (title or "").strip()
+    if not t:
+        return True
+    if re.search(r"(?:^|\s)-\d{2}$", t):
+        return True
+    toks = [re.sub(r"[^a-z0-9]", "", w.lower()) for w in t.split()]
+    toks = [w for w in toks if w]
+    if not toks:
+        return True
+    if all(w.isdigit() or w in _LOW_SIGNAL_QUIZ_TOKENS for w in toks):
+        return True
+    if filename:
+        full_toks = [re.sub(r"[^a-z0-9]", "", w.lower()) for w in clean_deck_display_title(filename).split()]
+        full_toks = [w for w in full_toks if w and not w.isdigit()]
+        if len(full_toks) >= 2 and full_toks[0] not in toks and len(toks) == 1 and len(toks[0]) <= 6:
+            return True
+    return False
 
 
 def parse_deck_filename(filename: Optional[str], title: Optional[str] = None) -> DeckInfo:
@@ -258,9 +296,12 @@ def parse_deck_filename(filename: Optional[str], title: Optional[str] = None) ->
         if stage_idx is not None:
             quiz_tokens = [t for i, t in enumerate(tokens) if i > stage_idx and i != lang_idx]
         quiz_name = " ".join(quiz_tokens).strip(" -–—|.")
-        if not quiz_name:
+        if not quiz_name or is_truncated_deck_title(quiz_name):
             fallback = [t for i, t in enumerate(tokens) if i != lang_idx]
-            quiz_name = " ".join(fallback).strip(" -–—|.") or stem
+            full_clean = " ".join(fallback).strip(" -–—|.") or stem
+            # Preserve the full name whenever trailing tokens were only numbers/markers like "24", "Reserve", "USED".
+            if full_clean and (not quiz_name or len(full_clean) > len(quiz_name)):
+                quiz_name = full_clean
         info.quiz_name = quiz_name
 
         info.primary_audience = classify_audience(info.college, stem)
