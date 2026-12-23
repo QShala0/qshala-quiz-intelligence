@@ -58,6 +58,9 @@ _SCORING_LINE = re.compile(
     r"^(Points?|Bonus|Score)\s*[:\-]\s*[\d]+\s*$",
     re.IGNORECASE,
 )
+_INLINE_SLIDE_TAG = re.compile(r"\s*[\[\(]\s*slide\s*\d+\s*[\]\)]\s*", re.IGNORECASE)
+_INLINE_SCORE_TAG = re.compile(r"\s*[\[\(]\s*(?:[+\-]\s*\d+\s*/\s*[+\-]\s*\d+|[+\-]?\d+\s*(?:pts?|points?))\s*[\]\)]\s*", re.IGNORECASE)
+_UNDERSCORE_RUN = re.compile(r"_{3,}")
 _ROUND_HEADER_LINE = re.compile(
     r"^Round\s+\d+\s*[:\-]?\s*$",
     re.IGNORECASE,
@@ -136,6 +139,9 @@ def normalize_question_text(text: Optional[str]) -> str:
             continue
         cleaned.append(stripped)
     result = "\n".join(cleaned)
+    result = _INLINE_SLIDE_TAG.sub(" ", result)
+    result = _INLINE_SCORE_TAG.sub(" ", result)
+    result = _UNDERSCORE_RUN.sub("_____", result)
     # Collapse 3+ consecutive blank lines to 2
     result = re.sub(r"\n{3,}", "\n\n", result)
     # Collapse 3+ consecutive spaces/tabs (but not newlines) to 1

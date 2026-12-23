@@ -247,6 +247,7 @@ class Unit:
     needs_review: bool = False
     review_reason: Optional[str] = None
     topic_label: Optional[str] = None
+    summary_answer: Optional[str] = None
 
     @property
     def first_slide(self) -> int:
@@ -532,15 +533,41 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
             run.reverse()
             trimmed_merged = False
             if len(run) >= 5:
-                # Guard against greedily merging 9-23 separate questions (or instruction/intro slides)
-                # when a written round or section has multiple questions before a single ANSWER marker.
                 is_clue_series = any(_CLUE_LABEL_RE.search(by_no[nums[k]].get("extracted_text") or "") for k in run)
                 distinct_qs = sum(
                     1 for k in run
                     if _DISTINCT_Q_STEM_RE.match(_norm(by_no[nums[k]].get("extracted_text")))
                 )
-                if (len(run) >= 8 and not is_clue_series) or (distinct_qs >= 2 and not is_clue_series):
-                    run = run[-1:]
+                ans_idx = (i + 1) if (i + 1 < len(nums) and roles[nums[i + 1]].role == CONTENT) else None
+                summary_map = parse_numbered_summary_answers(by_no[nums[ans_idx]]) if ans_idx is not None else {}
+
+                if (distinct_qs >= 2 or len(summary_map) >= 2) and not is_clue_series:
+                    # Written round or multi-question run before a summary ANSWER slide:
+                    # split into individual units instead of discarding slides 1..N-1.
+                    for pos, k_idx in enumerate(run, start=1):
+                        s_obj = by_no[nums[k_idx]]
+                        q_num = _leading_question_number(_norm(s_obj.get("extracted_text"))) or pos
+                        u = make_unit([k_idx], i, ans_idx, False)
+                        if q_num in summary_map:
+                            u.summary_answer = summary_map[q_num]
+                        else:
+                            u.needs_review = True
+                            u.review_reason = "split from multi-question run; verify paired answer"
+                        units.append(u)
+                        claimed.update(u.content_slides)
+                    claimed.add(n)
+                    if ans_idx is not None:
+                        claimed.add(nums[ans_idx])
+                        last_boundary_idx = ans_idx
+                        i = ans_idx + 1
+                    else:
+                        last_boundary_idx = i
+                        i += 1
+                    rules_open = False
+                    continue
+
+                if len(run) >= 8 and not is_clue_series:
+                    # Cannot auto-split cleanly; keep all slides in the unit for human review rather than dropping them.
                     trimmed_merged = True
             ans_idx = None
             if i + 1 < len(nums) and roles[nums[i + 1]].role == CONTENT:
@@ -549,7 +576,7 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
                 u = make_unit(run, i, ans_idx, False)
                 if trimmed_merged:
                     u.needs_review = True
-                    u.review_reason = "trimmed multi-slide run before ANSWER marker"
+                    u.review_reason = "unsplit multi-slide run before ANSWER marker"
                 units.append(u)
                 claimed.update(u.content_slides)
                 claimed.add(n)
@@ -662,3 +689,31 @@ def _is_number_only_picture(slide: Dict[str, Any]) -> bool:
     text = _norm(slide.get("extracted_text"))
     has_pic = any(sh.get("type") == "PICTURE" for sh in slide.get("shapes") or [])
     return has_pic and (not text or bool(re.fullmatch(r"\W*\d{1,3}\W*", text)))
+
+
+_SUMMARY_NUM_LINE_RE = re.compile(r"^\s*(?:Q\s*)?(\d{1,2})\s*[\.\):\-]\s+(.+)$", re.IGNORECASE)
+
+
+def _leading_question_number(text: str) -> Optional[int]:
+    m = re.match(r"^\s*(?:Q\s*)?(\d{1,2})\s*[\.\):\-]\s+", text or "", re.IGNORECASE)
+    return int(m.group(1)) if m else None
+
+
+def parse_numbered_summary_answers(ans_slide: Optional[Dict[str, Any]]) -> Dict[int, str]:
+    """Extract {question_num: answer_text} from a written-round summary answer slide."""
+    if not ans_slide:
+        return {}
+    raw = ans_slide.get("extracted_text") or ""
+    out: Dict[int, str] = {}
+    cur_num: Optional[int] = None
+    for line in raw.splitlines():
+        ln = line.strip()
+        if not ln:
+            continue
+        m = _SUMMARY_NUM_LINE_RE.match(ln)
+        if m:
+            cur_num = int(m.group(1))
+            out[cur_num] = m.group(2).strip()
+        elif cur_num is not None and not re.match(r"^(?:answers?|solutions?)\W*$", ln, re.I):
+            out[cur_num] = (out[cur_num] + " " + ln).strip()
+    return out

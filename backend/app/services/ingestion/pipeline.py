@@ -400,6 +400,22 @@ class IngestionPipeline:
                 s["slide_type"] = slide_type
                 classified_slides.append(s)
 
+                layout_json = {
+                    "slide_role": slide_type,
+                    "hidden": bool(s.get("hidden")),
+                    "has_timer": bool(s.get("has_timer")),
+                    "timer_seconds": s.get("timer_seconds"),
+                    "shapes": [
+                        {
+                            k: sh.get(k)
+                            for k in ("id", "type", "name", "text", "x", "y", "w", "h", "media_md5", "media_url", "overlay_class", "path_ids", "groups")
+                            if k in sh
+                        }
+                        for sh in (s.get("shapes") or [])
+                    ],
+                    "animations": s.get("animations") or [],
+                    "interactive_animations": s.get("interactive_animations") or [],
+                }
                 slide_obj = Slide(
                     document_id=doc.id,
                     slide_number=s["slide_number"],
@@ -409,7 +425,8 @@ class IngestionPipeline:
                     speaker_notes=s["speaker_notes"],
                     image_paths=s["image_paths"],
                     has_images=s["has_images"],
-                    metadata_json=s["metadata_json"]
+                    metadata_json=s["metadata_json"],
+                    layout_json=layout_json,
                 )
                 db.add(slide_obj)
                 slide_models.append(slide_obj)

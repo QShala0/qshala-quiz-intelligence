@@ -95,7 +95,22 @@ class Selection(BaseModel):
     recursive: bool = True
     filters: Filters = Field(default_factory=Filters)
     include_possible_duplicates: bool = False
+    allow_collateral: bool = False
     exclude_ids: List[str] = Field(default_factory=list)
+
+
+_COLLATERAL_NAME_RE = re.compile(
+    r"(?:\b-\s*copy\b|\btraining\b|\bonboarding\b|\bptm\b|\borientation\b|\bhandouts?\b"
+    r"|\bcollaterals?\b|\btracker\b|\bschedule\b|\bquality\s+report\b)",
+    re.IGNORECASE,
+)
+
+
+def is_collateral_filename(name: str) -> Optional[str]:
+    """Return matched collateral keyword if filename looks like non-quiz internal collateral, else None.
+    Workshop decks are intentionally allowed through per product policy."""
+    m = _COLLATERAL_NAME_RE.search(name or "")
+    return m.group(0) if m else None
 
 
 # ------------------------------------------------------------------------------------------------ folder limit
@@ -311,6 +326,10 @@ def classify(db: Session, cands: List[Dict[str, Any]]) -> None:
     for c in cands:
         t = tracked.get(c["id"])
         c["match_document_id"] = None
+        c["collateral_reason"] = is_collateral_filename(c.get("name") or "")
+        if c["collateral_reason"]:
+            c["status"] = "COLLATERAL"
+            continue
         existing = find_deck_in_index(deck_index, c["name"])
         # Name match against existing decks, excluding the deck this same SharePoint file id created earlier
         name_match = existing if (existing and existing.sharepoint_file_id != c["id"]) else None
@@ -355,6 +374,8 @@ def classify(db: Session, cands: List[Dict[str, Any]]) -> None:
 
 
 def _wanted(c: Dict[str, Any], sel: Selection) -> bool:
+    if c["status"] == "COLLATERAL":
+        return bool(getattr(sel, "allow_collateral", False))
     if c["status"] in _WANTED_ALWAYS:
         return True
     return c["status"] == "POSSIBLE_DUPLICATE" and sel.include_possible_duplicates

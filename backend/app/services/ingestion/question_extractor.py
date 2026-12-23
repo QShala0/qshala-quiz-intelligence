@@ -378,7 +378,7 @@ class QuestionExtractor:
         combined_notes = "\n".join(x for x in [self._clean_speaker_notes(current.get("speaker_notes", "")), ans_notes_clean] if x).strip()
 
         return ({
-            "slide_id": current.get("id"),
+            "slide_id": self._safe_slide_id(current),
             "answer_slide_id": ans_slide.get("id"),
             "question_text": best_q_text,
             "answer": ans_text,
@@ -436,11 +436,24 @@ class QuestionExtractor:
         pending_audience = False
         skip_next_question = False
 
+        from backend.app.services.ingestion.slide_roles import is_export_shape, noise_media
+        noise_md5s = noise_media(slides)
+        noise_urls = {
+            sh.get("media_url")
+            for sl in slides
+            for sh in (sl.get("shapes") or [])
+            if sh.get("media_md5") in noise_md5s and not is_export_shape(sh) and sh.get("media_url")
+        }
+
         def _record_question(q_dict: Dict[str, Any]) -> None:
             nonlocal pending_audience, skip_next_question
             if skip_next_question:
                 skip_next_question = False
                 return
+            if noise_urls:
+                for col in ("question_images", "answer_images", "image_refs"):
+                    if isinstance(q_dict.get(col), list):
+                        q_dict[col] = [u for u in q_dict[col] if u not in noise_urls]
             if pending_audience:
                 pending_audience = False
                 q_dict["is_audience_question"] = True
@@ -855,7 +868,7 @@ class QuestionExtractor:
                     raw_media_refs = list(dict.fromkeys([m["rel_url"] for m in q_media if m.get("rel_url")]))
 
                     _record_question({
-                        "slide_id": current.get("id"),
+                        "slide_id": self._safe_slide_id(current),
                         "answer_slide_id": ans_slide.get("id"),
                         "question_text": q_text,
                         "answer": ans_text,
@@ -913,7 +926,7 @@ class QuestionExtractor:
                     raw_media_refs = list(dict.fromkeys([m["rel_url"] for m in q_media if m.get("rel_url")]))
 
                     _record_question({
-                        "slide_id": current.get("id"),
+                        "slide_id": self._safe_slide_id(current),
                         "answer_slide_id": ans_slide.get("id"),
                         "question_text": q_text,
                         "answer": ans_text,
@@ -1093,6 +1106,15 @@ class QuestionExtractor:
                 consolidated.append(q)
 
         return separate_picture_sides_all(consolidated)
+
+    @staticmethod
+    def _safe_slide_id(slide: Optional[Dict[str, Any]]) -> Optional[str]:
+        if not slide:
+            return None
+        st = (slide.get("slide_type") or "").upper()
+        if st in {"TITLE", "SCOREBOARD", "TEAM_INTRO", "RULES", "ANNOUNCEMENT", "AV_TEST"}:
+            return None
+        return slide.get("id")
 
     @staticmethod
     def _strip_data_uris(text: str) -> str:
@@ -1275,6 +1297,16 @@ class QuestionExtractor:
                 ):
                     rest = [l for j, l in enumerate(lines) if j != idx]
                     return cand, " ".join(rest)
+
+        # Multi-part A/B/C or 1)/2)/3) answers must stay together instead of splitting B/C into explanation.
+        if len(lines) >= 2 and re.match(r"^(?:\([a-z0-9]\)|[a-z0-9][\.\)])\s+\S", lines[0], re.IGNORECASE):
+            part_lines = [
+                l for l in lines
+                if re.match(r"^(?:\([a-z0-9]\)|[a-z0-9][\.\)])\s+\S", l, re.IGNORECASE)
+            ]
+            if len(part_lines) >= 2:
+                rest = [l for l in lines if l not in part_lines]
+                return "; ".join(part_lines), " ".join(rest)
 
         if len(first) < 120 and not first.endswith("?"):
             return first, " ".join(lines[1:]) if len(lines) > 1 else ""
