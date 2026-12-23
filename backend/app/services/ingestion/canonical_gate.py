@@ -246,6 +246,7 @@ def canonicalize_question_orm(
         "question_images": q.question_images,
         "answer_images": q.answer_images,
         "image_refs": q.image_refs,
+        "visual_clues": getattr(q, "visual_clues", None),
         "question_audio": q.question_audio,
         "audio_refs": q.audio_refs,
         "answer_audio": q.answer_audio,

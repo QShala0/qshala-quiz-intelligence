@@ -149,11 +149,38 @@ class Deduplicator:
             if (a_norm_c and a_norm_c in q_norm_m) or (a_norm_m and a_norm_m in q_norm_c):
                 return True
 
-            # If answers are completely disjoint, reject duplicate unless similarity is near-exact (> 0.97)
-            if similarity < 0.97:
-                return False
+            # Disjoint answers can only match when similarity >= 0.97 AND the full stem itself
+            # is identical and non-generic (e.g., same question with synonym answers). Parallel templates
+            # with different clips/answers (e.g., "Inflation" vs "Punjab National Bank") are rejected.
+            if (
+                similarity >= 0.97
+                and q_norm_c == q_norm_m
+                and len(q_norm_c.split()) >= 6
+                and q_norm_c not in cls._GENERIC_VISUAL_PROMPTS
+            ):
+                return True
+            return False
 
         return True
+
+    @staticmethod
+    def _resolve_canonical_target(db: Session, match_id: Optional[str]) -> Optional[str]:
+        """Follow duplicate_of_id chains up to 5 hops so new candidates point directly at a canonical UNIQUE root."""
+        curr_id = match_id
+        seen: Set[str] = set()
+        for _ in range(5):
+            if not curr_id or curr_id in seen:
+                break
+            seen.add(curr_id)
+            row = db.query(Question.id, Question.duplicate_status, Question.duplicate_of_id).filter(
+                Question.id == curr_id
+            ).first()
+            if row is None:
+                return None
+            if (row[1] or "UNIQUE") == "UNIQUE" or not row[2]:
+                return row[0]
+            curr_id = row[2]
+        return match_id
 
 
     def deduplicate_batch(
@@ -243,7 +270,10 @@ class Deduplicator:
         if not (is_postgres and PG_VECTOR_AVAILABLE):
             existing_vec_records = (
                 db.query(Question.id, Question.question_text, Question.answer, Question.embedding)
-                .filter(Question.embedding.isnot(None))
+                .filter(
+                    Question.embedding.isnot(None),
+                    Question.duplicate_status != "CONFIRMED_DUPLICATE",
+                )
                 .all()
             )
 
@@ -251,6 +281,32 @@ class Deduplicator:
             existing_matrix = [r[3] for r in existing_vec_records if r[3] and len(r[3]) > 0]
             for r in existing_vec_records:
                 existing_records_cache[r[0]] = (r[1] or "", r[2] or "")
+
+        # Index cross-deck canonical (qt, ans) for generic visual / Connect prompts whose Tier-1 hash includes <doc_id> URLs
+        cross_deck_visual_map: Dict[Tuple[str, str], Question] = {}
+        visual_ans_candidates = {
+            self.canonicalize_text(item.get("answer") or "")
+            for item in tier1_passed
+            if len(self.canonicalize_text(item.get("answer") or "")) >= 4
+            and (
+                (item.get("question_format") or item.get("question_type") or "").upper() in ("CONNECT", "CONNECT_4", "IMAGE_REVEAL")
+                or self.canonicalize_text(item.get("question_text") or "") in self._GENERIC_VISUAL_PROMPTS
+            )
+        }
+        if visual_ans_candidates:
+            cand_rows = (
+                db.query(Question)
+                .filter(
+                    Question.duplicate_status == "UNIQUE",
+                    Question.question_format.in_(("CONNECT", "CONNECT_4", "IMAGE_REVEAL")),
+                )
+                .all()
+            )
+            for rec in cand_rows:
+                a_k = self.canonicalize_text(rec.answer or "")
+                q_k = self.canonicalize_text(rec.question_text or "")
+                if a_k in visual_ans_candidates and q_k:
+                    cross_deck_visual_map.setdefault((q_k, a_k), rec)
 
         final_candidates: List[Dict[str, Any]] = []
         final_candidates_embeddings: List[List[float]] = []
@@ -264,8 +320,22 @@ class Deduplicator:
             best_matched_id: Optional[str] = None
             is_possible_dup = False
 
+            # Check cross-deck generic visual / Connect match when same image set differs only by doc-scoped URL
+            item_fmt_up = (item.get("question_format") or item.get("question_type") or "").upper()
+            item_q_k = self.canonicalize_text(item.get("question_text") or "")
+            item_a_k = self.canonicalize_text(item.get("answer") or "")
+            if (
+                item_fmt_up in ("CONNECT", "CONNECT_4", "IMAGE_REVEAL")
+                and (item_q_k, item_a_k) in cross_deck_visual_map
+            ):
+                rec = cross_deck_visual_map[(item_q_k, item_a_k)]
+                if rec.document_id != doc_id and len(rec.question_images or []) == len(item.get("question_images") or []):
+                    best_sim = 1.0
+                    best_matched_id = rec.id
+                    is_possible_dup = True
+
             # Check against existing DB embeddings
-            if item_emb:
+            if not is_possible_dup and item_emb:
                 if is_postgres and PG_VECTOR_AVAILABLE:
                     try:
                         q_query = db.query(
@@ -273,8 +343,11 @@ class Deduplicator:
                             Question.question_text,
                             Question.answer,
                             Question.embedding.cosine_distance(item_emb).label("distance")
-                        ).filter(Question.embedding.isnot(None))
-                        nn_recs = q_query.order_by("distance").limit(5).all()
+                        ).filter(
+                            Question.embedding.isnot(None),
+                            Question.duplicate_status != "CONFIRMED_DUPLICATE",
+                        )
+                        nn_recs = q_query.order_by("distance").limit(25).all()
                         for nn_rec in nn_recs:
                             if nn_rec and nn_rec.distance is not None:
                                 pg_sim = float(1.0 - nn_rec.distance)
@@ -288,7 +361,7 @@ class Deduplicator:
                                 ):
                                     if pg_sim > best_sim:
                                         best_sim = pg_sim
-                                        best_matched_id = nn_rec.id
+                                        best_matched_id = self._resolve_canonical_target(db, nn_rec.id)
                                         is_possible_dup = True
                                         break
                     except Exception as e:
@@ -313,7 +386,7 @@ class Deduplicator:
                                     thresh
                                 ):
                                     best_sim = sim
-                                    best_matched_id = match_id
+                                    best_matched_id = self._resolve_canonical_target(db, match_id)
                                     is_possible_dup = True
                                     break
 

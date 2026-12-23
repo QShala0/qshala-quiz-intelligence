@@ -77,6 +77,26 @@ _VISUAL_CUE_MISSING_REF = re.compile(
 _ANSWER_QUESTION_BAD = re.compile(r"^(?:what|which|who|where|when|why|how|are|can|did|does|is)\b", re.IGNORECASE)
 _DEICTIC_SLIDE_REF = re.compile(r"\b(?:next|previous|following)\s+slide\b", re.IGNORECASE)
 _PIPE_TABLE_LIST = re.compile(r"\s\|\s")
+_OCR_NO_TEXT = re.compile(
+    r"^\W*(?:there\s+is\s+no\s+(?:meaningful\s+|visible\s+|readable\s+)?text|"
+    r"no\s+(?:meaningful\s+|visible\s+|readable\s+)?text(?:\s+or\s+captions?)?(?:\s+is|\s+are)?\s+visible|"
+    r"none\b[^\n]{0,30}(?:no\s+text|not\s+visible))",
+    re.IGNORECASE,
+)
+_OCR_LABEL = re.compile(
+    r"(?:^|\n)\s*(?:#{1,3}\s*)?(?:\*{1,2})?\s*(?:1\.\s*)?(?:\*{1,2})?"
+    r"(?:Text(?:\s*Transcription)?|Transcribed\s*Text|Transcribe\s*Text|Transcription|OCR(?:\s*Text)?|Visible\s*Text)"
+    r"\s*(?:\(OCR\))?\s*(?:\*{1,2})?\s*(?::\s*|\n\s*)",
+    re.IGNORECASE,
+)
+_OCR_SPLIT_DESC = re.compile(
+    r"(?:\n\s*(?:#{1,3}\s*)?(?:\*{1,2})?\s*(?:2\.\s*(?:\*{1,2})?\s*(?:Visual|Image|Key\s+Visual|Description)|"
+    r"Visual\s*(?:Content|Description|Clues?)\s*(?:&\s*Quiz\s*Clues?)?|Description)\b|"
+    r"(?:^|\n|\.\s+)(?:The|This)\s+(?:\w+\s+){0,2}(?:image|photo|photograph|picture|aerial|map|chart|diagram|coin|banknote|poster|banner|logo|screenshot|slide)\s+(?:is|shows|features|depicts|presents|displays|captures)\b|"
+    r"(?:^|\n|\.\s+)An?\s+(?:outdoor|aerial|black|close-up|photograph|photo|illustration|poster|banner|logo|screenshot|portrait)\b)",
+    re.IGNORECASE,
+)
+_OCR_STOPWORDS = {"this", "that", "with", "from", "the", "india", "indian", "and", "for", "into", "over", "under"}
 # The answer is only a pointer to a picture or clip: nobody can read it out.
 _ANSWER_SEE_MEDIA = re.compile(r"^(?:see|refer to)\s+(?:the\s+)?(?:image|picture|video|audio|clip)s?\s*[.!]?$", re.IGNORECASE)
 # A divider, heading or credit line taken as the answer.
@@ -136,7 +156,34 @@ REASONS = {
     "IMAGE_REVEAL_NO_STEPS": "Image Reveal question has no reveal steps.",
     "MCQ_ANSWER_MISMATCH": "Multiple-choice answer does not match any of the listed options.",
     "TRUNCATED_TEXT": "Question text or answer appears cut off mid-sentence.",
+    "VISUAL_ANSWER_IN_IMAGE": "The answer text appears visible inside the question image OCR.",
 }
+
+
+def extract_ocr_text(visual_clues: Optional[str]) -> str:
+    """Extract only the visible OCR text portion of visual_clues, excluding Gemini's visual description."""
+    if not isinstance(visual_clues, str) or not visual_clues.strip() or _OCR_NO_TEXT.match(visual_clues):
+        return ""
+    s = visual_clues.strip()
+    m_lbl = _OCR_LABEL.search(s)
+    if m_lbl:
+        s = s[m_lbl.end():]
+    m_end = _OCR_SPLIT_DESC.search(s)
+    if m_end:
+        s = s[:m_end.start()]
+    s = s.strip()
+    if not s or _OCR_NO_TEXT.match(s):
+        return ""
+    lines = [
+        ln.strip()
+        for ln in s.splitlines()
+        if ln.strip() and not re.match(r"^(?:Here is|Based on the image|Each element)", ln.strip(), re.IGNORECASE)
+    ]
+    return "\n".join(lines).strip()
+
+
+def _norm_words(value: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", (value or "").lower())).strip()
 
 
 def slide_span(source_slide_range: Any) -> int:
@@ -371,6 +418,36 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
     overlap = set(q_imgs) & set(a_imgs)
     if overlap:
         add("PICTURE_OVERLAP", MEDIUM, f"{len(overlap)} shared")
+
+    visual_clues = _text(_get(row, "visual_clues"))
+    if q_imgs and visual_clues and ans and not is_reviewed:
+        ocr_text = extract_ocr_text(visual_clues)
+        if ocr_text:
+            ocr_n = _norm_words(ocr_text)
+            qt_n = _norm_words(qt)
+            ans_alts = [alt.strip() for alt in re.split(r"[/|;]+", ans) if alt.strip()]
+            if ans not in ans_alts:
+                ans_alts.insert(0, ans)
+            exact_hit = None
+            for alt in ans_alts:
+                alt_n = _norm_words(alt)
+                if (
+                    len(alt_n) >= 4
+                    and any(ch.isalpha() for ch in alt_n)
+                    and alt_n not in qt_n
+                    and re.search(r"(?<!\w)" + re.escape(alt_n) + r"(?!\w)", ocr_n)
+                ):
+                    exact_hit = alt[:40]
+                    break
+            if exact_hit:
+                add("VISUAL_ANSWER_IN_IMAGE", HIGH, exact_hit)
+            else:
+                ans_n = _norm_words(ans)
+                toks = [t for t in ans_n.split() if len(t) >= 4 and t not in _OCR_STOPWORDS]
+                if len(toks) >= 2:
+                    matched = [t for t in toks if t not in qt_n and re.search(r"(?<!\w)" + re.escape(t) + r"(?!\w)", ocr_n)]
+                    if len(matched) >= 2 and len(matched) >= len(toks) * 0.6:
+                        add("VISUAL_ANSWER_PARTIAL_OCR", MEDIUM, ", ".join(matched[:4]))
 
     # ---- topic ----
     from backend.app.services.tagging.qshala_rules import is_format_or_round_label
