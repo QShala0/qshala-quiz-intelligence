@@ -121,8 +121,9 @@ def materialise(q, doc, d):
     tok, urls = fs.tokenize_payload({k: v for k, v in q["format_payload"].items()})
     new = []
     for i, _u in enumerate(urls):
-        name = f"p{uuid.uuid4().hex[:6]}_{i}.png"
-        _png(d / name, seed=hash((doc, name)) & 0xFFFF)
+        uid = uuid.uuid4()
+        name = f"p{uid.hex[:6]}_{i}.png"
+        _png(d / name, seed=uid.int)
         new.append(f"/static/slides/{doc}/media/{name}")
     out = dict(q)
     out["format_payload"] = fs.detokenize_payload(tok, new)
