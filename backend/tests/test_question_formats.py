@@ -54,10 +54,10 @@ def test_detect_connect_4():
         answer="All unicorns backed by Peak XV",
         image_refs=imgs,
     )
-    assert fmt == FMT_CONNECT_4
+    assert fmt == "CONNECT"
     assert payload is not None
-    assert payload["type"] == FMT_CONNECT_4
-    assert len(payload["elements"]) == 4
+    assert payload["type"] == "CONNECT"
+    assert len(payload["items"]) == 4
 
 
 def test_pptx_export_with_question_formats():

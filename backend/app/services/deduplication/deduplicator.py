@@ -176,12 +176,12 @@ class Deduplicator:
 
         thresh = threshold if threshold is not None else self.DEFAULT_SEMANTIC_THRESHOLD
 
-        # 1. Compute canonical hashes
+        # 1. Compute canonical hashes (never fall back to catch-all image_refs)
         for c in candidates:
             c["content_hash"] = self.compute_hash(
                 c["question_text"],
                 c["answer"],
-                media_refs=c.get("question_images") or c.get("image_refs"),
+                media_refs=c.get("question_images") or [],
                 question_format=c.get("question_format") or c.get("question_type"),
             )
 

@@ -15,7 +15,7 @@ from typing import Optional, Tuple, Dict, Any, List
 logger = logging.getLogger(__name__)
 
 STANDARD_QA   = "STANDARD_QA"
-CONNECT_4     = "CONNECT_4"
+CONNECT_4     = "CONNECT"
 STEPPED_CLUE  = "STEPPED_CLUE"
 ARRANGE_ORDER = "ARRANGE_ORDER"
 

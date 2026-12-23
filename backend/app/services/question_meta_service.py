@@ -267,16 +267,16 @@ def add_new_question_metadata(
 
 
 def infer_media_type(question: Any) -> str:
-    """Derive IMAGE | AUDIO | VIDEO | NONE from a question's actual media arrays."""
+    """Derive IMAGE | AUDIO | VIDEO | NONE from a question's own clue media (never answer_images or catch-all image_refs)."""
     def _has(attr: str) -> bool:
         v = question.get(attr) if isinstance(question, dict) else getattr(question, attr, None)
         return bool(v)
 
-    if _has("question_videos") or _has("video_refs") or _has("answer_videos"):
+    if _has("question_videos") or _has("video_refs"):
         return "VIDEO"
-    if _has("question_audio") or _has("audio_refs") or _has("answer_audio"):
+    if _has("question_audio") or _has("audio_refs"):
         return "AUDIO"
-    if _has("question_images") or _has("image_refs") or _has("answer_images"):
+    if _has("question_images"):
         return "IMAGE"
     return "NONE"
 

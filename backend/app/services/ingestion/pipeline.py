@@ -218,7 +218,7 @@ def exact_duplicate_indices(db: Session, questions: list) -> set:
         hashes.append(Deduplicator.compute_hash(
             q.get("question_text") or "",
             q.get("answer") or "",
-            media_refs=q.get("question_images") or q.get("image_refs"),
+            media_refs=q.get("question_images") or [],
             question_format=q.get("question_format") or q.get("question_type"),
         ))
     unique = list(dict.fromkeys(hashes))
@@ -853,14 +853,18 @@ class IngestionPipeline:
                 # Nov 2 2026: psycopg.errors.ForeignKeyViolation on questions_duplicate_of_id_fkey,
                 # "Key (duplicate_of_id)=(...) is not present in table questions" -- that id was
                 # exactly a sibling candidate in the same deck's batch.)
-                from backend.app.services.ingestion.question_normalizer import normalize_question_dict, validate_before_save
+                from backend.app.services.ingestion.canonical_gate import canonicalize_question_record
+                from backend.app.services.ingestion.question_normalizer import validate_before_save
                 q_data["question_format"] = q_fmt
-                normalize_question_dict(q_data)
+                canonicalize_question_record(
+                    q_data,
+                    topic=final_topic,
+                    subtopic=final_subtopic,
+                    has_embedding=bool(emb),
+                )
                 q_fmt = q_data["question_format"]
                 for _err in validate_before_save(q_data):
                     logger.warning("question validation: %s (deck %s)", _err, doc.id)
-                from backend.app.services.ingestion.anomaly_rules import apply_ingest_guard
-                apply_ingest_guard(q_data, topic=final_topic, subtopic=final_subtopic, has_embedding=bool(emb))
                 q_obj = Question(
                     id=q_data.get("id") or generate_uuid(),
                     content_hash=q_data["content_hash"],
@@ -893,6 +897,8 @@ class IngestionPipeline:
                     slot=q_data.get("slot") or "LIVE",
                     topic_label=q_data.get("topic_label"),
                     format_needs_review=bool((q_data.get("_ingest") or {}).get("needs_review")),
+                    anomalies_json=(q_data.get("_ingest") or {}).get("anomalies"),
+                    guard_version=(q_data.get("_ingest") or {}).get("guard_version"),
                     source_year=q_data.get("source_year", doc.year),
                     round_number=(q_data.get("_meta") or {}).get("round_number"),
                     image_refs=q_data.get("image_refs", []),

@@ -995,8 +995,14 @@ def resolve_question_duplicate(
                             prov.append({"document_id": d_id, "slide_id": s_id})
                     original.provenance_decks = prov
 
-                # The question is stored once: remove candidate copy
+                # The question is stored once: remove candidate copy and sync both decks' counts
+                cand_doc_id = q.document_id
+                orig_doc_id = original.document_id
                 db.delete(q)
+                db.flush()
+                from backend.app.services.ingestion.canonical_gate import sync_document_question_count
+                sync_document_question_count(db, cand_doc_id)
+                sync_document_question_count(db, orig_doc_id)
                 db.commit()
                 o_item = db.query(Question, Document, Slide).\
                     outerjoin(Document, Question.document_id == Document.id).\
@@ -1115,22 +1121,15 @@ def update_question(
         # otherwise show the answer pictures as question pictures.
         q.image_refs = list(dict.fromkeys(q_imgs + a_imgs)) if q_imgs else []
 
-    if touches_images:
+    if payload.question_text is not None or payload.answer is not None or touches_images:
         from backend.app.models.qshala_tag import QshalaQuestionMetadata
+        from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
         from backend.app.services.question_meta_service import infer_media_type
 
+        canonicalize_question_orm(q)
         meta_row = db.query(QshalaQuestionMetadata).filter(QshalaQuestionMetadata.question_id == q.id).first()
         if meta_row is not None and "media_type" not in (meta_row.manual_fields or []):
             meta_row.media_type = infer_media_type(q)
-
-    if payload.question_text is not None or payload.answer is not None or touches_images:
-        from backend.app.services.deduplication.deduplicator import Deduplicator
-        q.content_hash = Deduplicator.compute_hash(
-            q.question_text,
-            q.answer,
-            media_refs=q.question_images or q.image_refs,
-            question_format=q.question_format,
-        )
 
     db.commit()
     db.refresh(q)
@@ -1547,7 +1546,14 @@ def delete_all_questions_endpoint(
     db.query(QshalaTagChange).filter(QshalaTagChange.question_id.in_(question_ids)).delete(synchronize_session=False)
     db.query(QuestionRepeat).filter(QuestionRepeat.question_id.in_(question_ids)).delete(synchronize_session=False)
     
+    affected_docs = {
+        r[0] for r in db.query(Question.document_id).filter(Question.id.in_(question_ids)).distinct().all() if r[0]
+    }
     deleted_n = db.query(Question).filter(Question.id.in_(question_ids)).delete(synchronize_session=False)
+    db.flush()
+    from backend.app.services.ingestion.canonical_gate import sync_document_question_count
+    for d_id in affected_docs:
+        sync_document_question_count(db, d_id)
     db.commit()
     try:
         _trash.purge_expired(db)
@@ -1584,7 +1590,11 @@ def delete_question_endpoint(
     db.query(QshalaTagChange).filter(QshalaTagChange.question_id == question_id).delete(synchronize_session=False)
     db.query(QuestionRepeat).filter(QuestionRepeat.question_id == question_id).delete(synchronize_session=False)
 
+    doc_id = q.document_id
     db.delete(q)
+    db.flush()
+    from backend.app.services.ingestion.canonical_gate import sync_document_question_count
+    sync_document_question_count(db, doc_id)
     db.commit()
 
     return {"status": "ok", "message": f"Question {question_id} deleted successfully"}

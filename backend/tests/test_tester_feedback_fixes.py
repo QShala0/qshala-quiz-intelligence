@@ -653,7 +653,7 @@ def test_agastya_finals_list_it_image_reveal_example_skip_and_connect_dedup():
     assert q_ir["_meta"]["question_format"] == "IMAGE_REVEAL"
     assert q_ir["_meta"]["round_number"] == 3  # 'Nobel prize winner' must NOT reset round
     assert "4 3 1 2" not in q_ir["question_text"]
-    assert q_c1["_meta"]["question_format"] == "CONNECT_4" and q_c2["_meta"]["question_format"] == "CONNECT_4"
+    assert q_c1["_meta"]["question_format"] == "CONNECT" and q_c2["_meta"]["question_format"] == "CONNECT"
     assert len(q_c2["question_images"]) == 6
     assert q_tb["_meta"]["round_number"] is None
     assert q_tb["subtopic"] == "Tie Breakers"
