@@ -784,9 +784,12 @@ def _load_bank_uncached(db: Session, slots: tuple = LIVE_ONLY) -> List[Dict[str,
     # The 768-number embedding vector is never read here; leaving it out roughly halves what is fetched per row.
     # Nor are the long text/JSON columns below: the bank dict built further down reads none of them. If you start
     # reading one, take it out of this list, otherwise it is fetched row by row (one query per question).
+    from backend.app.models.document import Document
     qs = (db.query(Question).options(
               defer(Question.embedding), defer(Question.embedding_model),
               *(defer(getattr(Question, c)) for c in _BANK_UNUSED_COLUMNS))
+          .join(Document, Question.document_id == Document.id)
+          .filter(Document.processing_status == "COMPLETED")
           .filter((Question.duplicate_status != "CONFIRMED_DUPLICATE") | (Question.duplicate_status.is_(None)))
           .filter(Question.slot.in_(list(slots)) | Question.slot.is_(None))
           # Only questions that are in neither Possible Duplicates nor Needs Review: a generated quiz must be all trusted.

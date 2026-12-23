@@ -140,13 +140,16 @@ function formatKeyOf(q: PresenterQuestion): string {
 }
 
 function questionImages(q: PresenterQuestion): string[] {
-  if (q.question_images && q.question_images.length) return q.question_images;
-  return q.image_refs || [];
+  return q.question_images || [];
 }
 
 function answerImages(q: PresenterQuestion): string[] {
   if (q.answer_images && q.answer_images.length) return q.answer_images;
   return questionImages(q);
+}
+
+function explicitAnswerImages(q: PresenterQuestion): string[] {
+  return q.answer_images || [];
 }
 
 function hasStory(q: PresenterQuestion): boolean {
@@ -414,7 +417,11 @@ function ConnectView({ payload, step, revealed, resolveMedia, onZoom }: { payloa
         })}
       </div>
       {revealed && (
-        <p className="text-center text-2xl font-semibold text-emerald-600">The connect links all four clues.</p>
+        <p className="text-center text-2xl font-semibold text-emerald-600">
+          {payload.items.length === 4
+            ? 'The connect links all four clues.'
+            : `The connect links all ${payload.items.length} clues.`}
+        </p>
       )}
     </div>
   );
@@ -1147,6 +1154,20 @@ export default function StagePresenter({
                   <p className="mt-4 max-h-[22vh] overflow-y-auto text-lg leading-relaxed text-slate-700">
                     {current.explanation}
                   </p>
+                )}
+                {explicitAnswerImages(current).length > 0 && (
+                  <div className="mt-4 flex flex-wrap items-center gap-3">
+                    {explicitAnswerImages(current).map((imgUrl, idx) => (
+                      <StageImage
+                        key={`${imgUrl}-${idx}`}
+                        url={imgUrl}
+                        resolveMedia={resolveMedia}
+                        alt={`Answer visual ${idx + 1}`}
+                        onZoom={() => setLightbox(imgUrl)}
+                        className="max-h-36 w-auto rounded-xl border border-slate-200 object-contain shadow-sm"
+                      />
+                    ))}
+                  </div>
                 )}
               </div>
             </section>

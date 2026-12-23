@@ -270,18 +270,14 @@ export default function QuestionCard({
           )}
 
           {/* Clue Images Thumbnails */}
-          {!isSteppedClue && ((question.question_images && question.question_images.length > 0) ||
-            (question.image_refs && question.image_refs.length > 0)) && (
+          {!isSteppedClue && Boolean(question.question_images && question.question_images.length > 0) && (
             <div className="mt-3 pt-2.5 border-t border-slate-200/60">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-2 flex items-center gap-1.5">
                 <ImageIcon className="h-3.5 w-3.5 text-blue-500" />
                 Visual Clues & Reference Assets
               </span>
               <div className="flex flex-wrap gap-2.5 items-center">
-                {(question.question_images && question.question_images.length > 0
-                  ? question.question_images
-                  : question.image_refs || []
-                ).map((imgUrl, i) => (
+                {(question.question_images || []).map((imgUrl, i) => (
                   <button
                     key={i}
                     type="button"
@@ -349,8 +345,7 @@ export default function QuestionCard({
                 const vUrl = (question.video_refs && question.video_refs[0]) ||
                   (question.question_video && question.question_video[0]) ||
                   (question.raw_media_refs || []).find(r => r.endsWith('.mp4') || r.includes('video'));
-                const posterUrl = (question.question_images && question.question_images[0]) ||
-                  (question.image_refs && question.image_refs[0]);
+                const posterUrl = question.question_images && question.question_images[0];
                 return vUrl ? (
                   <div className="rounded-lg overflow-hidden border border-violet-200/80 bg-black max-w-md shadow-sm">
                     <video

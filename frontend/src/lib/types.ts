@@ -17,10 +17,11 @@ export interface DocumentItem {
   title: string;
   year?: number | null;
   file_type: string;
+  storage_path?: string;
   file_size_bytes: number;
   slide_count: number;
   question_count: number;
-  processing_status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+  processing_status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
   processing_error?: string | null;
   uploaded_by_user_id?: string | null;
   uploaded_by_name?: string | null;
@@ -139,6 +140,8 @@ export interface HistoricalQuestion {
   slot?: 'LIVE' | 'RESERVE' | 'EXAMPLE' | string;
   topic_label?: string | null;
   format_needs_review?: boolean;
+  anomalies_json?: string[];
+  guard_version?: string | null;
   star_marked?: boolean;
   topic_paths?: TopicPath[];
   repeated?: RepeatEntry[];
@@ -900,6 +903,7 @@ export interface CustomPptTemplate {
   header_size_pt?: number | null;
   header_color_hex?: string | null;
   has_preview?: boolean;
+  files_ok?: boolean;
   file_size_bytes?: number | null;
   layout_metadata?: {
     layouts?: {

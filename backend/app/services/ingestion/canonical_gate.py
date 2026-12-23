@@ -39,6 +39,61 @@ def _clean_str_list(vals: Any) -> List[str]:
     return out
 
 
+def _scrub_payload_answer_media(
+    payload: Any,
+    answer_imgs: List[str],
+    answer_vids: List[str],
+    question_imgs: Optional[List[str]] = None,
+) -> Any:
+    """Strip answer_images / answer_videos URLs from clue-side format_payload slots so answer reveals never leak."""
+    if not isinstance(payload, dict):
+        return payload
+    bad_imgs = {u.strip() for u in answer_imgs if isinstance(u, str) and u.strip()}
+    bad_vids = {u.strip() for u in answer_vids if isinstance(u, str) and u.strip()}
+    q_img_set = {u.strip() for u in (question_imgs or []) if isinstance(u, str) and u.strip()}
+    if not bad_imgs and not bad_vids and not ("image_url" in payload and not q_img_set):
+        return payload
+
+    updated = dict(payload)
+    # Remove single-url keys that leak answer media or refer to stripped posters when question_images is empty
+    img_url = updated.get("image_url")
+    if isinstance(img_url, str) and img_url.strip():
+        if img_url.strip() in bad_imgs or not q_img_set:
+            updated.pop("image_url", None)
+    vid_url = updated.get("video_url")
+    if isinstance(vid_url, str) and vid_url.strip() and vid_url.strip() in bad_vids:
+        updated.pop("video_url", None)
+
+    full_img = updated.get("full_image")
+    if isinstance(full_img, str) and full_img.strip() and full_img.strip() in bad_imgs:
+        updated["full_image"] = None
+
+    items = updated.get("items")
+    if isinstance(items, list) and bad_imgs:
+        new_items = []
+        for it in items:
+            if isinstance(it, dict):
+                img = it.get("image")
+                if isinstance(img, str) and img.strip() in bad_imgs:
+                    # For CONNECT drop answer-image items cleanly; for ARRANGE_ORDER keep text item without leaked image
+                    if updated.get("type") in ("CONNECT", "CONNECT_4"):
+                        continue
+                    it = {**it, "image": None}
+            new_items.append(it)
+        updated["items"] = new_items
+
+    clues = updated.get("clues")
+    if isinstance(clues, list) and bad_imgs:
+        new_clues = []
+        for cl in clues:
+            if isinstance(cl, dict) and isinstance(cl.get("images"), list):
+                cl = {**cl, "images": [u for u in cl["images"] if not (isinstance(u, str) and u.strip() in bad_imgs)]}
+            new_clues.append(cl)
+        updated["clues"] = new_clues
+
+    return updated
+
+
 def canonicalize_format_payload(payload: Any, canonical_fmt: str) -> Any:
     """Ensure format_payload.type matches canonical format names (e.g. CONNECT_4 -> CONNECT)."""
     if not isinstance(payload, dict):
@@ -76,9 +131,11 @@ def canonicalize_question_record(
     q["answer_images"] = a_imgs
     q["image_refs"] = list(dict.fromkeys(q_imgs + a_imgs)) if q_imgs else []
 
-    # 3. Canonicalize format_payload.type
+    # 3. Canonicalize format_payload.type and strip any answer media leaked into clue-side payload fields
     if q.get("format_payload") is not None:
-        q["format_payload"] = canonicalize_format_payload(q.get("format_payload"), fmt)
+        a_vids = _clean_str_list(q.get("answer_videos"))
+        cleaned_payload = _scrub_payload_answer_media(q.get("format_payload"), a_imgs, a_vids, q_imgs)
+        q["format_payload"] = canonicalize_format_payload(cleaned_payload, fmt)
 
     # 4. Question-only media_type
     q["media_type"] = infer_media_type(q)

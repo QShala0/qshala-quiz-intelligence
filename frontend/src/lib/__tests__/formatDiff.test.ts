@@ -94,7 +94,7 @@ describe('diffFormat', () => {
 
   it('list it matches options by text in any order and notices a flipped mark', () => {
     const mk = (opts: [string, boolean | null][]) => summarizeFormat({
-      type: 'LIST_IT', prompt: '', max_picks: 6, scoring: { per_correct: 1 }, timer_seconds: null,
+      type: 'LIST_IT', extraction: ex, prompt: '', max_picks: 6, scoring: { per_correct: 1 }, timer_seconds: null,
       options: opts.map(([text, correct]) => ({ text, correct })),
     });
     const same = diffFormat(mk([['Tea', true], ['Rock', false]]), mk([['Rock', false], ['Tea', true]]));
@@ -106,7 +106,7 @@ describe('diffFormat', () => {
 
   it('connect pictures are matched by position, not by address', () => {
     const mk = (imgs: string[], hint: string) => summarizeFormat({
-      type: 'CONNECT', text_hint: hint, item_labels: [], answer: 'x', scoring: { correct: null, wrong: null },
+      type: 'CONNECT', extraction: ex, text_hint: hint, item_labels: [], answer: 'x', scoring: { correct: null, wrong: null },
       items: imgs.map((image, i) => ({ order: i + 1, image })),
     });
     const d = diffFormat(mk(['a/1.png', 'a/2.png'], 'Born in 1990'), mk(['b/1.png', 'b/2.png', 'b/3.png'], 'Born in 1991'));
@@ -117,7 +117,7 @@ describe('diffFormat', () => {
 
   it('two different formats pair nothing', () => {
     const d = diffFormat(summarizeFormat(stepped(['a'])), summarizeFormat({
-      type: 'LIST_IT', prompt: '', max_picks: 1, scoring: { per_correct: 1 }, timer_seconds: null, options: [{ text: 'a', correct: true }],
+      type: 'LIST_IT', extraction: ex, prompt: '', max_picks: 1, scoring: { per_correct: 1 }, timer_seconds: null, options: [{ text: 'a', correct: true }],
     }));
     expect(d.identical).toBe(false);
     expect(d.a.every((r) => r.status === 'only-here')).toBe(true);

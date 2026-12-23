@@ -104,8 +104,36 @@ def apply_question_scope_filters(
     slot: Optional[str] = None,
     play_mode: Optional[str] = None,
     question_format: Optional[str] = None,
+    include_untrusted: bool = False,
+    only_trusted: bool = False,
+    require_completed_doc: bool = False,
 ):
     """Apply hard Question/Document scope filters to a SQLAlchemy query with Document joined."""
+    if not include_untrusted:
+        from sqlalchemy import not_
+        from backend.app.services.review_queue import (
+            format_or_content_review_clause,
+            not_possible_duplicate_clause,
+            trusted_question_clause,
+        )
+        if only_trusted:
+            query_builder = query_builder.filter(trusted_question_clause())
+        else:
+            query_builder = query_builder.filter(not_(format_or_content_review_clause()))
+            if not duplicate_status:
+                query_builder = query_builder.filter(not_possible_duplicate_clause())
+        if not slot:
+            query_builder = query_builder.filter(or_(Question.slot == "LIVE", Question.slot.is_(None)))
+        if require_completed_doc:
+            query_builder = query_builder.filter(Document.processing_status == "COMPLETED")
+        else:
+            query_builder = query_builder.filter(
+                or_(
+                    Document.id.is_(None),
+                    Document.processing_status.is_(None),
+                    ~Document.processing_status.in_(("FAILED", "CANCELLED")),
+                )
+            )
     effective_doc_ids: List[str] = []
     if document_id and isinstance(document_id, str) and document_id.strip():
         effective_doc_ids.append(document_id.strip())
@@ -259,7 +287,10 @@ class HybridRetriever:
         has_visual: Optional[bool] = None,
         has_audio: Optional[bool] = None,
         exclude_ids: Optional[List[str]] = None,
-        limit: int = 10
+        limit: int = 10,
+        include_untrusted: bool = False,
+        only_trusted: bool = False,
+        require_completed_doc: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Direct SQL retrieval by pedagogical filters and tags for compiling quizzes straight from the vault.
@@ -274,6 +305,12 @@ class HybridRetriever:
             ).\
             join(Document, Question.document_id == Document.id).\
             outerjoin(Slide, Question.slide_id == Slide.id)
+        query_builder = apply_question_scope_filters(
+            query_builder,
+            include_untrusted=include_untrusted,
+            only_trusted=only_trusted,
+            require_completed_doc=require_completed_doc,
+        )
 
         # Topic filter (if provided)
         if topic:
@@ -428,6 +465,9 @@ class HybridRetriever:
         difficulty_strict: bool = False,
         require_tag_match: bool = False,
         allow_relax: bool = True,
+        include_untrusted: bool = False,
+        only_trusted: bool = False,
+        require_completed_doc: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Executes hybrid dense + sparse retrieval with Reciprocal Rank Fusion (RRF) and Tag-Overlap Boost.
@@ -463,6 +503,9 @@ class HybridRetriever:
                 slot=slot,
                 play_mode=play_mode,
                 question_format=question_format,
+                include_untrusted=include_untrusted,
+                only_trusted=only_trusted,
+                require_completed_doc=require_completed_doc,
             )
 
         candidate_distances: Dict[str, float] = {}

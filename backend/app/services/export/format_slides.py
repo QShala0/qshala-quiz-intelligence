@@ -283,18 +283,25 @@ def _reveal_slides(prs, blank, d: Dict[str, Any], P: Dict[str, Any], resolve: Ca
     X0, Y0, W0, H0 = (X, Y, W, H) if pic is None else (pic.left / 914400.0, pic.top / 914400.0, pic.width / 914400.0, pic.height / 914400.0)
 
     cover_spids: List[int] = []
+    covered_cells = set()
     for i, st in enumerate(steps):
-        cx, cy = cells.get(st.get("position"), (i % 2, i // 2))
+        pos = st.get("position")
+        cx, cy = cells.get(pos, (i % 2, (i // 2) % 2))
+        covered_cells.add((cx, cy))
         qx, qy, qw, qh = X0 + cx * W0 / 2, Y0 + cy * H0 / 2, W0 / 2, H0 / 2
         cover_path = resolve(st["cover"]) if st.get("cover") else None
         c, w_ = st.get("correct"), st.get("wrong")
+        w_num = abs(w_) if isinstance(w_, (int, float)) else None
         if cover_path:
             grp = s.shapes.add_group_shape()
             grp.name = f"QSHALA Group {st['step']}"
             cpic = _picture(s, cover_path, qx, qy, qw, qh, shapes=grp.shapes, name=f"Cover {st['step']}")
             if cpic is not None:
                 cpic.left, cpic.top, cpic.width, cpic.height = Inches(qx), Inches(qy), Inches(qw), Inches(qh)
-            badge_txt = f"{st['step']} | +{c}/{MINUS}{abs(w_)}" if c is not None and w_ is not None else str(st["step"])
+            else:
+                # Never leave an uncovered hole over full_image if the cover image failed to load
+                _box(s, qx, qy, qw, qh, "1E293B", "475569", "", size=18, shapes=grp.shapes, name=f"CoverFill {st['step']}")
+            badge_txt = f"{st['step']} | +{c}/{MINUS}{w_num}" if c is not None and w_num is not None else str(st["step"])
             _text(s, qx + qw * 0.15, qy + qh * 0.3, qw * 0.7, qh * 0.4, badge_txt,
                   size=18, bold=True, align="center", color="FFFFFF", shapes=grp.shapes, name=f"Badge {st['step']}")
             cover_spids.append(grp.shape_id)
@@ -303,20 +310,28 @@ def _reveal_slides(prs, blank, d: Dict[str, Any], P: Dict[str, Any], resolve: Ca
                        name=f"Cover {st['step']}")
             cover_spids.append(box.shape_id)
 
+    # Guarantee all 4 quadrants are masked so no partial leak remains when <4 reveal_steps exist
+    for cx, cy in ((0, 0), (1, 0), (0, 1), (1, 1)):
+        if (cx, cy) not in covered_cells:
+            qx, qy, qw, qh = X0 + cx * W0 / 2, Y0 + cy * H0 / 2, W0 / 2, H0 / 2
+            box = _box(s, qx, qy, qw, qh, "1E293B", "475569", "", size=24, name=f"CoverPad {cx}_{cy}")
+            cover_spids.append(box.shape_id)
+
     _add_reveal_exit_timing(s, cover_spids)
 
     has_scores = any(st.get("correct") is not None for st in steps)
     if has_scores:
         lines = "\n".join(
             f"{st['step']}.  +{st['correct']} / {MINUS}{abs(st['wrong'])}"
-            if st.get("wrong") else f"{st['step']}.  +{st.get('correct', 0)} / 0"
+            if isinstance(st.get("wrong"), (int, float)) and st.get("wrong") else f"{st['step']}.  +{st.get('correct', 0)} / 0"
             for st in steps
         )
         _text(s, 7.3, 1.7, 5.0, 3.0, "Points if answered after cover\n" + lines, size=18, color="334155")
     if P.get("timer_seconds"):
         _text(s, 7.3, 5.0, 5.0, 0.8, f"Timer: {P['timer_seconds']}s", size=16, bold=True, color="475569", name="Timer")
 
-    _answer_marker(prs, blank, bg, d.get("answer_layout"))
+    if d.get("show_answer_divider") is not False:
+        _answer_marker(prs, blank, bg, d.get("answer_layout"))
     sa = prs.slides.add_slide(blank)
     _backdrop(sa, bg)
     _text(sa, 1.0, 0.6, 11.3, 1.0, d["answer"], size=34, bold=True, color="0F172A", align="center", name="Title 1")
@@ -331,9 +346,10 @@ def _list_it_slides(prs, blank, d, P, resolve, blob, idx):
         for i, o in enumerate(P["options"][:9]):
             col, row = i % 3, i // 3
             x, y = 1.0 + col * 3.85, 2.2 + row * 1.4
-            text = o["text"]
+            is_dict = isinstance(o, dict)
+            text = o.get("text", "") if is_dict else str(o)
             if marks:
-                good = o.get("correct")
+                good = o.get("correct") if is_dict else None
                 prefix = "✓  " if good else ("✗  " if good is False else "")
                 _box(slide, x, y, 3.65, 1.2, "DCFCE7" if good else ("FEE2E2" if good is False else "F1F5F9"),
                      "16A34A" if good else ("DC2626" if good is False else "CBD5E1"), prefix + text, size=18, color="14532D" if good else ("7F1D1D" if good is False else "334155"),
@@ -348,7 +364,8 @@ def _list_it_slides(prs, blank, d, P, resolve, blob, idx):
         title += f"\nTeam {P['team']}"
     _text(s, 1.0, 0.55, 11.3, 1.5, title, size=26, bold=True, name="Title 1")
     grid(s, False)
-    _answer_marker(prs, blank, bg, d.get("answer_layout"))
+    if d.get("show_answer_divider") is not False:
+        _answer_marker(prs, blank, bg, d.get("answer_layout"))
     sa = prs.slides.add_slide(blank)
     _backdrop(sa, bg)
     _text(sa, 1.0, 0.55, 11.3, 1.5, "Correct answers are ticked", size=26, bold=True, color="0F172A", name="Title 1")
@@ -516,7 +533,8 @@ def _connect_slides(prs, blank, d, P, resolve, blob, idx):
         _set_run_font(r, face, _hint_font_pt(text, hb.w, hb.h), True, theme["hint_text"])
     _prepare_connect_title(s, f"{idx}. Connect", lay["title"], theme)
 
-    _answer_marker(prs, blank, bg, d.get("answer_layout"))
+    if d.get("show_answer_divider") is not False:
+        _answer_marker(prs, blank, bg, d.get("answer_layout"))
     sa = prs.slides.add_slide(blank)
     _backdrop(sa, bg)
     _text(sa, 1.0, 2.6, 11.3, 2.0, d["answer"], size=40, bold=True, color="0F172A", align="center", name="Title 1")
@@ -533,13 +551,17 @@ def _connect_grid(prs, blank, d, P, blob, idx, paths):
     if clues:
         _text(s, 1.0, 1.4, 11.3, 0.8, SEPARATOR.join(clues), size=22, color="334155", name="QSHALA Hint")
     n = len(paths)
-    cols = 3 if n > 4 else 2 if n > 1 else 1
-    rows = max(1, -(-n // cols))
-    cw, ch = 3.6, min(1.65, 4.0 / rows)
-    for i, path in enumerate(paths):
-        col, row = i % cols, i // cols
-        _picture(s, path, 1.1 + col * (cw + 0.3), 2.3 + row * (ch + 0.15), cw, ch, name=f"Picture {i + 1}")
-    _answer_marker(prs, blank, bg, d.get("answer_layout"))
+    if n == 0:
+        _text(s, 1.0, 2.8, 11.3, 1.2, "Connect images unavailable for export — refer to source slide.", size=20, color="64748B", align="center")
+    else:
+        cols = 3 if n > 4 else 2 if n > 1 else 1
+        rows = max(1, -(-n // cols))
+        cw, ch = 3.6, min(1.65, 4.0 / rows)
+        for i, path in enumerate(paths):
+            col, row = i % cols, i // cols
+            _picture(s, path, 1.1 + col * (cw + 0.3), 2.3 + row * (ch + 0.15), cw, ch, name=f"Picture {i + 1}")
+    if d.get("show_answer_divider") is not False:
+        _answer_marker(prs, blank, bg, d.get("answer_layout"))
     sa = prs.slides.add_slide(blank)
     _backdrop(sa, bg)
     _text(sa, 1.0, 2.6, 11.3, 2.0, d["answer"], size=40, bold=True, color="0F172A", align="center", name="Title 1")
@@ -561,7 +583,8 @@ def _stepped_slides(prs, blank, d, P, resolve, blob, idx):
         imgs = c.get("images") or []
         for j, u in enumerate(imgs[:3]):
             _picture(s, resolve(u), 8.2, 1.7 + j * 1.5, 4.2, 1.4, name=f"Picture {j + 1}")
-    _answer_marker(prs, blank, bg, d.get("answer_layout"))
+    if d.get("show_answer_divider") is not False:
+        _answer_marker(prs, blank, bg, d.get("answer_layout"))
     sa = prs.slides.add_slide(blank)
     _backdrop(sa, bg)
     _text(sa, 1.0, 2.6, 11.3, 2.0, d["answer"], size=40, bold=True, color="0F172A", align="center", name="Title 1")
@@ -571,32 +594,38 @@ def _stepped_slides(prs, blank, d, P, resolve, blob, idx):
 def _arrange_slides(prs, blank, d, P, resolve, blob, idx):
     from pptx.util import Inches, Pt
     bg = d.get("question_bg")
-    items = sorted(P["items"], key=lambda i: i["label"])
+    items = sorted(P["items"], key=lambda it: it.get("label", 0))
+    multi_row = len(items) > 4
 
     def draw(slide, with_values: bool):
-        for i, it in enumerate(items):
-            col = i % 4
-            x, y = 0.9 + col * 3.0, 2.0
+        for i, it in enumerate(items[:8]):
+            col, row = i % 4, i // 4
+            x = 0.9 + col * 3.0
+            y = (1.85 + row * 2.55) if multi_row else 2.0
+            pic_h = 1.4 if multi_row else 3.0
+            label_val = it.get("label", i + 1)
+            text_val = it.get("text", "")
             g = slide.shapes.add_group_shape()
-            g.name = f"Item {it['label']}"
+            g.name = f"Item {label_val}"
             lab = g.shapes.add_textbox(Inches(x), Inches(y), Inches(0.7), Inches(0.7))
-            lab.text_frame.text = str(it["label"])
-            lab.text_frame.paragraphs[0].font.size = Pt(28)
+            lab.text_frame.text = str(label_val)
+            lab.text_frame.paragraphs[0].font.size = Pt(24 if multi_row else 28)
             lab.text_frame.paragraphs[0].font.bold = True
             lab.name = "Label"
             nm = g.shapes.add_textbox(Inches(x + 0.8), Inches(y), Inches(2.2), Inches(0.9))
             nm.text_frame.word_wrap = True
-            nm.text_frame.text = it["text"] + (("\n" + it["value"]) if (with_values and it.get("value")) else "")
-            nm.text_frame.paragraphs[0].font.size = Pt(18)
+            nm.text_frame.text = text_val + (("\n" + str(it["value"])) if (with_values and it.get("value")) else "")
+            nm.text_frame.paragraphs[0].font.size = Pt(16 if multi_row else 18)
             nm.text_frame.paragraphs[0].font.bold = True
             nm.name = "Name"
-            _picture(slide, resolve(it.get("image")), x, y + 1.1, 2.8, 3.0, shapes=g.shapes, name="Picture")
+            _picture(slide, resolve(it.get("image")), x, y + (0.95 if multi_row else 1.1), 2.8, pic_h, shapes=g.shapes, name="Picture")
 
     s = prs.slides.add_slide(blank)
     _backdrop(s, bg)
     _text(s, 1.0, 0.55, 11.3, 1.3, P.get("prompt") or d["question_text"], size=26, bold=True, name="Title 1")
     draw(s, False)
-    _answer_marker(prs, blank, bg, d.get("answer_layout"))
+    if d.get("show_answer_divider") is not False:
+        _answer_marker(prs, blank, bg, d.get("answer_layout"))
     sa = prs.slides.add_slide(blank)
     _backdrop(sa, bg)
     order = P.get("correct_order") or []
@@ -612,8 +641,17 @@ def _mcq_slides(prs, blank, d, P, resolve, blob, idx):
     _backdrop(s, bg)
     _text(s, 1.0, 0.55, 11.3, 0.8, f"{idx}.*" if P.get("star") else f"{idx}.", size=26, bold=True, color="64748B", name="Title 1")
     _text(s, 1.0, 1.4, 11.3, 2.3, P.get("prompt") or d["question_text"], size=26, bold=True)
-    _text(s, 1.1, 3.8, 9.3, 2.5, "\n".join(o["text"] for o in P["options"]), size=24, color="334155")
-    _answer_marker(prs, blank, bg, d.get("answer_layout"))
+    opt_lines = []
+    for i, o in enumerate(P["options"]):
+        if isinstance(o, dict):
+            ltr = (o.get("letter") or chr(65 + i)).strip()
+            txt = (o.get("text") or "").strip()
+            opt_lines.append(f"{ltr}) {txt}" if ltr and not txt.upper().startswith(f"{ltr.upper()})") else txt)
+        else:
+            opt_lines.append(str(o))
+    _text(s, 1.1, 3.8, 9.3, 2.5, "\n".join(opt_lines), size=24, color="334155")
+    if d.get("show_answer_divider") is not False:
+        _answer_marker(prs, blank, bg, d.get("answer_layout"))
     sa = prs.slides.add_slide(blank)
     _backdrop(sa, bg)
     _text(sa, 1.0, 2.6, 11.3, 2.0, d["answer"], size=40, bold=True, color="0F172A", align="center", name="Title 1")
@@ -656,7 +694,8 @@ def add_format_question(prs, blank_layout, *, payload: Dict[str, Any], question_
         return False
     blob, _urls = build_blob(fmt, payload, question_text, answer, explanation, options, meta)
     before = len(prs.slides)
-    d = {"question_text": question_text, "answer": answer, "question_bg": question_bg, "answer_layout": answer_layout, "theme": theme}
+    d = {"question_text": question_text, "answer": answer, "question_bg": question_bg, "answer_layout": answer_layout,
+         "theme": theme, "show_answer_divider": (meta or {}).get("show_answer_divider", True)}
     try:
         _BUILDERS[fmt](prs, blank_layout, d, payload, resolve, blob, idx)
     except Exception as e:                                     # leave the deck as it was; the caller falls back

@@ -631,9 +631,7 @@ ${err.message}` : ''),
               {!isAnswerSlide ? (
                 /* Question Slide Content */
                 (() => {
-                  const qImgs = (currentQuestion.question_images && currentQuestion.question_images.length > 0)
-                    ? currentQuestion.question_images
-                    : (currentQuestion.image_refs || []);
+                  const qImgs = currentQuestion.question_images || [];
                   const hasImgs = qImgs.length > 0;
 
                   return (
@@ -684,9 +682,7 @@ ${err.message}` : ''),
                 (() => {
                   const ansImgs = (currentQuestion.answer_images && currentQuestion.answer_images.length > 0)
                     ? currentQuestion.answer_images
-                    : ((currentQuestion.question_images && currentQuestion.question_images.length > 0)
-                      ? currentQuestion.question_images
-                      : (currentQuestion.image_refs || []));
+                    : (currentQuestion.question_images || []);
                   const hasImgs = ansImgs.length > 0;
 
                   return (
