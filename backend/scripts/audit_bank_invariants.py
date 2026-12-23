@@ -142,7 +142,8 @@ def run_audit(db: Any) -> Dict[str, Any]:
             "question_format": fmt, "format_payload": p, "options": q.options,
             "topic": q.topic, "subtopic": q.subtopic,
             "question_images": q.question_images, "answer_images": q.answer_images,
-            "image_refs": q.image_refs, "question_audio": q.question_audio,
+            "image_refs": q.image_refs, "visual_clues": getattr(q, "visual_clues", None),
+            "question_audio": q.question_audio,
             "question_videos": q.question_videos, "source_slide_range": q.source_slide_range,
         }
         anoms = detect_anomalies(row_d, has_embedding=(q.id in has_emb_ids))
