@@ -78,7 +78,7 @@ def _lines(text: str) -> List[str]:
 
 def _text_shapes(slide: Dict[str, Any]) -> List[Dict[str, Any]]:
     return [s for s in slide.get("shapes") or []
-            if s.get("type") == "TEXT_BOX" and (s.get("text") or "").strip() and not is_timer_shape(s)]
+            if s.get("type") in ("TEXT_BOX", "TABLE") and (s.get("text") or "").strip() and not is_timer_shape(s)]
 
 
 def _reading_order(shapes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

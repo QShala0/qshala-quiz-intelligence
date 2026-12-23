@@ -100,8 +100,9 @@ class Selection(BaseModel):
 
 
 _COLLATERAL_NAME_RE = re.compile(
-    r"(?:\b-\s*copy\b|\btraining\b|\bonboarding\b|\bptm\b|\borientation\b|\bhandouts?\b"
-    r"|\bcollaterals?\b|\btracker\b|\bschedule\b|\bquality\s+report\b)",
+    r"(?:^\s*copy\s+of\b|\(\s*\d+\s*\)\s*(?=\.[a-z0-9]+$|$)|\b-\s*copy\b|\btraining\b|\bonboarding\b"
+    r"|\bptm\b|\borientation\b|\bhandouts?\b|\breference\s+material\b"
+    r"|\bcollaterals?\b|\btracker\b|\bschedule\b|\bquality\s+report\b|\bbrochure\b|\bsyllabus\b)",
     re.IGNORECASE,
 )
 

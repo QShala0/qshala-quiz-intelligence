@@ -22,8 +22,10 @@ NS = {
     "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    "p14": "http://schemas.microsoft.com/office/powerpoint/2010/main",
 }
 _R_LINK = "{%s}link" % NS["r"]
+_R_EMBED = "{%s}embed" % NS["r"]
 
 def _xp(el, expr):
     """XPath with the p/a/r prefixes on any element (python-pptx's own xpath() only exists on its element classes)."""
@@ -71,22 +73,54 @@ def absolute_centre(shape: Dict[str, Any]) -> Tuple[float, float]:
     return x + w / 2.0, y + h / 2.0
 
 
+_AUDIO_SUFFIXES = (".mp3", ".wav", ".m4a", ".aac", ".wma", ".ogg", ".flac")
+
+
+def _resolve_media_ref(slide, shape) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    """Return (internal_zip_name, kind, external_url) of the media a picture/media shape points at."""
+    el = shape._element
+    try:
+        rels = slide.part.rels
+        for tag, kind in (("videoFile", "video"), ("audioFile", "audio")):
+            for node in el.iter("{%s}%s" % (NS["a"], tag)):
+                rid = node.get(_R_LINK) or node.get(_R_EMBED)
+                if not rid or rid not in rels:
+                    continue
+                rel = rels[rid]
+                if rel.is_external:
+                    ref = str(getattr(rel, "target_ref", "") or "").strip()
+                    if ref.lower().startswith(("http://", "https://")):
+                        return None, kind, ref
+                    continue
+                return str(slide.part.related_part(rid).partname).lstrip("/"), kind, None
+
+        for node in el.iter("{%s}media" % NS["p14"]):
+            rid = node.get(_R_EMBED) or node.get(_R_LINK)
+            if not rid or rid not in rels:
+                continue
+            rel = rels[rid]
+            if rel.is_external:
+                ref = str(getattr(rel, "target_ref", "") or "").strip()
+                if ref.lower().startswith(("http://", "https://")):
+                    return None, "video", ref
+                continue
+            partname = str(slide.part.related_part(rid).partname).lstrip("/")
+            kind = "audio" if partname.lower().endswith(_AUDIO_SUFFIXES) else "video"
+            return partname, kind, None
+
+        rid = getattr(el, "blip_rId", None)
+        if rid:
+            return str(slide.part.related_part(rid).partname).lstrip("/"), "image", None
+    except Exception as e:           # a dangling relationship must never stop parsing
+        logger.debug("media ref unreadable for shape %s: %s", getattr(shape, "name", "?"), e)
+    return None, None, None
+
+
 def _media_ref(slide, shape) -> Tuple[Optional[str], Optional[str]]:
     """(zip_name, kind) of the media a picture/media shape points at: the video/audio file if there is one,
     otherwise the picture itself. (None, None) for shapes with no embedded media."""
-    el = shape._element
-    try:
-        for tag, kind in (("videoFile", "video"), ("audioFile", "audio")):
-            for node in el.iter("{%s}%s" % (NS["a"], tag)):
-                rid = node.get(_R_LINK)
-                if rid and not slide.part.rels[rid].is_external:
-                    return str(slide.part.related_part(rid).partname).lstrip("/"), kind
-        rid = getattr(el, "blip_rId", None)
-        if rid:
-            return str(slide.part.related_part(rid).partname).lstrip("/"), "image"
-    except Exception as e:           # a dangling relationship must never stop parsing
-        logger.debug("media ref unreadable for shape %s: %s", getattr(shape, "name", "?"), e)
-    return None, None
+    zip_name, kind, _ext = _resolve_media_ref(slide, shape)
+    return zip_name, kind
 
 
 def read_animations(slide, id_to_name: Dict[int, str]) -> List[Dict[str, Any]]:
@@ -173,10 +207,12 @@ def _walk(slide, shapes, groups: List[Dict], path: List[str], out: List[Dict[str
                 logger.debug("group %s not walkable: %s", s.name, e)
             continue
         if s._element.tag.endswith("}pic"):
-            zip_name, kind = _media_ref(slide, s)
-            rec["type"] = "MEDIA" if kind in ("video", "audio") else "PICTURE"
+            zip_name, kind, ext_url = _resolve_media_ref(slide, s)
+            rec["type"] = "MEDIA" if (kind in ("video", "audio") or ext_url) else "PICTURE"
             rec["media_kind"] = kind
             rec["zip_name"] = zip_name
+            if ext_url:
+                rec["external_url"] = ext_url
             if zip_name and md5_fn is not None:
                 rec["media_md5"] = md5_fn(zip_name)
         elif getattr(s, "has_text_frame", False) and s.has_text_frame:

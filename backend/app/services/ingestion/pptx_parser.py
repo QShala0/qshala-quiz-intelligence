@@ -28,6 +28,11 @@ _PIL_FORMAT_EXT = {"BMP": "bmp", "GIF": "gif", "JPEG": "jpg", "PNG": "png", "TIF
 
 # PowerPoint's generic "video camera" poster icon -- never a quiz picture.
 _VIDEO_ICON_MD5 = "c050197d0f5c8b511e976e3975d4d36f"
+# Known PowerPoint media/speaker poster frame MD5s -- decorative placeholders, never quiz images.
+_POSTER_MD5S = {"6c238a7c740d7aa1b6550a60f1bccd86"}
+_LEGACY_CONVERT_IMAGE_EXTS = {".tif", ".tiff", ".wmf", ".bmp"}
+_TRACKING_PARAM_RE = re.compile(r"[?&](?:utm_[^&\s]+|fbclid=[^&\s]+).*$", re.IGNORECASE)
+_INLINE_TRACKING_RE = re.compile(r"(?:&utm_[^/\s]+|\?fbclid=[^/\s]+)", re.IGNORECASE)
 # The icon is tiny; only files up to this size are hashed to look for it (bigger files can't be it).
 _ICON_CHECK_MAX_BYTES = 512 * 1024
 # Media identity (shape.media_md5) is a real MD5 up to this size; bigger entries use size + CRC instead.
@@ -113,6 +118,7 @@ class PPTXParser:
         self._used_filenames: Set[str] = set()
         self._header_cache: Dict[str, Optional[Tuple[str, Tuple[int, int]]]] = {}
         self._icon_cache: Dict[str, bool] = {}
+        self._blank_cache: Dict[str, bool] = {}
         self._md5_cache: Dict[str, Optional[str]] = {}
         self._overlay_cache: Dict[str, str] = {}
         self._tmp_dir: Optional[Path] = None             # staging area when write_to_disk=False but R2 is on
@@ -194,17 +200,52 @@ class PPTXParser:
             logger.debug("poster images unreadable: %s", e)
         return out
 
-    def _is_video_icon(self, zip_name: str, size: int) -> bool:
+    def _is_video_icon(self, zip_name: str, size: Optional[int] = None) -> bool:
+        if size is None:
+            info = self._entry_info(zip_name)
+            if info is None:
+                return False
+            size = info.file_size
         if size > _ICON_CHECK_MAX_BYTES:
             return False
-        cached = self._icon_cache.get(zip_name)
+        icon_cache = self.__dict__.setdefault("_icon_cache", {})
+        cached = icon_cache.get(zip_name)
         if cached is None:
             try:
-                cached = hashlib.md5(self._read_zip(zip_name)).hexdigest() == _VIDEO_ICON_MD5
+                digest = hashlib.md5(self._read_zip(zip_name)).hexdigest()
+                cached = digest == _VIDEO_ICON_MD5 or digest in _POSTER_MD5S
             except Exception:
                 cached = False
-            self._icon_cache[zip_name] = cached
+            icon_cache[zip_name] = cached
         return cached
+
+    def _is_blank_solid_image(self, zip_name: str) -> bool:
+        """True if an embedded image is a flat uniform/transparent rectangle (e.g. blank RGBA spacer)."""
+        blank_cache = self.__dict__.setdefault("_blank_cache", {})
+        if zip_name in blank_cache:
+            return blank_cache[zip_name]
+        is_blank = False
+        info = self._entry_info(zip_name)
+        ext = Path(zip_name).suffix.lower()
+        if info is not None and info.file_size <= 2 * 1024 * 1024 and ext in IMAGE_EXTS:
+            try:
+                from PIL import Image
+                with self._zip_lock:
+                    with self._get_zip().open(zip_name) as fh:
+                        with Image.open(fh) as im:
+                            im.seek(0)
+                            extrema = im.convert("RGBA").getextrema()
+                            is_blank = all(lo == hi for lo, hi in extrema)
+            except Exception:
+                is_blank = False
+        blank_cache[zip_name] = is_blank
+        return is_blank
+
+    @staticmethod
+    def _sanitize_media_filename(wanted: str) -> str:
+        name = _TRACKING_PARAM_RE.sub("", wanted or "").strip()
+        name = _INLINE_TRACKING_RE.sub("", name).strip()
+        return name or "media.bin"
 
     # ------------------------------------------------------------------ storing media
 
@@ -239,7 +280,13 @@ class PPTXParser:
             self._stats["reused"] += 1
             return existing
 
-        filename = self._unique_filename(wanted_filename)
+        clean_wanted = self._sanitize_media_filename(wanted_filename)
+        src_ext = Path(clean_wanted).suffix.lower()
+        convert_to_png = src_ext in _LEGACY_CONVERT_IMAGE_EXTS
+        if convert_to_png:
+            clean_wanted = str(Path(clean_wanted).with_suffix(".png"))
+
+        filename = self._unique_filename(clean_wanted)
         servable_url = f"/static/slides/{self.document_id}/media/{filename}"
         local_path: Optional[Path] = self.output_media_dir / filename if self.write_to_disk else None
 
@@ -258,6 +305,14 @@ class PPTXParser:
 
         if stage_path is not None:
             self._stream_entry_to(zip_name, stage_path)
+            if convert_to_png:
+                try:
+                    from PIL import Image
+                    with Image.open(stage_path) as im:
+                        im.seek(0)
+                        im.convert("RGBA" if im.mode in ("RGBA", "LA", "P") else "RGB").save(stage_path, format="PNG")
+                except Exception as conv_err:
+                    logger.debug("Could not convert %s to PNG (%s); keeping raw bytes", filename, conv_err)
             if self.write_to_disk and self.frontend_media_dir.exists():
                 try:
                     f_dest = self.frontend_media_dir / filename
@@ -456,8 +511,13 @@ class PPTXParser:
         furniture = {k for k, v in use_count.items() if len(v) >= 3}
         for sd in slides_data:
             for sh in sd.get("shapes", []):
+                if sh.get("media_url"):
+                    continue
+                if sh.get("external_url"):
+                    sh["media_url"] = sh["external_url"]
+                    continue
                 zip_name = sh.get("zip_name")
-                if not zip_name or sh.get("media_url"):
+                if not zip_name:
                     continue
                 if (sh.get("media_md5") in furniture and not (sh.get("name") or "").startswith("QSHALA ")) or (sh.get("name") or "").strip().lower().startswith("timer"):
                     continue
@@ -467,10 +527,12 @@ class PPTXParser:
                 dims = self._image_header(zip_name)
                 if dims and dims[1] and (dims[1][0] < 80 or dims[1][1] < 80) and not (sh.get("name") or "").startswith("QSHALA "):
                     continue
-                if any(tok in Path(zip_name).name.lower() for tok in ("play_icon", "play-button", "video_icon", "video-icon")):
-                    continue
                 info = self._entry_info(zip_name)
                 if info is None or info.file_size < 2048:        # spacer / bullet artefacts
+                    continue
+                if any(tok in Path(zip_name).name.lower() for tok in ("play_icon", "play-button", "video_icon", "video-icon")):
+                    continue
+                if self._is_video_icon(zip_name, info.file_size) or self._is_blank_solid_image(zip_name):
                     continue
                 try:
                     _name, url, _path = self._store_media(zip_name, Path(zip_name).name)
