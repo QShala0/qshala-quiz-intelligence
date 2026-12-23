@@ -372,8 +372,13 @@ class IngestionPipeline:
                 # freeze the event loop so a Cancel request couldn't even be received.
                 raw_slides = await asyncio.to_thread(parser.parse)
             elif file_ext == ".pdf":
+                from backend.app.services.ingestion.pdf_parser import is_non_quiz_pdf
                 parser = PDFParser(doc.storage_path, doc.id)
                 raw_slides = await asyncio.to_thread(parser.parse)
+                pdf_reject = is_non_quiz_pdf(raw_slides, doc.filename or "")
+                if pdf_reject:
+                    logger.warning("[PREFLIGHT] Rejected non-quiz PDF doc=%s (%s): %s", doc.id, doc.filename, pdf_reject)
+                    raise ValueError(f"Preflight rejected non-quiz PDF ({pdf_reject})")
             else:
                 raise ValueError(f"Unsupported file format: {file_ext}")
 

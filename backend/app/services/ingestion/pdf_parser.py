@@ -1,8 +1,11 @@
 import asyncio
 import hashlib
+import io
 import logging
+import mimetypes
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -10,11 +13,18 @@ from backend.app.config import settings
 
 logger = logging.getLogger(__name__)
 
+_LEGACY_CONVERT_IMAGE_EXTS = {".tif", ".tiff", ".wmf", ".bmp"}
+_NON_QUIZ_PDF_NAME_RE = re.compile(
+    r"(?:\(\s*\d+\s*\)|^copy\s+of\b|\breference\s+material\b|\bhandouts?\b|\bworkbook\b"
+    r"|\bbrochure\b|\bannual\s+report\b|\bsyllabus\b|\bmanual\b|\bguide\b)",
+    re.IGNORECASE,
+)
+
 
 def is_garbled_or_krutidev(text: str) -> bool:
     """Detect KrutiDev / CID-garbled PDF text where ASCII symbols & digits replace real words."""
     s = (text or "").strip()
-    if len(s) < 20:
+    if len(s) < 8:
         return False
     tokens = s.split()
     if not tokens:
@@ -28,9 +38,26 @@ def is_garbled_or_krutidev(text: str) -> bool:
         return True
     # Excessively high non-alphanumeric symbol density outside normal punctuation
     weird_chars = sum(1 for ch in s if ch in "~`^\\{}|<>")
-    if weird_chars >= 5 and (weird_chars / len(s)) >= 0.04:
+    if weird_chars >= 3 and (weird_chars / len(s)) >= 0.04:
         return True
     return False
+
+
+def is_non_quiz_pdf(slides_data: List[Dict[str, Any]], filename: str = "") -> Optional[str]:
+    """Return reason string when a PDF looks like non-quiz reference/collateral/copy material."""
+    stem = Path(filename or "").stem.strip()
+    m = _NON_QUIZ_PDF_NAME_RE.search(stem)
+    if m and not re.search(r"\b(?:quiz|prelims?|finals?|questions?|round)\b", stem, re.IGNORECASE):
+        return f"filename_collateral:{m.group(0).strip()}"
+    if not slides_data:
+        return "empty_pdf"
+    joined = "\n".join((s.get("extracted_text") or "") for s in slides_data)
+    q_signals = len(re.findall(r"(?:\?|\b(?:answer|ans|question|q\s*\d+)\b)", joined, re.IGNORECASE))
+    if q_signals == 0 and len(slides_data) >= 3:
+        avg_chars = len(joined) / max(len(slides_data), 1)
+        if avg_chars > 600 or re.search(r"\b(?:table\s+of\s+contents|learning\s+objectives|course\s+outline)\b", joined, re.IGNORECASE):
+            return "prose_or_reference_without_quiz_signals"
+    return None
 
 
 class PDFParser:
@@ -46,11 +73,27 @@ class PDFParser:
     def _store_image_bytes(self, img_bytes: bytes, page_idx: int, img_idx: int, ext: str = ".png") -> Optional[str]:
         if not img_bytes or len(img_bytes) < 1024:
             return None
+        clean_ext = ("." + (ext or "png").split("?")[0].split("&")[0].lstrip(".")).lower()
+        if clean_ext == ".":
+            clean_ext = ".png"
+        if clean_ext in _LEGACY_CONVERT_IMAGE_EXTS:
+            try:
+                from PIL import Image
+                with Image.open(io.BytesIO(img_bytes)) as im:
+                    im.seek(0)
+                    out = io.BytesIO()
+                    im.convert("RGBA" if im.mode in ("RGBA", "LA", "P") else "RGB").save(out, format="PNG")
+                    img_bytes = out.getvalue()
+                    clean_ext = ".png"
+            except Exception as conv_err:
+                logger.debug("PDF image PNG conversion failed on p%d_%d (%s)", page_idx, img_idx, conv_err)
+
         digest = hashlib.md5(img_bytes).hexdigest()
         if digest in self._seen_hashes:
             return self._seen_hashes[digest]
 
-        filename = f"pdf_p{page_idx}_img{img_idx}{ext}"
+        filename = f"pdf_p{page_idx}_img{img_idx}{clean_ext}"
+        content_type = mimetypes.guess_type(filename)[0] or "image/png"
         rel_url = f"/static/slides/{self.document_id}/media/{filename}"
         local_path: Optional[Path] = None
         if self.write_to_disk:
@@ -63,13 +106,23 @@ class PDFParser:
             r2 = get_media_storage()
             if r2 is not None:
                 key = f"slides/{self.document_id}/media/{filename}"
-                r2.upload_bytes(key, img_bytes, content_type="image/png")
+                r2.upload_bytes(key, img_bytes, content_type=content_type)
                 rel_url = r2.public_url(key)
         except Exception as e:
             logger.debug("PDF R2 upload fallback to local URL for %s: %s", filename, e)
 
         self._seen_hashes[digest] = rel_url
         return rel_url
+
+    @staticmethod
+    def _run_coro_sync(coro) -> Any:
+        """Run an async coroutine safely whether or not an event loop is already running."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(coro)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(asyncio.run, coro).result()
 
     def _ocr_page_with_vision(self, page_idx: int) -> str:
         """Render one PDF page via pypdfium2 and OCR with Gemini Vision when enabled."""
@@ -78,7 +131,6 @@ class PDFParser:
         if not getattr(settings, "GEMINI_API_KEY", None):
             return ""
         try:
-            import io
             import pypdfium2 as pdfium
             from backend.app.services.ai.gemini_provider import GeminiLLMProvider
 
@@ -93,7 +145,7 @@ class PDFParser:
             buf = io.BytesIO()
             pil_img.save(buf, format="PNG")
             provider = GeminiLLMProvider()
-            return asyncio.run(provider.describe_image(buf.getvalue(), mime_type="image/png")) or ""
+            return self._run_coro_sync(provider.describe_image(buf.getvalue(), mime_type="image/png")) or ""
         except Exception as e:
             logger.warning("PDF OCR fallback failed on page %d (%s): %s", page_idx, self.document_id, e)
             return ""

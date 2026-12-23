@@ -56,6 +56,7 @@ class QuestionExtractor:
             from backend.app.services.ingestion.slide_roles import analyze_deck
             from backend.app.services.ingestion.format_extractors import extract_deck
             analysis = analyze_deck(slides)
+            self._last_analysis = analysis
             if len(analysis.units) < self.MIN_STRUCTURED_UNITS:
                 return None
             questions = extract_deck(slides, analysis, self)
@@ -422,11 +423,83 @@ class QuestionExtractor:
             lines.append(s)
         return "\n".join(lines).strip()
 
+    def _recover_unclaimed_slides(
+        self,
+        slides: List[Dict[str, Any]],
+        structured: List[Dict[str, Any]],
+        doc_title: str,
+        doc_year: Optional[int],
+    ) -> List[Dict[str, Any]]:
+        """Recover Q/A pairs from unclaimed CONTENT slices in mixed decks missing ANSWER dividers.
+        Always routes recovered rows into Format & Answer Review (never straight to trusted)."""
+        analysis = getattr(self, "_last_analysis", None)
+        if analysis is None or not slides:
+            return structured
+
+        from backend.app.services.ingestion.slide_roles import CONTENT
+        claimed_nos: set[int] = set()
+        for u in getattr(analysis, "units", []) or []:
+            claimed_nos.update(int(n) for n in (u.content_slides or []))
+            claimed_nos.update(int(n) for n in (u.extra_answer_slides or []))
+            if u.marker_slide is not None:
+                claimed_nos.add(int(u.marker_slide))
+            if u.answer_slide is not None:
+                claimed_nos.add(int(u.answer_slide))
+        for sk in getattr(self, "skipped_media_slides", None) or []:
+            if isinstance(sk, dict) and sk.get("slide_number") is not None:
+                claimed_nos.add(int(sk["slide_number"]))
+
+        roles = getattr(analysis, "roles", {}) or {}
+        existing_slide_ids = {q.get("slide_id") for q in structured if q.get("slide_id")}
+
+        # Group contiguous unclaimed CONTENT slides; any claimed/non-CONTENT slide breaks the slice.
+        unclaimed_runs: List[List[Dict[str, Any]]] = []
+        cur: List[Dict[str, Any]] = []
+        for s in sorted((x for x in slides if x.get("slide_number") is not None), key=lambda x: int(x["slide_number"])):
+            sn = int(s["slide_number"])
+            r_obj = roles.get(sn)
+            is_unclaimed_content = (sn not in claimed_nos) and (r_obj is None or r_obj.role == CONTENT)
+            if is_unclaimed_content:
+                cur.append(s)
+            else:
+                if cur:
+                    unclaimed_runs.append(cur)
+                    cur = []
+        if cur:
+            unclaimed_runs.append(cur)
+
+        recovered: List[Dict[str, Any]] = []
+        for sl_run in unclaimed_runs:
+            has_q_cue = any(
+                (sl.get("slide_type") == "QUESTION")
+                or ("?" in (sl.get("extracted_text") or ""))
+                for sl in sl_run
+            )
+            if not has_q_cue:
+                continue
+            cand_qs = self.extract_from_slides(sl_run, doc_title, doc_year, use_structured=False)
+            for cq in cand_qs:
+                sid = cq.get("slide_id")
+                if sid and sid in existing_slide_ids:
+                    continue
+                if sid:
+                    existing_slide_ids.add(sid)
+                cq["format_needs_review"] = True
+                anomalies = list(cq.get("anomalies_json") or [])
+                if "UNCLAIMED_SLIDE_FALLBACK" not in anomalies:
+                    anomalies.append("UNCLAIMED_SLIDE_FALLBACK")
+                cq["anomalies_json"] = anomalies
+                cq.setdefault("review_reason", "Recovered from unclaimed slides without ANSWER marker; verify pairing")
+                recovered.append(cq)
+
+        return structured + recovered
+
     def extract_from_slides(self, slides: List[Dict[str, Any]], doc_title: str, doc_year: Optional[int], use_structured: bool = True) -> List[Dict[str, Any]]:
         if use_structured:
+            self._last_analysis = None
             structured = self._extract_structured(slides, doc_year)
             if structured is not None:
-                return structured
+                return self._recover_unclaimed_slides(slides, structured, doc_title, doc_year)
         extracted_questions = []
         i = 0
         n = len(slides)

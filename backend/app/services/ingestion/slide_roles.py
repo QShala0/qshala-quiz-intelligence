@@ -532,7 +532,7 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
                 j -= 1
             run.reverse()
             trimmed_merged = False
-            if len(run) >= 5:
+            if len(run) >= 2:
                 is_clue_series = any(_CLUE_LABEL_RE.search(by_no[nums[k]].get("extracted_text") or "") for k in run)
                 distinct_qs = sum(
                     1 for k in run

@@ -212,6 +212,7 @@ async def upload_document(
     year: Optional[int] = Form(None),
     batch_id: Optional[str] = Form(None),
     client_item_id: Optional[str] = Form(None),
+    allow_collateral: bool = Form(False),
     db: Session = Depends(get_db),
     current_user: Optional[AuthUser] = Depends(get_current_user_optional),
 ):
@@ -224,6 +225,19 @@ async def upload_document(
             status_code=400,
             detail=f"Unsupported file format '{ext}'. Only PDF and PowerPoint (PPT, PPTX) files are supported."
         )
+
+    if not allow_collateral:
+        from backend.app.services.sharepoint.importer import is_collateral_filename
+        coll_reason = is_collateral_filename(file.filename or "")
+        if coll_reason:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "collateral_deck",
+                    "reason": coll_reason,
+                    "detail": f"Blocked probable non-quiz/copy deck '{file.filename}' ({coll_reason}).",
+                },
+            )
 
     existing = find_deck_by_name(db, file.filename)
     if existing:
@@ -662,6 +676,7 @@ async def upload_document_chunk(
     year: Optional[int] = Form(None),
     batch_id: Optional[str] = Form(None),
     client_item_id: Optional[str] = Form(None),
+    allow_collateral: bool = Form(False),
     db: Session = Depends(get_db),
     current_user: Optional[AuthUser] = Depends(get_current_user_optional),
 ):
@@ -689,8 +704,20 @@ async def upload_document_chunk(
             detail=f"Unsupported file format '{ext}'. Only PDF and PowerPoint (PPT, PPTX) files are supported."
         )
 
-    # Check duplicate on initial chunk (chunk_index == 0)
+    # Check duplicate & collateral on initial chunk (chunk_index == 0)
     if chunk_index == 0:
+        if not allow_collateral:
+            from backend.app.services.sharepoint.importer import is_collateral_filename
+            coll_reason = is_collateral_filename(filename or "")
+            if coll_reason:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "collateral_deck",
+                        "reason": coll_reason,
+                        "detail": f"Blocked probable non-quiz/copy deck '{filename}' ({coll_reason}).",
+                    },
+                )
         existing = find_deck_by_name(db, filename)
         if existing:
             raise HTTPException(
