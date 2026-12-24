@@ -367,6 +367,24 @@ def _route(rules: qshala_rules.RuleSignals, llm: Dict[str, Any], *,
 
 # ---------------------------------------------------------------------- v6 helpers
 
+def drop_round_subtopics(paths: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], bool]:
+    """Remove topic paths whose subtopic is a round or format name ("Kahoot/Rapid Fire", "List 'em down").
+
+    The trust gate (review_queue._UNTRUSTED_SUBTOPICS) never trusts such a subtopic, so the next real path is used.
+    Returns (paths, round_only); when every path is a round label the paths are kept and round_only is True, so the
+    caller routes the row to review instead of losing the topic.
+    """
+    from backend.app.services.review_queue import _UNTRUSTED_SUBTOPICS
+
+    def is_round(label: Any) -> bool:
+        low = label.strip().lower() if isinstance(label, str) else ""
+        return bool(low) and low in _UNTRUSTED_SUBTOPICS
+
+    if paths and all(is_round(p.get("l2")) for p in paths):
+        return paths, True
+    return [p for p in paths if not is_round(p.get("l2"))], False
+
+
 def _v6_paths(llm_out: Dict[str, Any]) -> List[Dict[str, Any]]:
     import difflib
     tax = _load_taxonomy()
@@ -528,13 +546,15 @@ class QshalaTagger:
     def _finish_v6(self, db: Session, *, question_id: str, rules: qshala_rules.RuleSignals,
                    llm_out: Dict[str, Any], usage: Dict[str, int], latency_ms: int, actor: str,
                    commit: bool, existing: Optional[QshalaTag], question: Optional[Any]) -> QshalaTag:
-        paths = _v6_paths(llm_out)
+        paths, round_only = drop_round_subtopics(_v6_paths(llm_out))
         first = paths[0] if paths else {}
         routed = {"fit": llm_out.get("fit", "weak"), "india_international": llm_out.get("india_international"),
                   "subtopic_l2": first.get("l2")}
         status, confidence, reason = _route(rules, routed)
         if not paths:
             status, confidence, reason = "draft", 0.30, "model returned no usable topic"
+        elif round_only:
+            status, confidence, reason = "draft", min(confidence, 0.30), "subtopic is a round or format label"
         geo = llm_out.get("india_international")
         row = QshalaTag(
             question_id=question_id, taxonomy_version=TAXONOMY_VERSION, model_version=self.model, source="LLM",

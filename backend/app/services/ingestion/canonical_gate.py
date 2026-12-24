@@ -13,7 +13,13 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.app.services.deduplication.deduplicator import Deduplicator
-from backend.app.services.ingestion.anomaly_rules import apply_ingest_guard, detect_anomalies, should_flag_for_review
+from backend.app.services.ingestion.anomaly_rules import (
+    HIGH,
+    SCRIPT_HOLD_CODES,
+    apply_ingest_guard,
+    detect_anomalies,
+    should_flag_for_review,
+)
 from backend.app.services.ingestion.question_normalizer import (
     FORMAT_ALIASES,
     normalize_question_dict,
@@ -22,7 +28,7 @@ from backend.app.services.question_meta_service import infer_media_type
 
 logger = logging.getLogger(__name__)
 
-GUARD_VERSION = "2026-12.1"
+GUARD_VERSION = "2026-12.2"
 
 
 def _clean_str_list(vals: Any) -> List[str]:
@@ -276,11 +282,60 @@ def canonicalize_question_orm(
 
     anoms = detect_anomalies(row_d, has_embedding=has_embedding)
     codes = [a.code for a in anoms]
+    # Hold codes set by repair scripts are not detectable from the row, so keep them while the row stays held.
+    if getattr(q, "format_needs_review", False):
+        codes += [c for c in (q.anomalies_json or []) if c in SCRIPT_HOLD_CODES and c not in codes]
     q.anomalies_json = codes
     q.guard_version = GUARD_VERSION
     if not preserve_human_release and should_flag_for_review(anoms):
-        q.format_needs_review = True
+        set_format_review(q, True, reason=",".join(a.code for a in anoms if a.severity == HIGH))
     return codes
+
+
+def set_format_review(q: Any, value: bool, *, reason: str = "", actor: str = "system:canonical_gate",
+                      db: Optional[Session] = None) -> bool:
+    """Set Question.format_needs_review and record the change in question_edit_history. Returns True if it changed.
+
+    The history row is written through the question's own session (or ``db``); a row that is not attached to a session
+    is still updated, only without a history row.
+    """
+    old = bool(getattr(q, "format_needs_review", False))
+    if old == bool(value):
+        return False
+    q.format_needs_review = bool(value)
+    try:
+        from sqlalchemy.orm import object_session
+
+        from backend.app.services.question_meta_service import log_edit
+
+        sess = db or object_session(q)
+        if sess is not None and getattr(q, "id", None):
+            new_val = f"{bool(value)} ({reason})" if reason else bool(value)
+            log_edit(sess, q.id, "format_needs_review", old, new_val, kind="SYSTEM", actor=actor)
+    except Exception:  # history must never block the write
+        logger.warning("could not log format_needs_review change", exc_info=True)
+    return True
+
+
+def stale_hold_reason(q: Any, codes: Optional[List[str]] = None, *, has_embedding: Optional[bool] = None) -> Optional[str]:
+    """Why a held row is still held, or None when the hold is stale (no current HIGH anomaly and no script hold code).
+
+    Pure: never changes the row. ``codes`` defaults to a fresh detect_anomalies() pass over the ORM row.
+    """
+    if not getattr(q, "format_needs_review", False):
+        return "not_held"
+    if codes is None:
+        codes = [a.code for a in detect_anomalies(q, has_embedding=has_embedding) if a.severity == HIGH]
+    script = [c for c in (getattr(q, "anomalies_json", None) or []) if c in SCRIPT_HOLD_CODES]
+    if codes:
+        return "high:" + ",".join(codes)
+    if script:
+        return "script:" + ",".join(script)
+    if getattr(q, "duplicate_status", None) in ("POSSIBLE_DUPLICATE", "CONFIRMED_DUPLICATE"):
+        return "duplicate:" + q.duplicate_status
+    if not (getattr(q, "question_text", "") or "").strip() or not (getattr(q, "answer", "") or "").strip():
+        return "empty_text_or_answer"
+    return None
 
 
 def sync_document_question_count(db: Session, document_id: Optional[str]) -> Optional[int]:

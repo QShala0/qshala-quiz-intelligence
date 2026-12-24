@@ -38,7 +38,7 @@ DEFAULT_LADDER = [(20, 15), (15, 10), (10, 5)]
 LIST_IT_OPTIONS, LIST_IT_TICKS, LIST_IT_CROSSES = 9, 6, 3
 
 _BADGE_RE = re.compile(r"^(\d)\s*(?:\||\n)\s*\+?\s*(\d+)\s*/\s*[-–]?\s*(\d+)$")
-_CLUE_LABEL_RE = re.compile(r"^(?:Q?\d+\.\s*)?Clue\s*(\d)\s*(?::\s*([+\-]?\d+)\s*/\s*([+\-]?\d+))?", re.I)
+_CLUE_LABEL_RE = re.compile(r"^(?:Q?\d+\.\s*)?Clue\s*[–—-]?\s*(\d)\s*(?:[:\s]\s*([+\-]?\d+)\s*/\s*([+\-]?\d+))?", re.I)
 _NUMBER_BADGE_RE = re.compile(r"^\W*(\d{1,3})[^\w*]*(\*?)\W*$")
 _PUNCT_BADGE_RE = re.compile(r"^\W*\d{1,3}[.*)]+\W*$")
 _CONNECT_TITLE_RE = re.compile(r"^(?:\d+\.\s*)?connect\b", re.I)

@@ -122,6 +122,8 @@ class JobQueueService:
         db.query(Slide).filter(Slide.document_id == doc.id).delete()
         db.commit()
 
+        from backend.app.services.ingestion.pipeline import build_layout_json
+
         for s, stype in zip(raw_slides, deck_types):
             s["slide_type"] = stype
             slide_obj = Slide(
@@ -133,7 +135,8 @@ class JobQueueService:
                 speaker_notes=s.get("speaker_notes", ""),
                 image_paths=s.get("image_paths", []),
                 has_images=s.get("has_images", False),
-                metadata_json=s.get("metadata_json", {})
+                metadata_json=s.get("metadata_json", {}),
+                layout_json=build_layout_json(s, stype),
             )
             db.add(slide_obj)
             slide_records.append(slide_obj)

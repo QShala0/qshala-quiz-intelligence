@@ -220,6 +220,8 @@ def test_duplicate_resolution_workflow(test_db):
     res2 = resolve_question_duplicate(dup_candidate_2.id, req_dismiss, test_db)
 
     assert res2.duplicate_status == "RESOLVED"
+    # Wave 9: a dismissed pair keeps no pointer (the exporter would otherwise credit the other question as its source)
+    assert res2.duplicate_of_id is None
 
 def test_intra_batch_duplicate_vector_matching(test_db):
     """
