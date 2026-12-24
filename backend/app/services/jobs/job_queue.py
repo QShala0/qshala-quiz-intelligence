@@ -354,14 +354,17 @@ class JobQueueService:
             for q in canonical_questions
         ]
 
-        embeddings = []
+        embeddings: List[Optional[List[float]]] = []
         if texts_to_embed:
             try:
-                embeddings = [e if e is not None else [0.0] * 768
-                              for e in await embedding_provider.get_embeddings(texts_to_embed)]
+                raw_embs = await embedding_provider.get_embeddings(texts_to_embed)
+                embeddings = [
+                    e if (e is not None and any(v != 0.0 for v in e)) else None
+                    for e in raw_embs
+                ]
             except Exception as e:
-                logger.warning(f"Job {job.id} embedding generation warning ({e}), fallback zero vectors")
-                embeddings = [[0.0] * 768 for _ in texts_to_embed]
+                logger.warning(f"Job {job.id} embedding generation warning ({e}); storing NULL embeddings")
+                embeddings = [None for _ in texts_to_embed]
 
         step_data["embeddings"] = embeddings
         job.step_data = step_data
@@ -471,7 +474,10 @@ class JobQueueService:
             c_idx = q_data.get("canonical_idx")
             emb = None
             if c_idx is not None and 0 <= c_idx < len(embeddings):
-                emb = embeddings[c_idx]
+                cand_emb = embeddings[c_idx]
+                if cand_emb is not None and any(v != 0.0 for v in cand_emb):
+                    emb = cand_emb
+            emb_model = getattr(get_embedding_provider(), "model", "gemini-embedding-001") if emb is not None else None
 
             canonicalize_question_record(
                 q_data,
@@ -534,7 +540,8 @@ class JobQueueService:
                 duplicate_status=q_data.get("duplicate_status", "UNIQUE"),
                 duplicate_similarity=q_data.get("duplicate_similarity"),
                 duplicate_of_id=q_data.get("duplicate_of_id"),
-                embedding=emb
+                embedding=emb,
+                embedding_model=emb_model,
             )
             db.add(q_obj)
             question_models.append(q_obj)

@@ -610,9 +610,12 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
         if not texts:
             return []
         if not self.api_key:
-            from backend.app.services.ai.local_provider import LocalEmbeddingProvider
-            local_p = LocalEmbeddingProvider(dim=settings.EMBEDDING_DIM)
-            return [await local_p.get_embedding(t) for t in texts]
+            if ALLOW_LOCAL_EMBEDDING_FALLBACK:
+                from backend.app.services.ai.local_provider import LocalEmbeddingProvider
+                local_p = LocalEmbeddingProvider(dim=settings.EMBEDDING_DIM)
+                return [await local_p.get_embedding(t) for t in texts]
+            logger.warning("[GeminiEmbeddingProvider] GEMINI_API_KEY not configured; returning None embeddings")
+            return [None for _ in texts]
 
         # Use batchEmbedContents endpoint in chunks of up to 96
         chunk_size = 96
