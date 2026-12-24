@@ -176,6 +176,10 @@ def _batch_user_prompt(items: List[Dict[str, Any]], exemplars: List[Dict[str, st
             block = [f"[n={it['n']}] QUESTION: {it['question_text']}", f"ANSWER: {it['answer']}"]
             if it.get("visual_clues"):
                 block.append(f"VISUAL CLUES: {it['visual_clues'][:400]}")
+            if it.get("audio_transcript"):
+                block.append(f"AUDIO TRANSCRIPT: {it['audio_transcript'][:400]}")
+            if it.get("video_transcript"):
+                block.append(f"VIDEO TRANSCRIPT: {it['video_transcript'][:400]}")
         rules = it["rules"]
         if rules.brand_hints_l1:
             block.append(f"Rule hint: likely theme(s) {', '.join(rules.brand_hints_l1)}.")
@@ -225,6 +229,9 @@ def _write_item(db: Session, q: Dict[str, Any], llm_out: Dict[str, Any], model: 
     # Safety net: strip the format's own name out of keywords even if the model echoed it back despite the prompt
     # instruction (it saw the FORMAT: line for context, not content). Applies to every question, not just answer-led.
     strip_format_keywords(paths)
+    paths = qshala_rules.apply_disambiguation(
+        paths, q["question_text"], q["answer"], taxonomy_version=TAXONOMY_VERSION
+    )
     first = paths[0] if paths else {}
     routed = {"fit": llm_out.get("fit", "weak"),
               "india_international": llm_out.get("india_international"),
@@ -342,6 +349,8 @@ async def tag_questions_batched(db: Session, questions: List[Question], *, provi
             "n": idx, "question_id": q.id, "question_obj": q,
             "question_text": qtext, "answer": ans,
             "visual_clues": getattr(q, "visual_clues", "") or "",
+            "audio_transcript": getattr(q, "audio_transcript", "") or "",
+            "video_transcript": getattr(q, "video_transcript", "") or "",
             "rules": qshala_rules.extract(qtext, ans, taxonomy_version=TAXONOMY_VERSION),
             "question_format": q_format,
             "explanation": (getattr(q, "explanation", "") or "").strip(),
@@ -418,40 +427,55 @@ async def tag_questions_batched(db: Session, questions: List[Question], *, provi
     results = await asyncio.gather(*[run_chunk(c) for c in chunks])
     stats["failed_chunks"] = sum(1 for got in results if not got)
 
-    def write_all(pre: Optional[Dict[str, Any]]) -> Dict[str, int]:
+    def write_all(pre: Optional[Dict[str, Any]], *, use_savepoint: bool = False) -> Dict[str, int]:
         counts = {"confirmed": 0, "draft": 0}
         for chunk, got in zip(chunks, results):
             for q in chunk:
                 res = got.get(q["n"])
                 try:
-                    if res is None:
-                        _write_to_review(db, q, model, "batch chunk failed; parked for review", pre)
-                        counts["draft"] += 1
+                    if use_savepoint:
+                        with db.begin_nested():
+                            if res is None:
+                                _write_to_review(db, q, model, "batch chunk failed; parked for review", pre)
+                                counts["draft"] += 1
+                            else:
+                                llm_out, latency, usage_share = res
+                                row = _write_item(db, q, llm_out, model, latency, actor, usage=usage_share, pre=pre)
+                                counts["confirmed" if row.status == "confirmed" else "draft"] += 1
                     else:
-                        llm_out, latency, usage_share = res
-                        row = _write_item(db, q, llm_out, model, latency, actor, usage=usage_share, pre=pre)
-                        counts["confirmed" if row.status == "confirmed" else "draft"] += 1
+                        if res is None:
+                            _write_to_review(db, q, model, "batch chunk failed; parked for review", pre)
+                            counts["draft"] += 1
+                        else:
+                            llm_out, latency, usage_share = res
+                            row = _write_item(db, q, llm_out, model, latency, actor, usage=usage_share, pre=pre)
+                            counts["confirmed" if row.status == "confirmed" else "draft"] += 1
                 except Exception as e:
                     logger.error("tag write failed for %s: %s", q["question_id"], safe_error(e))
                     try:
-                        _write_to_review(db, q, model, f"write error: {safe_error(e)[:120]}", pre)
+                        if use_savepoint:
+                            with db.begin_nested():
+                                _write_to_review(db, q, model, f"write error: {safe_error(e)[:120]}", pre)
+                        else:
+                            _write_to_review(db, q, model, f"write error: {safe_error(e)[:120]}", pre)
                         counts["draft"] += 1
                     except Exception:
                         pass
         return counts
 
-    # Fast path: look everything up once, queue every row, flush once. If that flush is refused (one bad value would
-    # otherwise sink the whole deck's tags), undo and write question by question as before, so only the bad one is parked.
+    # Fast path: look everything up once inside a SAVEPOINT, queue every row, flush once. If that
+    # flush is refused, roll back only the savepoint (preserving the caller's outer transaction) and
+    # fall back to per-question savepointed writes so only the bad row is parked.
     counts = None
     try:
-        counts = write_all(_prefetch(db, [it["question_id"] for it in items]))
-        db.flush()
+        with db.begin_nested():
+            counts = write_all(_prefetch(db, [it["question_id"] for it in items]), use_savepoint=False)
+            db.flush()
     except Exception as e:
         logger.warning("bulk tag write failed, writing question by question: %s", safe_error(e))
-        db.rollback()
         counts = None
     if counts is None:
-        counts = write_all(None)
+        counts = write_all(None, use_savepoint=True)
     stats["confirmed"] += counts["confirmed"]
     stats["draft"] += counts["draft"]
 
