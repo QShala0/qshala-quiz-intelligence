@@ -44,3 +44,13 @@ def test_demo_deck_titles():
     assert DEMO_DECK.search("UOLO Demo Set")
     assert DEMO_DECK.search("SKCH MLS QS Pitch")
     assert not DEMO_DECK.search("08. QH Jr Reel-y Fun")
+
+
+def test_merge_provenance_folds_decks_once_and_keeps_canonical_first():
+    from backend.scripts.remediate_wave10b import TRASH_CODES, _prov
+
+    out = _prov([{"document_id": "A", "slide_id": "s1"}, "B", {"document_id": "A", "slide_id": "s9"},
+                 {"document_id": None}, {"document_id": "C", "slide_id": None}])
+    assert out == [{"document_id": "A", "slide_id": "s1"}, {"document_id": "B", "slide_id": None},
+                   {"document_id": "C", "slide_id": None}]
+    assert TRASH_CODES == {"COLLATERAL_SLIDE", "PDF_GARBLED_OR_NON_QUESTION", "ANSWER_IS_QUESTION"}
