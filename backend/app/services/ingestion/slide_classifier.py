@@ -27,6 +27,8 @@ class SlideClassifier:
         r"\b(it is|the answer is|this was)\b",
     ]
 
+    CLUE_LABEL_LINE = re.compile(r"^\s*(?:Q?\d+\.\s*)?Clue\s*[–—:-]?\s*\d\b", re.IGNORECASE | re.MULTILINE)
+
     _ANS_TRANS_TOKEN = r"(?:answer|answers|ans|solution|solutions|the\s+answer|let['’]?s\s+see\s+the\s+answer|ಉತ್ತರ)"
     ANSWER_TRANSITION_REGEX = re.compile(
         rf"^\s*{_ANS_TRANS_TOKEN}(?:\s*[\.\:\-\!]?\s+{_ANS_TRANS_TOKEN})*\s*[\.\:\-\!]?\s*$",
@@ -228,6 +230,11 @@ class SlideClassifier:
                 scores["QUESTION"] += 0.70
             elif len(non_pipe_lines) >= 5 and not re.search(r"\b(?:scoreboard|leaderboard)\b", text_lower):
                 scores["QUESTION"] += 0.55
+
+        # A stepped-clue slide ("Clue 2: +15/-10", "Q3. Clue – 2") is always a question slide. Without this, a clue
+        # whose text says "it is ..." scored as an answer and cut the series after clue 1 (wave 9).
+        if self.CLUE_LABEL_LINE.search(text) and scores["SECTION_MARKER"] < 0.5:
+            scores["QUESTION"] = max(scores["QUESTION"], 0.95)
 
         return scores
 

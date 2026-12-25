@@ -41,7 +41,7 @@ from backend.app.services.tagging import qshala_rules, topic_paths
 from backend.app.services.tagging.qshala_rules import is_answer_led
 from backend.app.services.tagging.qshala_tagger import (
     TAXONOMY_VERSION, GEOGRAPHY_V6, _system_prompt, _tag_schema_v6,
-    _v6_paths, _route, _clean_year, safe_error, is_rate_limit, retry_after_seconds,
+    _v6_paths, _route, _clean_year, safe_error, is_rate_limit, retry_after_seconds, drop_round_subtopics,
 )
 
 logger = logging.getLogger(__name__)
@@ -232,6 +232,9 @@ def _write_item(db: Session, q: Dict[str, Any], llm_out: Dict[str, Any], model: 
     paths = qshala_rules.apply_disambiguation(
         paths, q["question_text"], q["answer"], taxonomy_version=TAXONOMY_VERSION
     )
+    # A round or format name ("Kahoot/Rapid Fire", "List 'em down") is never a subtopic: the trust gate rejects it, so
+    # drop such paths here and use the next real one; if none is left the row stays a draft for review.
+    paths, round_only = drop_round_subtopics(paths)
     first = paths[0] if paths else {}
     routed = {"fit": llm_out.get("fit", "weak"),
               "india_international": llm_out.get("india_international"),
@@ -239,6 +242,8 @@ def _write_item(db: Session, q: Dict[str, Any], llm_out: Dict[str, Any], model: 
     status, confidence, reason = _route(rules, routed, answer_led=answer_led)
     if not paths:
         status, confidence, reason = "draft", 0.30, "model returned no usable topic"
+    elif round_only:
+        status, confidence, reason = "draft", min(confidence, 0.30), "subtopic is a round or format label"
     geo = llm_out.get("india_international")
 
     if pre is not None:

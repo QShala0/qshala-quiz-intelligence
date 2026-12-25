@@ -16,7 +16,7 @@ from backend.app.services.ingestion.anomaly_rules import HIGH, SEVERITY_ORDER, d
 _COLUMNS = (
     "id", "document_id", "question_text", "answer", "question_format", "options", "format_payload",
     "question_images", "answer_images", "image_refs", "question_audio", "question_videos", "topic", "subtopic",
-    "source_slide_range",
+    "source_slide_range", "explanation", "visual_clues", "video_refs", "audio_refs",
 )
 
 

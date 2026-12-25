@@ -44,6 +44,10 @@ def _ensure_database_url() -> None:
     os.environ.setdefault("STARTUP_MAINTENANCE_MODE", "off")
 
 
+def _strs(vals: Any) -> List[str]:
+    return [v.strip() for v in (vals or []) if isinstance(v, str) and v.strip()]
+
+
 def _norm(s: str | None) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", "", (s or "").lower())).strip()
 
@@ -57,6 +61,7 @@ def run_audit(db: Any) -> Dict[str, Any]:
     from backend.app.models.question_meta import QuestionRepeat
     from backend.app.services.deduplication.deduplicator import Deduplicator
     from backend.app.services.ingestion.anomaly_rules import detect_anomalies
+    from backend.app.services.ingestion.canonical_gate import stale_hold_reason
     from backend.app.services.question_meta_service import infer_media_type
     from backend.app.services.review_queue import trusted_question_clause, well_tagged_ids
 
@@ -77,29 +82,47 @@ def run_audit(db: Any) -> Dict[str, Any]:
     untagged_qids = {q.id for q in questions} - all_tag_qids
 
     meta_by_qid = {m.question_id: m for m in db.query(QshalaQuestionMetadata).all()}
-    repeat_qids = {r[0] for r in db.query(QuestionRepeat.question_id).distinct().all()}
+    repeat_rows = db.query(QuestionRepeat.question_id, QuestionRepeat.document_id, QuestionRepeat.slide_range).all()
+    repeat_qids = {r[0] for r in repeat_rows}
 
-    slides = db.query(Slide.id, Slide.document_id, Slide.slide_type, Slide.slide_number).all()
+    slides = db.query(Slide.id, Slide.document_id, Slide.slide_type, Slide.slide_number, Slide.extracted_text).all()
     slide_type_by_id = {s[0]: (s[2] or "") for s in slides}
+
+    def _cover(target: set, document_id: Any, rng: Any) -> None:
+        nums = [int(n) for n in re.findall(r"\d+", rng or "")]
+        if len(nums) >= 2 and nums[-1] >= nums[0] and nums[-1] - nums[0] <= 40:
+            for sn in range(nums[0], nums[-1] + 1):
+                target.add((document_id, sn))
+        elif len(nums) == 1:
+            target.add((document_id, nums[0]))
 
     covered_doc_nums = set()
     for q in questions:
-        rng = q.source_slide_range or ""
-        nums = [int(n) for n in re.findall(r"\d+", rng)]
-        if len(nums) >= 2 and nums[-1] >= nums[0] and nums[-1] - nums[0] <= 40:
-            for sn in range(nums[0], nums[-1] + 1):
-                covered_doc_nums.add((q.document_id, sn))
-        elif len(nums) == 1:
-            covered_doc_nums.add((q.document_id, nums[0]))
+        _cover(covered_doc_nums, q.document_id, q.source_slide_range)
+    # A slide whose question was folded into a question from another deck is recorded as a repeat, not a new row.
+    covered_by_repeat = set()
+    for _qid, rdoc, rrange in repeat_rows:
+        _cover(covered_by_repeat, rdoc, rrange)
+    # Text already stored in some question (dedup kept the other deck's copy, or a link was never filled in).
+    bank_text = "\n".join(_norm(f"{q.question_text or ''} {q.answer or ''}") for q in questions)
 
     linked_q = {q.slide_id for q in questions if q.slide_id}
     linked_a = {q.answer_slide_id for q in questions if q.answer_slide_id}
-    q_slides_total = q_slides_unmapped = 0
-    for sid, did, st, snum in slides:
+    q_slides_total = q_slides_unmapped_raw = q_slides_unmapped = q_slides_by_repeat = q_slides_by_text = 0
+    for sid, did, st, snum, stext in slides:
         if (st or "").upper() == "QUESTION":
             q_slides_total += 1
-            if sid not in linked_q and sid not in linked_a and (did, snum) not in covered_doc_nums:
-                q_slides_unmapped += 1
+            if sid in linked_q or sid in linked_a or (did, snum) in covered_doc_nums:
+                continue
+            q_slides_unmapped_raw += 1
+            if (did, snum) in covered_by_repeat:
+                q_slides_by_repeat += 1
+                continue
+            key = _norm(stext)[:40]
+            if len(key) > 25 and key in bank_text:
+                q_slides_by_text += 1
+                continue
+            q_slides_unmapped += 1
 
     bad_slide_links = Counter()
     for q in questions:
@@ -118,6 +141,8 @@ def run_audit(db: Any) -> Dict[str, Any]:
     list_it_echo = arrange_echo = inline_meta_leak = underscore_blanks = format_data_drift = 0
     media_type_mismatch_q_only = hash_drift_q_only = 0
     video_cue_docs = set()
+    media_cue_no_media = media_cue_no_media_trusted = stale_format_holds = qa_image_overlap = 0
+    stale_dup_pointers = possible_dup_below_threshold = 0
     doc_img_freq = defaultdict(Counter)
 
     for q in questions:
@@ -145,6 +170,7 @@ def run_audit(db: Any) -> Dict[str, Any]:
             "image_refs": q.image_refs, "visual_clues": getattr(q, "visual_clues", None),
             "question_audio": q.question_audio,
             "question_videos": q.question_videos, "source_slide_range": q.source_slide_range,
+            "video_refs": q.video_refs, "audio_refs": q.audio_refs,
         }
         anoms = detect_anomalies(row_d, has_embedding=(q.id in has_emb_ids))
         high_codes = [a.code for a in anoms if a.severity == "HIGH"]
@@ -152,6 +178,17 @@ def run_audit(db: Any) -> Dict[str, Any]:
             anom_counts[f"{a.severity}:{a.code}"] += 1
         if high_codes and q.id in sql_trusted_ids:
             high_unflagged_in_trusted += 1
+        if "MEDIA_CUE_NO_MEDIA" in high_codes:
+            media_cue_no_media += 1
+            media_cue_no_media_trusted += q.id in sql_trusted_ids
+        if q.format_needs_review and stale_hold_reason(q, high_codes) is None:
+            stale_format_holds += 1
+        if set(_strs(q.question_images)) & set(_strs(q.answer_images)):
+            qa_image_overlap += 1
+        if q.duplicate_of_id and q.duplicate_status not in ("POSSIBLE_DUPLICATE", "CONFIRMED_DUPLICATE"):
+            stale_dup_pointers += 1
+        if q.duplicate_status == "POSSIBLE_DUPLICATE" and q.duplicate_similarity is not None and q.duplicate_similarity < 0.92:
+            possible_dup_below_threshold += 1
 
         if fmt in ("IMAGE_REVEAL", "CONNECT", "CONNECT_4") and not (q.question_images or []) and (q.answer_images or []):
             imageless_visual += 1
@@ -229,6 +266,9 @@ def run_audit(db: Any) -> Dict[str, Any]:
             "logo_affected_qs": logo_affected_qs,
             "video_cue_missing_video_docs": len(video_cue_docs),
             "media_type_mismatch_q_only": media_type_mismatch_q_only,
+            "media_cue_no_media": media_cue_no_media,
+            "media_cue_no_media_trusted": media_cue_no_media_trusted,
+            "qa_image_overlap": qa_image_overlap,
         },
         "format_and_payload": {
             "payload_no_extraction": anom_counts.get("HIGH:PAYLOAD_NO_EXTRACTION", 0),
@@ -244,11 +284,17 @@ def run_audit(db: Any) -> Dict[str, Any]:
             "bad_slide_id_links": dict(bad_slide_links),
             "question_slides_total": q_slides_total,
             "unmapped_question_slides": q_slides_unmapped,
+            "unmapped_question_slides_raw": q_slides_unmapped_raw,
+            "covered_by_repeat": q_slides_by_repeat,
+            "covered_by_bank_text": q_slides_by_text,
         },
         "dedup_and_provenance": {
             "hash_drift_q_only": hash_drift_q_only,
             "exact_hash_dup_groups": len(dup_groups),
             "dup_groups_no_repeat": len(dup_groups_no_repeat),
+            "stale_dup_pointers": stale_dup_pointers,
+            "possible_dup_below_threshold": possible_dup_below_threshold,
+            "confirmed_duplicate_unmerged": buckets.get("confirmed_duplicate", 0),
         },
         "tagging_and_counts": {
             "high_unflagged_in_trusted": high_unflagged_in_trusted,
@@ -258,6 +304,7 @@ def run_audit(db: Any) -> Dict[str, Any]:
             "topic_generic": anom_counts.get("MEDIUM:TOPIC_GENERIC", 0),
             "no_embedding": len(questions) - len(has_emb_ids),
             "drifted_question_count": drifted_question_count,
+            "stale_format_holds": stale_format_holds,
         },
     }
 
@@ -285,16 +332,37 @@ def main() -> int:
             print(f"[{section}] {vals}")
 
     if args.strict:
-        failed = (
-            report["tagging_and_counts"]["high_unflagged_in_trusted"] > 0
-            or report["tagging_and_counts"]["drifted_question_count"] > 0
-            or report["dedup_and_provenance"]["hash_drift_q_only"] > 0
-            or report["format_and_payload"]["format_data_vs_payload_drift"] > 0
-            or sum(report["slide_boundary_and_coverage"]["bad_slide_id_links"].values()) > 0
-        )
+        failed = strict_failures(report)
         if failed:
+            print("STRICT FAIL: " + ", ".join(failed), file=sys.stderr)
             return 1
     return 0
+
+
+# Metrics that must be zero. Report-only metrics (draft_only, unmapped slides, possible duplicates below threshold,
+# confirmed duplicates waiting for a person) are left out on purpose: they need review, not a code fix.
+STRICT_ZERO = (
+    ("tagging_and_counts", "high_unflagged_in_trusted"),
+    ("tagging_and_counts", "drifted_question_count"),
+    ("tagging_and_counts", "no_embedding"),
+    ("tagging_and_counts", "stale_format_holds"),
+    ("dedup_and_provenance", "hash_drift_q_only"),
+    ("dedup_and_provenance", "dup_groups_no_repeat"),
+    ("dedup_and_provenance", "stale_dup_pointers"),
+    ("format_and_payload", "format_data_vs_payload_drift"),
+    ("media_and_visual", "media_cue_no_media_trusted"),
+    ("media_and_visual", "logo_affected_qs"),
+    ("media_and_visual", "media_type_mismatch_q_only"),
+    ("media_and_visual", "qa_image_overlap"),
+)
+
+
+def strict_failures(report: Dict[str, Any]) -> List[str]:
+    failed = [f"{sec}.{key}={report[sec][key]}" for sec, key in STRICT_ZERO if report[sec][key] > 0]
+    bad_links = sum(report["slide_boundary_and_coverage"]["bad_slide_id_links"].values())
+    if bad_links:
+        failed.append(f"slide_boundary_and_coverage.bad_slide_id_links={bad_links}")
+    return failed
 
 
 if __name__ == "__main__":

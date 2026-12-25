@@ -74,6 +74,12 @@ _VISUAL_CUE_MISSING_REF = re.compile(
     r"|this\s+(?:image|picture|photo|logo|poster)|look\s+at\s+(?:this|the)\s+(?:image|picture|photo)|these\s+three\s+reasons)\b",
     re.IGNORECASE,
 )
+# The question points at a clip or an advert that must be played or shown, so it cannot be asked without that media.
+_VIDEO_CUE = re.compile(
+    r"\b(?:watch|this|following|the\s+following)\s+(?:the\s+)?(?:video|clip|footage)\b|\bvideo\s+clue\b|\bin\s+the\s+video\b",
+    re.IGNORECASE,
+)
+_AD_CUE = re.compile(r"\b(?:this|following|the\s+following)\s+(?:tv\s+)?(?:ad|advert|advertisement|commercial)\b", re.IGNORECASE)
 _ANSWER_QUESTION_BAD = re.compile(r"^(?:what|which|who|where|when|why|how|are|can|did|does|is)\b", re.IGNORECASE)
 _DEICTIC_SLIDE_REF = re.compile(r"\b(?:next|previous|following)\s+slide\b", re.IGNORECASE)
 _PIPE_TABLE_LIST = re.compile(r"\s\|\s")
@@ -157,7 +163,22 @@ REASONS = {
     "MCQ_ANSWER_MISMATCH": "Multiple-choice answer does not match any of the listed options.",
     "TRUNCATED_TEXT": "Question text or answer appears cut off mid-sentence.",
     "VISUAL_ANSWER_IN_IMAGE": "The answer text appears visible inside the question image OCR.",
+    "MEDIA_CUE_NO_MEDIA": "The question refers to a video or advert that is not attached.",
+    # Hold codes written by repair scripts, not by detect_anomalies(). They are kept in anomalies_json while the row
+    # is held, so a later pass can tell a deliberate hold from a stale one.
+    "UNMAPPED_DOC_RECOVERED": "Recovered from a deck whose slides were not mapped; needs a person to check it.",
+    "UNSUPPORTED_MEDIA_EXTENSION": "A picture or clip is in a format browsers cannot show (for example .wmf, .tiff, .wmv).",
+    "EMPTY_MEDIA_AFTER_LOGO_STRIP": "Every picture was a logo and was removed, so the visual question has no picture.",
+    "STUB_QUESTION_TEXT": "The question text is only a number or slide label; the real question is in the picture.",
+    "SUSPECT_PAIRING": "The answer may belong to a different question (it reads like a question, or other questions sit between).",
+    "NO_ANSWER_SLIDE": "No answer slide was linked, so the answer could not be checked.",
 }
+
+# Codes that only a repair script sets. canonicalize_question_orm() keeps them while the row stays held.
+SCRIPT_HOLD_CODES = frozenset({
+    "UNMAPPED_DOC_RECOVERED", "UNSUPPORTED_MEDIA_EXTENSION", "EMPTY_MEDIA_AFTER_LOGO_STRIP",
+    "STUB_QUESTION_TEXT", "SUSPECT_PAIRING", "NO_ANSWER_SLIDE",
+})
 
 
 def extract_ocr_text(visual_clues: Optional[str]) -> str:
@@ -415,6 +436,15 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
     # ---- media ----
     if (fmt in IMAGE_FORMATS or (fmt == "VISUAL_CLUE" and _VISUAL_CUE_MISSING_REF.search(qt))) and not has_media:
         add("IMAGE_FORMAT_NO_IMAGES", HIGH, fmt)
+    has_video = bool(_urls(_get(row, "question_videos")) or _urls(_get(row, "video_refs")))
+    has_audio = bool(_urls(_get(row, "question_audio")) or _urls(_get(row, "audio_refs")))
+    video_hit = _VIDEO_CUE.search(qt) if qt else None
+    if fmt == "VIDEO_CLUE" and not has_video:
+        add("MEDIA_CUE_NO_MEDIA", HIGH, "VIDEO_CLUE")
+    elif video_hit and not has_video and not ("clip" in video_hit.group(0).lower() and has_audio):
+        add("MEDIA_CUE_NO_MEDIA", HIGH, video_hit.group(0)[:40])
+    elif qt and _AD_CUE.search(qt) and not (q_imgs or has_video or has_audio or _payload_images(payload)):
+        add("MEDIA_CUE_NO_MEDIA", HIGH, _AD_CUE.search(qt).group(0)[:40])
     overlap = set(q_imgs) & set(a_imgs)
     if overlap:
         add("PICTURE_OVERLAP", MEDIUM, f"{len(overlap)} shared")

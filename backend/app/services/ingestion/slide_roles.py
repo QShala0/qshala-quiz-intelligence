@@ -69,7 +69,7 @@ _ROUND_ANYWHERE_RE = re.compile(r"\bround\s*(\d+)\b", re.I)
 _TOPIC_BOARD_RE = re.compile(r"^\W*topics?\b", re.I)
 
 _LADDER_PAIR_RE = re.compile(r"([+\-–]?\s*\d+)\s*/\s*([+\-–]?\s*\d+)")
-_CLUE_LABEL_RE = re.compile(r"(?:Q\d+\.\s*)?Clue\s*\d", re.I)
+_CLUE_LABEL_RE = re.compile(r"(?:Q\d+\.\s*)?Clue\s*[–—:-]?\s*\d", re.I)
 _BADGE_RE = re.compile(r"^\d\s*\|\s*\+\d+/-?\d+$")
 _RULE_WORDS_RE = re.compile(
     r"\b(\d+\s*questions?|\d+\s*topics?|on\s+the\s+buzzer|on\s+buzzer|directed|each\s+team|rules?|"

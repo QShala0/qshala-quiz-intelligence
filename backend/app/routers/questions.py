@@ -763,7 +763,8 @@ def _confirm_format_reading(q: Question) -> bool:
         new = copy.deepcopy(fp)
         new["extraction"].update({"needs_review": False, "reviewed": True, "route": "accept"})
         q.format_payload = new
-    q.format_needs_review = False
+    from backend.app.services.ingestion.canonical_gate import set_format_review
+    set_format_review(q, False, reason="accepted by a person", actor="human")
     return True
 
 
@@ -1107,6 +1108,12 @@ def resolve_question_duplicate(
         return _enrich_one(db, to_question_response(*o_item))
     elif action in ["DISMISS_UNIQUE", "RESOLVE"]:
         q.duplicate_status = "RESOLVED"
+        # A dismissed pair is not a duplicate: drop the pointer, or the exporter would still credit the other question
+        # as this one's source (exporter reads duplicate_of_id as historical_question_id).
+        if q.duplicate_of_id:
+            from backend.app.services.question_meta_service import log_edit
+            log_edit(db, q.id, "duplicate_of_id", q.duplicate_of_id, None, kind="EDIT", actor="human")
+            q.duplicate_of_id = None
         from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
         canonicalize_question_orm(q)
     else:
@@ -1503,7 +1510,8 @@ def set_arrange_order(question_id: str, body: ArrangeOrderUpdate, db: Session = 
         ex.update({"needs_review": True, "reviewed": False, "route": "review"})
         reasons = [r for r in (ex.get("reasons") or []) if "label/name groups" not in r.lower() and "order" not in r.lower()]
         ex["reasons"] = reasons + ["correct order not recorded (enter it by hand)"]
-        q.format_needs_review = True
+        from backend.app.services.ingestion.canonical_gate import set_format_review
+        set_format_review(q, True, reason="correct order not recorded", actor="human")
         q.answer = "Correct order not recorded"
     else:
         if sorted(order) != labels:
@@ -1515,7 +1523,8 @@ def set_arrange_order(question_id: str, body: ArrangeOrderUpdate, db: Session = 
             "route": "accept",
             "confidence": max(float(ex.get("confidence") or 0), 0.95),
         })
-        q.format_needs_review = False
+        from backend.app.services.ingestion.canonical_gate import set_format_review
+        set_format_review(q, False, reason="order entered by hand", actor="human")
         reasons = [
             r for r in (ex.get("reasons") or [])
             if "order" not in r.lower() and "label/name groups" not in r.lower()

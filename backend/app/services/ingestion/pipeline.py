@@ -251,6 +251,25 @@ def _stage_log(document_id: str, stage: str, t0: float) -> float:
     logger.info("stage[%s] %-22s %6.1fs  mem=%s MB", document_id[:8], stage, dt, rss)
     return time.perf_counter()
 
+
+_LAYOUT_SHAPE_KEYS = ("id", "type", "name", "text", "x", "y", "w", "h", "media_md5", "media_url", "overlay_class",
+                      "path_ids", "groups")
+
+
+def build_layout_json(s: Dict[str, Any], slide_type: Optional[str]) -> Dict[str, Any]:
+    """The per-slide shape and animation record stored on Slide.layout_json (every ingest path uses this)."""
+    return {
+        "slide_role": slide_type,
+        "hidden": bool(s.get("hidden")),
+        "has_timer": bool(s.get("has_timer")),
+        "timer_seconds": s.get("timer_seconds"),
+        "shapes": [{k: sh.get(k) for k in _LAYOUT_SHAPE_KEYS if k in sh} for sh in (s.get("shapes") or [])
+                   if isinstance(sh, dict)],
+        "animations": s.get("animations") or [],
+        "interactive_animations": s.get("interactive_animations") or [],
+    }
+
+
 class IngestionPipeline:
     def __init__(self, db: Optional[Session] = None):
         self._external_db = db
@@ -405,22 +424,7 @@ class IngestionPipeline:
                 s["slide_type"] = slide_type
                 classified_slides.append(s)
 
-                layout_json = {
-                    "slide_role": slide_type,
-                    "hidden": bool(s.get("hidden")),
-                    "has_timer": bool(s.get("has_timer")),
-                    "timer_seconds": s.get("timer_seconds"),
-                    "shapes": [
-                        {
-                            k: sh.get(k)
-                            for k in ("id", "type", "name", "text", "x", "y", "w", "h", "media_md5", "media_url", "overlay_class", "path_ids", "groups")
-                            if k in sh
-                        }
-                        for sh in (s.get("shapes") or [])
-                    ],
-                    "animations": s.get("animations") or [],
-                    "interactive_animations": s.get("interactive_animations") or [],
-                }
+                layout_json = build_layout_json(s, slide_type)
                 slide_obj = Slide(
                     document_id=doc.id,
                     slide_number=s["slide_number"],
