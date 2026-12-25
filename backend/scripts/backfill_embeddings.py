@@ -6,6 +6,8 @@ questions are invisible to smart search. The vector is built from exactly the sa
 
     python -m backend.scripts.backfill_embeddings            # dry run: counts only, no Gemini call, no write
     python -m backend.scripts.backfill_embeddings --apply    # embed and save, in batches of --batch (default 96)
+    python -m backend.scripts.backfill_embeddings --ids ids.json --apply   # re-embed these rows even if they have a vector
+                                                                           # (after a repair changed their text)
 
 Set REQUIRE_POSTGRES=1 to run it against the production database (it refuses to run on SQLite then). Each batch is
 committed on its own, so a stop part-way keeps what was done; running it again only picks up what is still missing.
@@ -37,11 +39,14 @@ def _question_dict(q, use_qshala_tagger: bool) -> dict:
     }
 
 
-async def backfill(db, apply: bool, batch: int = 96, limit: int = 0, provider=None) -> dict:
+async def backfill(db, apply: bool, batch: int = 96, limit: int = 0, provider=None, only_ids=None) -> dict:
     from backend.app.models.question import Question
     from backend.app.services.ingestion import pipeline
 
-    ids = [r[0] for r in db.query(Question.id).filter(Question.embedding.is_(None)).order_by(Question.created_at).all()]
+    if only_ids is not None:
+        ids = [r[0] for r in db.query(Question.id).filter(Question.id.in_(list(only_ids))).order_by(Question.created_at).all()]
+    else:
+        ids = [r[0] for r in db.query(Question.id).filter(Question.embedding.is_(None)).order_by(Question.created_at).all()]
     if limit:
         ids = ids[:limit]
     stats = {"missing": len(ids), "embedded": 0, "failed": 0, "batches": 0}
@@ -50,6 +55,9 @@ async def backfill(db, apply: bool, batch: int = 96, limit: int = 0, provider=No
     if provider is None:
         from backend.app.services.ai.factory import get_embedding_provider
         provider = get_embedding_provider()
+    if type(provider).__name__ == "LocalEmbeddingProvider" and os.getenv("ALLOW_LOCAL_EMBEDDINGS") != "1":
+        # Local vectors live in a different space from the bank's gemini-embedding-001 vectors: never mix them in.
+        raise RuntimeError("embedding provider is LocalEmbeddingProvider (no GEMINI_API_KEY?); refusing to write vectors")
     if getattr(provider, "may_substitute_local", False):
         # A provider that may quietly fall back to local vectors would store vectors that don't match the rest.
         logger.warning("embedding provider may substitute local vectors; failed items are skipped, not substituted")
@@ -84,7 +92,12 @@ def main(argv=None) -> int:
     ap.add_argument("--apply", action="store_true", help="call Gemini and save the vectors (default: dry run)")
     ap.add_argument("--batch", type=int, default=96)
     ap.add_argument("--limit", type=int, default=0, help="at most this many questions (0 = all)")
+    ap.add_argument("--ids", default=None, help="JSON list of question ids to re-embed, even if they have a vector")
     args = ap.parse_args(argv)
+    only_ids = None
+    if args.ids:
+        import json
+        only_ids = json.loads(Path(args.ids).expanduser().read_text(encoding="utf-8"))
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     from backend.app.database import SessionLocal, engine
@@ -93,7 +106,7 @@ def main(argv=None) -> int:
         return 1
     db = SessionLocal()
     try:
-        stats = asyncio.run(backfill(db, apply=args.apply, batch=args.batch, limit=args.limit))
+        stats = asyncio.run(backfill(db, apply=args.apply, batch=args.batch, limit=args.limit, only_ids=only_ids))
     finally:
         db.close()
     mode = "applied" if args.apply else "dry run"

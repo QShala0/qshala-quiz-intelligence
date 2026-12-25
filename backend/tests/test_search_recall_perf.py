@@ -257,3 +257,36 @@ def test_backfill_leaves_rows_untouched_when_the_provider_fails(deck):
         assert db.query(Question).filter(Question.id == a).one().embedding is None
     finally:
         db.close()
+
+
+def test_backfill_only_ids_re_embeds_rows_that_already_have_a_vector(deck):
+    from backend.scripts.backfill_embeddings import backfill
+    _, add = deck
+    has = add(f"Rebuilt text {TAG}", embedding=[0.5] * 768)
+    other = add(f"Untouched {TAG}", embedding=[0.5] * 768)
+    db = SessionLocal()
+    try:
+        stats = asyncio.run(backfill(db, apply=True, provider=FakeProvider(), only_ids=[has]))
+        assert stats == {"missing": 1, "embedded": 1, "failed": 0, "batches": 1}
+        got = {q.id: list(q.embedding) for q in db.query(Question).filter(Question.id.in_([has, other]))}
+    finally:
+        db.close()
+    assert got[has][0] == pytest.approx(0.1) and got[other][0] == pytest.approx(0.5)
+
+
+def test_backfill_refuses_local_vectors(deck, monkeypatch):
+    from backend.scripts.backfill_embeddings import backfill
+
+    class LocalEmbeddingProvider(FakeProvider):
+        pass
+
+    _, add = deck
+    a = add(f"Never local {TAG}")
+    monkeypatch.delenv("ALLOW_LOCAL_EMBEDDINGS", raising=False)
+    db = SessionLocal()
+    try:
+        with pytest.raises(RuntimeError, match="LocalEmbeddingProvider"):
+            asyncio.run(backfill(db, apply=True, provider=LocalEmbeddingProvider(), only_ids=[a]))
+        assert db.query(Question).filter(Question.id == a).one().embedding is None
+    finally:
+        db.close()

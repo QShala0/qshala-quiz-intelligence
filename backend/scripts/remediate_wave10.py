@@ -126,6 +126,10 @@ def run(db: Any, sections: List[str], apply: bool, out_dir: Path, approved: Opti
     qs_by_doc: Dict[str, List[Any]] = defaultdict(list)
     for q in questions:
         qs_by_doc[q.document_id].append(q)
+    hashes: Dict[str, List[Any]] = defaultdict(list)
+    for q in questions:
+        if q.content_hash:
+            hashes[q.content_hash].append(q)
     report["before"] = {"questions": len(questions), "trusted": len(trusted)}
 
     def row(q: Any, **extra: Any) -> Dict[str, Any]:
@@ -153,12 +157,26 @@ def run(db: Any, sections: List[str], apply: bool, out_dir: Path, approved: Opti
             if not ok(q.id):
                 out["rebuildable_not_approved"].append(r)
                 continue
-            touch(q)
+            # A short row is often a leftover fragment of a question the deck already stores in full: never copy it.
+            twin = next((o for o in qs_by_doc[q.document_id] if o.id != q.id and o.question_format == "STEPPED_CLUE"
+                         and answers_match(o.answer, new["answer"])), None)
+            if twin is not None:
+                out["already_stored_in_deck"].append({**r, "twin": twin.id})
+                continue
+            before = {k: getattr(q, k) for k in SNAP + ("explanation",)}
             for k, v in new.items():
-                if k in ("question_text", "answer", "explanation", "source_slide_range"):
-                    log_edit(db, q.id, k, getattr(q, k), v, kind="SYSTEM", actor=ACTOR)
                 setattr(q, k, v)
             canonicalize_question_orm(q)
+            clash = [o.id for o in hashes.get(q.content_hash, []) if o.id != q.id]
+            if clash:  # same text as a row in another deck: that is a repeat for the duplicate review, not a rebuild
+                for k, v in before.items():
+                    setattr(q, k, v)
+                out["same_as_other_row"].append({**r, "twin": clash[0]})
+                continue
+            touch(q)
+            rollback[q.id].update({k: before[k] for k in rollback[q.id] if k in before})
+            for k in ("question_text", "answer", "explanation", "source_slide_range"):
+                log_edit(db, q.id, k, before[k], getattr(q, k), kind="SYSTEM", actor=ACTOR)
             still = _high(q)
             three = len(new["format_payload"]["clues"]) == 3
             if q.format_needs_review and three and not still and stale_hold_reason(q, still) is None:
@@ -331,6 +349,18 @@ def run(db: Any, sections: List[str], apply: bool, out_dir: Path, approved: Opti
             if not ok(q.id):
                 out[kind + "_not_approved"].append(r)
                 continue
+            high_before = set(_high(q))
+            old = {k: getattr(q, k) for k in change}
+            for k, v in change.items():
+                setattr(q, k, v)
+            new_high = sorted(set(_high(q)) - high_before)
+            if new_high:  # e.g. a longer range trips SLIDES_MERGED: leave the row as it was
+                for k, v in old.items():
+                    setattr(q, k, v)
+                out["would_add_high_needs_person"].append({**r, "new_high": new_high})
+                continue
+            for k, v in old.items():
+                setattr(q, k, v)
             touch(q)
             for k, v in change.items():
                 log_edit(db, q.id, k, getattr(q, k), v, kind="SYSTEM", actor=ACTOR)
