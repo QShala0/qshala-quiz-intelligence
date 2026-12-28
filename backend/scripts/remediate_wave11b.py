@@ -31,7 +31,8 @@ if str(REPO_ROOT) not in sys.path:
 from backend.scripts.remediate_wave9 import _ensure_env  # noqa: E402
 
 ACTOR = "script:remediate_wave11b"
-RELEASE = {"2b9f8410": "Back Market"}                       # id prefix -> text the question must contain
+RELEASE = {"2b9f8410": "Back Market",                       # id prefix -> text the question must contain
+           "9b3d1505": "engineering conglomerate"}          # L&T: its only hold reason was the round-name tag
 TAGS = {                                                    # id prefix -> (topic_l1, subtopic_l2) the owner approved
     "5eead679": ("Entertainment", "Bollywood"),
     "935b36a2": ("Entertainment", "Bollywood"),
@@ -39,6 +40,7 @@ TAGS = {                                                    # id prefix -> (topi
     "9b3d1505": ("Economy", "Indian Economy"),
     "50c0540b": ("Culture", "People and Biographies"),
 }
+RELEASE_DONE = {"2b9f8410"}                                 # released in the first wave11b apply
 Q_COLS = ("topic", "subtopic", "topics", "tags", "question_format", "format_payload", "content_hash", "anomalies_json",
           "guard_version", "format_needs_review", "question_text", "answer", "options", "question_images",
           "answer_images", "image_refs")
@@ -48,7 +50,7 @@ def _qsnap(q) -> Dict[str, Any]:
     return {c: copy.deepcopy(getattr(q, c, None)) for c in Q_COLS}
 
 
-def run(db, apply: bool, out_dir: Path) -> Dict[str, Any]:
+def run(db, apply: bool, out_dir: Path, sections=("counts", "release", "tags")) -> Dict[str, Any]:
     from sqlalchemy import text
 
     from backend.app.models.document import Document
@@ -72,18 +74,20 @@ def run(db, apply: bool, out_dir: Path) -> Dict[str, Any]:
 
     with db.no_autoflush:
         # counts
-        for d_id, stored, live in db.execute(text(
+        for d_id, stored, live in ([] if "counts" not in sections else db.execute(text(
                 "SELECT d.id, d.question_count, (SELECT count(*) FROM questions q WHERE q.document_id = d.id) "
                 "FROM documents d WHERE d.question_count IS DISTINCT FROM "
-                "(SELECT count(*) FROM questions q WHERE q.document_id = d.id)")).all():
+                "(SELECT count(*) FROM questions q WHERE q.document_id = d.id)")).all()):
             rb["counts"][d_id] = stored
             report["counts"].append({"doc": d_id, "title": db.get(Document, d_id).title, "stored": stored, "live": live})
             if apply:
                 sync_document_question_count(db, d_id)
 
         # release
-        for pfx, must in RELEASE.items():
+        for pfx, must in (RELEASE.items() if "release" in sections else []):
             q = db.get(Question, full(pfx))
+            if not q.format_needs_review and pfx in RELEASE_DONE:
+                continue
             codes = high(q)
             script = [c for c in (q.anomalies_json or []) if c in SCRIPT_HOLD_CODES]
             ok = (q.format_needs_review and must in (q.question_text or "") and not codes and not script
@@ -98,7 +102,7 @@ def run(db, apply: bool, out_dir: Path) -> Dict[str, Any]:
                                   reason="wave11b: only MEDIUM DEICTIC_SLIDE_REF left; owner approved release")
 
         # tags
-        for pfx, (l1, l2) in TAGS.items():
+        for pfx, (l1, l2) in (TAGS.items() if "tags" in sections else []):
             q = db.get(Question, full(pfx))
             ts = db.query(QshalaTag).filter(QshalaTag.question_id == q.id).all()
             live = [t for t in ts if t.status in ("confirmed", "draft")]
@@ -180,6 +184,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--undo", default=None)
+    ap.add_argument("--sections", default="counts,release,tags")
     ap.add_argument("--out-dir", default=str(Path.home() / "qshala_wave9"))
     args = ap.parse_args()
     out_dir = Path(args.out_dir).expanduser()
@@ -193,7 +198,7 @@ def main() -> int:
     try:
         if db.get_bind().dialect.name != "postgresql":
             raise SystemExit("refusing to run: not connected to Postgres")
-        res = undo(db, Path(args.undo), args.apply) if args.undo else run(db, args.apply, out_dir)
+        res = undo(db, Path(args.undo), args.apply) if args.undo else run(db, args.apply, out_dir, tuple(s.strip() for s in args.sections.split(",")))
     finally:
         db.close()
     print(json.dumps(res, indent=1, default=str, ensure_ascii=False))
