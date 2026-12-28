@@ -17,3 +17,15 @@ def test_hotspot_inside_a_real_subject_is_not_a_round(label):
 
 def test_hotspot_is_untrusted_as_a_subtopic():
     assert "hotspot" in _UNTRUSTED_SUBTOPICS
+
+
+# ------------------------------------------------------------------ R1: an empty table is not text (List It grid leak)
+
+def test_empty_table_is_not_a_text_shape():
+    from backend.app.services.ingestion.format_extractors import _text_shapes
+    slide = {"shapes": [
+        {"id": 1, "type": "TABLE", "name": "Group 44", "text": "|  | |  | |  |\n|  | |  |"},
+        {"id": 2, "type": "TEXT_BOX", "name": "Title 1", "text": "Second class levers"},
+        {"id": 3, "type": "TABLE", "name": "Table 2", "text": "Row1 | Val1"},
+    ]}
+    assert [s["id"] for s in _text_shapes(slide)] == [2, 3]

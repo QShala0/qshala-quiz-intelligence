@@ -76,9 +76,18 @@ def _lines(text: str) -> List[str]:
     return [l.strip() for l in (text or "").replace("\r", "").split("\n") if l.strip()]
 
 
+def _has_text(shape: Dict[str, Any]) -> bool:
+    """A shape carries text. A TABLE whose cells are all empty is joined as "|  | |  |" and carries none: that grid
+    (a List It layout, a scoreboard) must not leak pipes into the prompt."""
+    text = shape.get("text") or ""
+    if shape.get("type") == "TABLE":
+        return bool(re.sub(r"[|\s]", "", text))
+    return bool(text.strip())
+
+
 def _text_shapes(slide: Dict[str, Any]) -> List[Dict[str, Any]]:
     return [s for s in slide.get("shapes") or []
-            if s.get("type") in ("TEXT_BOX", "TABLE") and (s.get("text") or "").strip() and not is_timer_shape(s)]
+            if s.get("type") in ("TEXT_BOX", "TABLE") and _has_text(s) and not is_timer_shape(s)]
 
 
 def _reading_order(shapes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
