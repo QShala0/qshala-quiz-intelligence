@@ -166,3 +166,91 @@ def test_propose_refuses_wide_or_broken_ranges():
     assert propose("Slide 3-12", {}, [], BASE)["status"] == "range_too_wide_needs_person"
     assert propose("Slide 9-3", {}, [], BASE)["status"] == "bad_range"
     assert propose("", {}, [], BASE)["status"] == "no_range"
+
+
+# ------------------------------------------------------------------ resolve-duplicate keep=CANDIDATE (Wave 11 blockers)
+
+def _keep_candidate_setup(orig_held: bool, orig_codes, cand_held: bool):
+    import uuid
+
+    from backend.app.database import SessionLocal
+    from backend.app.models.document import Document
+    from backend.app.models.question import Question
+
+    db = SessionLocal()
+    doc_a, doc_b = str(uuid.uuid4()), str(uuid.uuid4())
+    q_orig, q_cand, q_other = (str(uuid.uuid4()) for _ in range(3))
+    db.add(Document(id=doc_a, filename="a.pptx", title="W11 Deck A", file_type="pptx", storage_path="x",
+                    processing_status="COMPLETED", question_count=2))
+    db.add(Document(id=doc_b, filename="b.pptx", title="W11 Deck B", file_type="pptx", storage_path="y",
+                    processing_status="COMPLETED", question_count=1))
+    db.flush()
+    db.add(Question(id=q_orig, document_id=doc_a, question_text="Which company makes the Model S electric car?",
+                    answer="Tesla", topic="Business", format_needs_review=orig_held, anomalies_json=list(orig_codes)))
+    db.add(Question(id=q_other, document_id=doc_a, question_text="Which river flows through Kolkata?",
+                    answer="Hooghly", topic="Geography"))
+    db.add(Question(id=q_cand, document_id=doc_b, question_text="Which company makes the Model S electric car?",
+                    answer="Tesla", topic="Business", duplicate_status="POSSIBLE_DUPLICATE", duplicate_of_id=q_orig,
+                    format_needs_review=cand_held, anomalies_json=[]))
+    db.commit()
+    return db, (doc_a, doc_b), (q_orig, q_cand, q_other)
+
+
+def _keep_candidate_cleanup(db, docs, qids):
+    from backend.app.models.document import Document
+    from backend.app.models.qshala_tag import QshalaQuestionMetadata, QshalaTag, QshalaTagChange
+    from backend.app.models.question import Question
+    from backend.app.models.question_meta import QuestionEditHistory, QuestionRepeat, QuestionTopicPath
+
+    db.rollback()
+    for m in (QshalaTagChange, QshalaTag, QuestionTopicPath, QuestionEditHistory, QshalaQuestionMetadata, QuestionRepeat):
+        db.query(m).filter(m.question_id.in_(qids)).delete(synchronize_session=False)
+    db.query(QuestionRepeat).filter(QuestionRepeat.document_id.in_(docs)).delete(synchronize_session=False)
+    db.query(Question).filter(Question.id.in_(qids)).delete(synchronize_session=False)
+    db.query(Document).filter(Document.id.in_(docs)).delete(synchronize_session=False)
+    db.commit()
+    db.close()
+
+
+def test_keep_candidate_across_decks_syncs_the_previous_deck_count():
+    from fastapi.testclient import TestClient
+
+    from backend.app.main import app
+    from backend.app.models.document import Document
+    from backend.app.models.question import Question
+
+    db, docs, qids = _keep_candidate_setup(False, [], False)
+    q_orig, q_cand, _ = qids
+    try:
+        r = TestClient(app).post(f"/api/v1/questions/{q_cand}/resolve-duplicate", json={"action": "MERGE", "keep": "CANDIDATE"})
+        assert r.status_code == 200, r.text
+        db.expire_all()
+        for d in docs:
+            live = db.query(Question).filter(Question.document_id == d).count()
+            assert db.get(Document, d).question_count == live, d
+        assert db.get(Question, q_orig).document_id == docs[1]
+    finally:
+        _keep_candidate_cleanup(db, docs, qids)
+
+
+def test_keep_candidate_takes_the_candidates_review_state_and_logs_it():
+    from fastapi.testclient import TestClient
+
+    from backend.app.main import app
+    from backend.app.models.question import Question
+    from backend.app.models.question_meta import QuestionEditHistory
+
+    db, docs, qids = _keep_candidate_setup(True, ["SUSPECT_PAIRING"], False)
+    q_orig, q_cand, _ = qids
+    try:
+        r = TestClient(app).post(f"/api/v1/questions/{q_cand}/resolve-duplicate", json={"action": "MERGE", "keep": "CANDIDATE"})
+        assert r.status_code == 200, r.text
+        db.expire_all()
+        kept = db.get(Question, q_orig)
+        assert kept.format_needs_review is False
+        assert "SUSPECT_PAIRING" not in (kept.anomalies_json or [])
+        hist = db.query(QuestionEditHistory).filter(QuestionEditHistory.question_id == q_orig,
+                                                    QuestionEditHistory.field == "format_needs_review").all()
+        assert hist, "the hold change must be logged"
+    finally:
+        _keep_candidate_cleanup(db, docs, qids)
