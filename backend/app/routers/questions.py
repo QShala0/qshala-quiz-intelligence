@@ -1019,6 +1019,13 @@ def resolve_question_duplicate(
                 original.embedding_model = q.embedding_model
             if q.content_hash:
                 original.content_hash = q.content_hash
+            # The kept row now IS the candidate: take its review state too. Otherwise a stale hold (and the original's
+            # script hold codes) outlive the content they were about; canonicalize below re-holds on a real HIGH anomaly.
+            original.anomalies_json = list(q.anomalies_json or [])
+            if bool(original.format_needs_review) != bool(q.format_needs_review):
+                from backend.app.services.ingestion.canonical_gate import set_format_review
+                set_format_review(original, bool(q.format_needs_review), actor="human", db=db,
+                                  reason="kept the duplicate candidate's content and review state")
 
             # Migrate candidate tags/paths/metadata onto canonical `original.id` before deleting candidate
             cand_tags = db.query(QshalaTag).filter(QshalaTag.question_id == q.id).all()
@@ -1099,6 +1106,9 @@ def resolve_question_duplicate(
         db.flush()
         sync_document_question_count(db, cand_doc_id)
         sync_document_question_count(db, orig_doc_id)
+        if prev_doc_id and prev_doc_id not in (cand_doc_id, orig_doc_id):
+            # Keep Candidate across decks moves the kept row into the candidate's deck: its old deck lost a row.
+            sync_document_question_count(db, prev_doc_id)
         db.commit()
         _invalidate_caches()
         o_item = db.query(Question, Document, Slide).\

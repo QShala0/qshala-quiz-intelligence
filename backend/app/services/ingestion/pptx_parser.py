@@ -55,6 +55,18 @@ UPLOAD_CONCURRENCY = int(os.getenv('UPLOAD_CONCURRENCY', '32'))
 UPLOAD_SLOTS = int(os.getenv('UPLOAD_SLOTS', '64'))
 
 
+_EXTERNAL_VIDEO_HOST = re.compile(r"(?:youtube\.com|youtu\.be|vimeo\.com)", re.IGNORECASE)
+
+
+def is_external_video_url(target_ref: Optional[str], rel_type: Optional[str] = "") -> bool:
+    """True for an external relationship that really points at a video: an http(s) URL that is a YouTube/Vimeo
+    link or sits on a "video" relationship. PowerPoint's placeholder target "NULL" (and any other non-URL) is not."""
+    ref = (target_ref or "").strip()
+    if not ref.lower().startswith(("http://", "https://")):
+        return False
+    return bool(_EXTERNAL_VIDEO_HOST.search(ref)) or "video" in (rel_type or "").lower()
+
+
 def _attach_template_media() -> bool:
     """PPTX_ATTACH_TEMPLATE_MEDIA=1 restores the old behaviour of filing layout/master/theme art under slide 1."""
     return os.getenv("PPTX_ATTACH_TEMPLATE_MEDIA", "").strip().lower() in {"1", "true", "yes", "on"}
@@ -826,7 +838,10 @@ class PPTXParser:
                     rel_type = (rel.reltype or "").lower()
                     target_ref = getattr(rel, "target_ref", "") or ""
                     if getattr(rel, "is_external", False):
-                        if re.search(r"(?:youtube\.com|youtu\.be|vimeo\.com)", target_ref, re.IGNORECASE) or "video" in rel_type:
+                        # PowerPoint writes an embedded clip's r:link as an external "video" relationship whose
+                        # target is the literal "NULL" (the real file sits on p14:media r:embed). Only a real
+                        # http(s) URL is an external video; anything else would become a bogus "NULL" clip.
+                        if is_external_video_url(target_ref, rel_type):
                             if target_ref not in seen_media_names:
                                 seen_media_names.add(target_ref)
                                 media_dict = self._media_item(target_ref, slide_idx, "video", "text/html", "", target_ref)
