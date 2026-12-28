@@ -1017,7 +1017,20 @@ def _mcq_split(ctx: Ctx) -> Tuple[str, List[str], bool]:
     return "", [], False
 
 
+# A deck that marks the right option in its own text: "Erin Brockovich (Correct)", "1930 (Correct)".
+_CORRECT_MARK_RE = re.compile(r"\s*\(\s*correct(?:\s+answer)?\s*\)\s*", re.I)
+
+
+def _marked_option(opts: List[str]) -> Optional[int]:
+    """Index of the one option carrying a "(Correct)" marker, or None (no marker, or more than one)."""
+    marked = [i for i, o in enumerate(opts) if _CORRECT_MARK_RE.search(o)]
+    return marked[0] if len(marked) == 1 else None
+
+
 def is_mcq(ctx: Ctx) -> bool:
+    _stem, _opts, _ = _mcq_split(ctx)
+    if 2 <= len(_opts) <= 6 and _marked_option(_opts) is not None:
+        return True            # options + "(Correct)" marker: an MCQ even without a letter on the answer slide
     if not ctx.ans:
         return False
     first = " ".join(_lines(" ".join(s["text"] for s in _text_shapes(ctx.ans))))[:200]
@@ -1029,6 +1042,9 @@ def is_mcq(ctx: Ctx) -> bool:
 
 def extract_mcq(ctx: Ctx) -> Dict[str, Any]:
     stem, opts, printed = _mcq_split(ctx)
+    marked = _marked_option(opts)
+    opts = [_CORRECT_MARK_RE.sub(" ", o).strip() for o in opts]
+    stem = _CORRECT_MARK_RE.sub(" ", stem).strip()
     ans_text = " ".join(" ".join(_lines(s["text"])) for s in _text_shapes(ctx.ans)) if ctx.ans else ""
     m = _ANSWER_LETTER_RE.match(ans_text)
     letter = m.group(1).upper() if m else None
@@ -1044,6 +1060,12 @@ def extract_mcq(ctx: Ctx) -> Dict[str, Any]:
         elif ans_body and norm(ans_body) != norm(options[idx]["text"]) and norm(ans_body) not in norm(options[idx]["text"]) \
                 and norm(options[idx]["text"]) not in norm(ans_body):
             ctx.reasons.append("answer text does not match the option for that letter")
+            conf = 0.6
+    elif marked is not None and marked < len(options):
+        letter = options[marked]["letter"]
+        if ans_body and norm(ans_body) != norm(options[marked]["text"]) and norm(ans_body) not in norm(options[marked]["text"]) \
+                and norm(options[marked]["text"]) not in norm(ans_body):
+            ctx.reasons.append("the option marked (Correct) does not match the answer slide")
             conf = 0.6
     else:
         match = [o["letter"] for o in options if norm(o["text"]) == norm(ans_body) and ans_body]

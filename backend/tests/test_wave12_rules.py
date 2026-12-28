@@ -77,3 +77,42 @@ def test_pipeline_keeps_extractor_hold_codes():
     from backend.app.services.ingestion.pipeline import _with_script_codes
     assert _with_script_codes(["ANSWER_EMPTY"], ["UNCLAIMED_SLIDE_FALLBACK", "SUSPECT_PAIRING"]) == ["ANSWER_EMPTY", "SUSPECT_PAIRING"]
     assert _with_script_codes(None, None) is None
+
+
+# ------------------------------------------------------------------ MCQ "(Correct)" splitter
+
+def _mcq_ctx(option_text):
+    from types import SimpleNamespace
+    from backend.app.services.ingestion.format_extractors import Ctx, with_shapes
+    from backend.app.services.ingestion.slide_roles import DeckAnalysis, Unit
+    q = {"slide_number": 5, "extracted_text": "", "shapes": [
+        {"id": 1, "type": "TEXT_BOX", "name": "Title 1", "text": "7."},
+        {"id": 2, "type": "TEXT_BOX", "name": "Content", "text": "Which movie tells the story of a paralegal who took on PG&E?"}]}
+    opts = {"slide_number": 6, "extracted_text": "", "shapes": [{"id": 3, "type": "TEXT_BOX", "name": "Content", "text": option_text}]}
+    ans = {"slide_number": 8, "extracted_text": "", "shapes": [{"id": 4, "type": "TEXT_BOX", "name": "Content", "text": "Erin Brockovich"}]}
+    by_no = {5: with_shapes(q), 6: with_shapes(opts), 8: with_shapes(ans)}
+    unit = Unit(index=0, content_slides=[5, 6], marker_slide=None, answer_slide=8, extra_answer_slides=[],
+                self_contained=False, round_key=None, round_number=None, round_name="Industry Insights", section="MAIN",
+                slot="LIVE", play_mode=None, team=None, hidden=False)
+    analysis = DeckAnalysis(roles={}, units=[unit], rounds=[], noise=set())
+    extractor = SimpleNamespace(extract_answer_and_explanation=lambda *a, **kw: ("Erin Brockovich", ""))
+    return Ctx(unit, by_no, analysis, extractor)
+
+
+def test_correct_marker_makes_an_mcq_and_is_stripped():
+    from backend.app.services.ingestion.format_extractors import extract_mcq, is_mcq
+    ctx = _mcq_ctx("The Verdict\nMichael Clayton\nLegally Blonde\nErin Brockovich (Correct)")
+    assert is_mcq(ctx)
+    r = extract_mcq(ctx)
+    p = r.get("format_payload") or r.get("payload") or r
+    blob = repr(r)
+    assert "(Correct)" not in blob and "(correct)" not in blob.lower()
+    assert p["correct_letter"] == "D"
+    assert [o["text"] for o in p["options"]] == ["The Verdict", "Michael Clayton", "Legally Blonde", "Erin Brockovich"]
+
+
+def test_no_marker_or_two_markers_is_not_an_mcq_by_marker():
+    from backend.app.services.ingestion.format_extractors import _marked_option
+    assert _marked_option(["A", "B", "C"]) is None
+    assert _marked_option(["A (Correct)", "B (correct)", "C"]) is None
+    assert _marked_option(["121", "1930 (Correct)", "911", "1088"]) == 1
