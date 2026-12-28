@@ -18,6 +18,7 @@ _UNTRUSTED_SUBTOPICS = (
     "portfolio builder", "audience questions", "tie breakers", "buffer questions",
     "prelims", "finals", "reserve", "visual clue", "audio", "audio clue", "video clue",
     "mcq", "multiple choice", "standard qa", "direct qa",
+    "hotspot", "hotspot round", "hot spot",
 )
 
 
