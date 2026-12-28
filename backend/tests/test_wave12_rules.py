@@ -29,3 +29,51 @@ def test_empty_table_is_not_a_text_shape():
         {"id": 3, "type": "TABLE", "name": "Table 2", "text": "Row1 | Val1"},
     ]}
     assert [s["id"] for s in _text_shapes(slide)] == [2, 3]
+
+
+# ------------------------------------------------------------------ R2: written-round fallback refuses to pair
+
+def _wr_slides():
+    s = [{"id": f"s{n}", "slide_number": n, "extracted_text": f"{n - 9}. Question number {n - 9} about something?"}
+         for n in range(10, 15)]
+    s.append({"id": "s15", "slide_number": 15, "extracted_text": "EXCHANGE SHEETS"})
+    s.append({"id": "s16", "slide_number": 16, "extracted_text": "1. Alpha 2. Beta 3. Gamma 4. Delta 5. Epsilon"})
+    return s
+
+
+def test_grouped_answers_are_refused_not_assigned():
+    from backend.app.services.ingestion.question_extractor import QuestionExtractor
+    slides = _wr_slides()
+    recovered = [{"slide_id": f"s{n}", "answer_slide_id": "s16", "question_text": slides[n - 10]["extracted_text"],
+                  "answer": "1. Alpha 2. Beta 3. Gamma 4. Delta 5. Epsilon", "anomalies_json": ["UNCLAIMED_SLIDE_FALLBACK"]}
+                 for n in range(10, 15)]
+    recovered.append({"slide_id": "s15", "answer_slide_id": "s16", "question_text": "EXCHANGE SHEETS", "answer": "x"})
+    recovered.append(dict(recovered[0], slide_id="s10b"))       # a repeat of question 1
+    out = QuestionExtractor()._refuse_grouped_answers(recovered, slides)
+    assert len(out) == 5
+    for q in out:
+        assert q["answer"] == ""
+        assert q["format_needs_review"] is True
+        assert "SUSPECT_PAIRING" in q["anomalies_json"]
+        assert "Round answers: 1. Alpha 2. Beta" in q["review_reason"]
+
+
+def test_single_answer_slide_pairs_are_left_alone():
+    from backend.app.services.ingestion.question_extractor import QuestionExtractor
+    rec = [{"slide_id": "a", "answer_slide_id": "b", "question_text": "Who?", "answer": "Me"},
+           {"slide_id": "c", "answer_slide_id": "d", "question_text": "What?", "answer": "That"}]
+    assert QuestionExtractor()._refuse_grouped_answers(rec, []) == rec
+
+
+def test_two_rows_on_one_answer_slide_are_a_duplicate_not_a_written_round():
+    from backend.app.services.ingestion.question_extractor import QuestionExtractor
+    rec = [{"slide_id": "a", "answer_slide_id": "z", "question_text": "Which racquet sport is this ad about?", "answer": "Pickleball"},
+           {"slide_id": "b", "answer_slide_id": "z", "question_text": "PRELIM AV Which racquet sport is this ad about?", "answer": "Pickleball"}]
+    out = QuestionExtractor()._refuse_grouped_answers(rec, [])
+    assert [q["answer"] for q in out] == ["Pickleball", "Pickleball"]
+
+
+def test_pipeline_keeps_extractor_hold_codes():
+    from backend.app.services.ingestion.pipeline import _with_script_codes
+    assert _with_script_codes(["ANSWER_EMPTY"], ["UNCLAIMED_SLIDE_FALLBACK", "SUSPECT_PAIRING"]) == ["ANSWER_EMPTY", "SUSPECT_PAIRING"]
+    assert _with_script_codes(None, None) is None
