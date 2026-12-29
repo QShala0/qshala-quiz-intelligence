@@ -250,7 +250,7 @@ def main() -> int:
     ap.add_argument("--plan", default=None, help="MCQ plan JSON (outside the repo)")
     ap.add_argument("--sections", default="mcq,letter,nav")
     ap.add_argument("--groups", default="MCQ_FILL,MCQ_VOCAB,MCQ_UNMARKED")
-    ap.add_argument("--lvc-ids", default=str(Path.home() / "qshala_wave9" / "wave12_lvc_quarantine_ids.json"))
+    ap.add_argument("--lvc-ids", default=None, help="JSON list of LVC question ids; default: the LVC round detector")
     ap.add_argument("--out-dir", default=str(Path.home() / "qshala_wave9"))
     ap.add_argument("--json-out", default=None)
     args = ap.parse_args()
@@ -262,7 +262,7 @@ def main() -> int:
     plan = json.loads(Path(args.plan).read_text(encoding="utf-8")) if args.plan else {}
     if "mcq" in sections and not plan and not args.undo:
         raise SystemExit("--plan is required for the mcq section")
-    lvc = set(json.loads(Path(args.lvc_ids).read_text())) if Path(args.lvc_ids).exists() else set()
+    lvc = set(json.loads(Path(args.lvc_ids).read_text())) if args.lvc_ids else None
     _ensure_env()
     from backend.app.database import SessionLocal
 
@@ -270,6 +270,10 @@ def main() -> int:
     try:
         if db.get_bind().dialect.name != "postgresql":
             raise SystemExit("refusing to run: not connected to Postgres")
+        if lvc is None and not args.undo:
+            from backend.app.services.ingestion.lvc import lvc_question_ids
+            lvc = set(lvc_question_ids(db))
+            db.rollback()                  # run() starts its own (READ ONLY on a dry run) transaction
         res = undo(db, Path(args.undo), args.apply) if args.undo else \
             run(db, args.apply, out_dir, plan, sections, set(args.groups.split(",")), lvc)
     finally:

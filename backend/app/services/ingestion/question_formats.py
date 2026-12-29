@@ -27,6 +27,7 @@ FMT_LIST_IT = "LIST_IT"
 FMT_STANDARD_QA = "STANDARD_QA"
 FMT_CONNECT = "CONNECT"        # CONNECT_4 is the legacy alias of CONNECT
 FMT_MCQ = "MCQ"
+FMT_LVC = "LVC"         # Long Visual Connect: one row per round (sets of numbered clues, one theme answer)
 
 FORMAT_LABELS: Dict[str, str] = {
     FMT_QA: "Question and Answer (Direct)",
@@ -44,6 +45,7 @@ FORMAT_LABELS: Dict[str, str] = {
     FMT_LIST_IT: "List It",
     FMT_STANDARD_QA: "Question and Answer",
     FMT_MCQ: "Multiple Choice",
+    FMT_LVC: "Long Visual Connect",
 }
 
 

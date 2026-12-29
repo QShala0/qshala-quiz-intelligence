@@ -27,7 +27,7 @@ HIGH, MEDIUM, LOW = "HIGH", "MEDIUM", "LOW"
 SEVERITY_ORDER = {HIGH: 0, MEDIUM: 1, LOW: 2}
 
 # Formats whose canonical payload must carry an ``extraction`` dict (see CLAUDE.md domain rules).
-PAYLOAD_FORMATS = {"STEPPED_CLUE", "CONNECT", "CONNECT_4", "LIST_IT", "ARRANGE_ORDER", "IMAGE_REVEAL"}
+PAYLOAD_FORMATS = {"STEPPED_CLUE", "CONNECT", "CONNECT_4", "LIST_IT", "ARRANGE_ORDER", "IMAGE_REVEAL", "LVC"}
 IMAGE_FORMATS = {"IMAGE_REVEAL", "CONNECT", "CONNECT_4"}
 # Formats where the answer legitimately is an unsorted/sorted item prompt inside the text.
 _ANSWER_ECHO_SKIP = {"ARRANGE_ORDER"}

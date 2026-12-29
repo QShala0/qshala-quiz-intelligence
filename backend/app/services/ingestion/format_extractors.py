@@ -33,6 +33,7 @@ FMT_CONNECT = "CONNECT"
 FMT_STEPPED_CLUE = "STEPPED_CLUE"
 FMT_ARRANGE_ORDER = "ARRANGE_ORDER"
 FMT_MCQ = "MCQ"
+FMT_LVC = "LVC"
 
 DEFAULT_LADDER = [(20, 15), (15, 10), (10, 5)]
 LIST_IT_OPTIONS, LIST_IT_TICKS, LIST_IT_CROSSES = 9, 6, 3
@@ -221,6 +222,7 @@ class Ctx:
 
     def __init__(self, unit: Unit, by_no: Dict[int, Dict[str, Any]], analysis: DeckAnalysis, extractor):
         self.unit = unit
+        self.by_no = by_no
         self.slides = [by_no[n] for n in unit.content_slides]
         self.first = self.slides[0]
         self.ans = by_no.get(unit.answer_slide) if unit.answer_slide else None
@@ -1138,6 +1140,87 @@ def extract_mcq(ctx: Ctx) -> Dict[str, Any]:
     return _result(ctx, FMT_MCQ, payload, conf, stem, answer, options=opt_list or None)
 
 
+# ------------------------------------------------------------------------------------------------ LONG VISUAL CONNECT
+
+
+def is_lvc(ctx: Ctx) -> bool:
+    """The unit is a whole LVC round (slide_roles found it with lvc.find_lvc_rounds before the question walk)."""
+    return getattr(ctx.unit, "lvc", None) is not None
+
+
+def _slide_text_without_number(slide: Optional[Dict[str, Any]]) -> str:
+    """The text of a clue / reveal slide without its "N." label (the label repeats on some decks' reveal slides)."""
+    if not slide:
+        return ""
+    lines = []
+    for sh in _text_shapes(slide):
+        for line in _lines(sh["text"]):
+            if _NUMBER_BADGE_RE.match(line) or _PUNCT_BADGE_RE.match(line):
+                continue
+            lines.append(re.sub(r"^\s*\d{1,2}\s*[.)]\s+", "", line).strip())
+    return " ".join(l for l in lines if l).strip()
+
+
+def extract_lvc(ctx: Ctx) -> Dict[str, Any]:
+    """One row for the round: sets of numbered clues (pictures and/or text, each with its own reveal answer when the
+    deck reveals them) and the theme answer. Clue count, set count and set sizes come from the slides."""
+    r = ctx.unit.lvc
+    by_no = ctx.by_no
+    ctx.reasons.extend(r.reasons)
+    sets_out: List[Dict[str, Any]] = []
+    by_set: Dict[Optional[int], List[Dict[str, Any]]] = {}
+    missing_answer = 0
+    # a picture on 3+ clue slides of the round is the round's own furniture (logo, frame), not a clue
+    per_clue = {}
+    for c in r.clues:
+        for u in _urls(_clue_media(by_no[c.slide], ctx.noise, "image")) if by_no.get(c.slide) else []:
+            per_clue.setdefault(u, set()).add(c.n)
+    round_art = {u for u, ns in per_clue.items() if len(ns) >= 3}
+    for c in r.clues:
+        s = by_no.get(c.slide)
+        a = by_no.get(c.answer_slide) if c.answer_slide is not None else None
+        clue = {"n": c.n, "images": [u for u in (_urls(_clue_media(s, ctx.noise, "image")) if s else []) if u not in round_art],
+                "text": _slide_text_without_number(s),
+                "answer": _slide_text_without_number(a),
+                "answer_images": _urls(_clue_media(a, ctx.noise, "image")) if a else []}
+        if not clue["images"] and not clue["text"]:
+            ctx.reasons.append(f"clue {c.n} has no picture or text")
+        if a is None:
+            missing_answer += 1
+        by_set.setdefault(c.set_no, []).append(clue)
+    if r.sets:
+        for st in r.sets:
+            sets_out.append({"set_no": st.set_no, "points": st.points, "wrong": st.wrong, "clues": by_set.get(st.set_no, [])})
+        stray = by_set.get(None)
+        if stray:                    # clues before the first set header: their own set, so nothing is dropped
+            sets_out.insert(0, {"set_no": 0, "points": None, "wrong": None, "clues": stray})
+    else:
+        sets_out.append({"set_no": 1, "points": None, "wrong": None, "clues": by_set.get(None, [])})
+    theme = _slide_text_without_number(ctx.ans)       # the whole theme slide ("Word | in | three lines!"), not line 1
+    expl = ""
+    if not theme:
+        ctx.reasons.append("no theme answer")
+    from backend.app.services.ingestion.lvc import SET_RE
+    rules_text = " ".join(t for t in (_slide_text_without_number(by_no.get(n)) for n in r.preamble_slides if by_no.get(n))
+                          if t and not SET_RE.match(t)).strip()          # set headers are not rules
+    n_clues = len(r.clues)
+    clue_texts = [c["text"] for st in sets_out for c in st["clues"] if c["text"]]
+    q_text = f"Long Visual Connect: what connects these {n_clues} clues?"
+    if clue_texts:
+        q_text += " " + " / ".join(clue_texts)
+    conf = 0.92
+    if r.reasons or not theme:
+        conf = 0.75 if theme else 0.5
+    if missing_answer and missing_answer < n_clues:
+        ctx.reasons.append(f"{missing_answer} of {n_clues} clues have no reveal answer")
+    payload = {"type": FMT_LVC, "theme_answer": theme, "sets": sets_out, "rules_text": rules_text[:600] or None,
+               "clue_count": n_clues, "set_count": len([st for st in sets_out if st["clues"]]),
+               "stated_clue_count": r.stated_count, "signals": list(r.signals)}
+    if r.reveal_answers:
+        payload["reveal_answers"] = list(r.reveal_answers)     # shown in order, not tied to a clue (see reasons)
+    return _result(ctx, FMT_LVC, payload, conf, q_text, theme, expl)
+
+
 # ------------------------------------------------------------------------------------------------ STANDARD QA
 
 
@@ -1204,7 +1287,7 @@ def restore_from_export(ctx: Ctx) -> Optional[Dict[str, Any]]:
     start = next((i for i, s in enumerate(ctx.slides) if parse_blob(s.get("speaker_notes"))), 0)
     slides = ctx.slides[start:]
     urls: List[str] = []
-    for s in slides + ([ctx.ans] if ctx.ans else []):
+    for s in slides + ([ctx.ans] if ctx.ans else []) + ctx.extras:   # extras last: an LVC's reveal answers live there
         for sh in s.get("shapes") or []:
             if sh.get("type") == "PICTURE" and sh.get("media_url") and not is_timer_shape(sh):
                 if sh["media_url"] not in urls:
@@ -1237,6 +1320,8 @@ def restore_from_export(ctx: Ctx) -> Optional[Dict[str, Any]]:
 
 
 def detect_format(ctx: Ctx) -> str:
+    if is_lvc(ctx):                 # above everything, CONNECT included: "Long Visual Connect" matches _CONNECT_ROUND_RE
+        return FMT_LVC
     if ctx.unit.self_contained:
         return FMT_LIST_IT
     if any(is_image_reveal(s) for s in ctx.slides):
@@ -1255,7 +1340,7 @@ def detect_format(ctx: Ctx) -> str:
 _EXTRACTORS = {
     FMT_LIST_IT: extract_list_it, FMT_IMAGE_REVEAL: extract_image_reveal, FMT_CONNECT: extract_connect,
     FMT_STEPPED_CLUE: extract_stepped_clue, FMT_ARRANGE_ORDER: extract_arrange, FMT_MCQ: extract_mcq,
-    FMT_STANDARD_QA: extract_standard,
+    FMT_STANDARD_QA: extract_standard, FMT_LVC: extract_lvc,
 }
 
 

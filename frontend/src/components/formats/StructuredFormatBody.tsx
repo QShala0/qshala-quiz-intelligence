@@ -1,5 +1,5 @@
 import { HistoricalQuestion } from '../../lib/types';
-import { isArrange, isConnect, isImageReveal, isListIt, isMcq, isStepped } from '../../lib/formatPayloads';
+import { isArrange, isConnect, isImageReveal, isListIt, isLvc, isMcq, isStepped } from '../../lib/formatPayloads';
 import { isPlaceholderIcon } from '../../lib/placeholderIcons';
 import ListItView from './ListItView';
 import ImageRevealView from './ImageRevealView';
@@ -7,6 +7,7 @@ import ConnectGrid from './ConnectGrid';
 import SteppedClueView from './SteppedClueView';
 import ArrangeView from './ArrangeView';
 import McqView from './McqView';
+import LvcView from './LvcView';
 
 /** The bits of a question the views read: a saved question or a generated one both fit. */
 export interface StructuredSource {
@@ -56,5 +57,6 @@ export default function StructuredFormatBody({ q, getImageSrc, handleImgError, s
     );
   }
   if (isMcq(p)) return <McqView payload={p} />;
+  if (isLvc(p)) return <LvcView payload={p} getImageSrc={getImageSrc} handleImgError={handleImgError} setPreviewImage={setPreviewImage} />;
   return null;
 }
