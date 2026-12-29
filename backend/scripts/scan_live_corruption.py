@@ -84,9 +84,14 @@ def d_answer_in_qt(qt: str, ans: str, **_):
     return None
 
 
-def d_mcq_prefix(ans: str, **_):
+def d_mcq_prefix(ans: str, qt: str = "", **_):
     if _MCQ_PREFIX.match(ans or "") and not re.match(r"^[A-D]\.\s+[A-Z][a-z]+\s+[A-Z][a-z]+\s+(?:Jewellers|& Sons|Ltd|Group|Co)\b", ans or ""):
-        return ("Answer starts with an MCQ letter prefix", _MCQ_PREFIX.sub("", ans, count=1).strip(), "high")
+        rest = _MCQ_PREFIX.sub("", ans, count=1).strip()
+        # "C. Rajagopalachari", "B. Pattabhi Sitaramayya": the letter is the person's initial, not an option letter.
+        # Without the options in the question text there is nothing to tie the letter to, so a name is left alone.
+        if re.match(r"^[A-Z][a-z]", rest) and norm(rest) not in norm(qt or ""):
+            return None
+        return ("Answer starts with an MCQ letter prefix", rest, "high")
     return None
 
 

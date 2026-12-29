@@ -93,3 +93,14 @@ def test_lettered_multipart_and_quoted_options_are_not_merged_mcqs(qt):
 ])
 def test_lettered_real_options_are_still_merged_mcqs(qt):
     assert s.d_lettered_inline_options(qt=qt, fmt="STANDARD_QA")
+
+
+def test_mcq_letter_prefix_initial_of_a_name_is_not_a_letter():
+    # live false positives (29 Dec): written-round answers whose "letter" is the person's initial
+    qt = "This prolific writer was one of the first recipients of the Bharat Ratna. Who are we talking about?"
+    assert s.d_mcq_prefix(ans="C. Rajagopalachari", qt=qt) is None
+    assert s.d_mcq_prefix(ans="B. Pattabhi Sitaramayya", qt="Who is this member of the Constituent Assembly?") is None
+    # real option letters: the options are in the question text, or the answer is not a name
+    qt2 = "What was Union Bank promoting? Joint Accounts Home Loans Loans for Women Accounts for Minors"
+    assert s.d_mcq_prefix(ans="A. Joint Accounts", qt=qt2)[1] == "Joint Accounts"
+    assert s.d_mcq_prefix(ans="B. 1930", qt="What number has been blanked out here?")[1] == "1930"

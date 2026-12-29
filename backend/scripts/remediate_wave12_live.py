@@ -43,11 +43,11 @@ ACTOR = "script:remediate_wave12_live"
 LETTER = {   # id prefix -> answer it must have now
     "7bcba547": "A. Joint Accounts",
     "70fa4bc0": "A. Independent Monetary Policy (Setting Interest Rates)",
-    "cb6647bc": "C. Rajagopalachari",
     "d5d06747": "B. Muhurat Trading",
     "8739a9dd": "B. 1930",
-    "b77dcbc1": "B. Pattabhi Sitaramayya",
 }
+# Not letters, left alone (owner review 29 Dec): "C. Rajagopalachari" (cb6647bc) and "B. Pattabhi Sitaramayya" (b77dcbc1)
+# are written-round answers where the letter is the person's initial (Chakravarti, Bhogaraju).
 NAV = {     # id prefix -> the start the question must have now
     "61cdfe58": "JUMP TO PRELIM AV POTPOURRI AV POTPOURRI AV ",
     "1e6dfde1": "PRELIM AV ",
