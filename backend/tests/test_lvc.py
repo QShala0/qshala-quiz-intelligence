@@ -11,6 +11,7 @@ Fixtures mirror the slide structure of the real LVC decks seen in the bank (no d
   * "no_sets"        no sets or points, "Theme?", an unnumbered reveal
   * "mini_connects"  hidden reserve round, each clue "N. Connect:" with pictures, "Answers!" + "Theme Answer!" label
 """
+import re
 from typing import Any, Dict, List, Optional
 
 from backend.app.services.ingestion import lvc
@@ -361,3 +362,92 @@ def test_exported_round_is_found_again_by_the_detector(tmp_path):
     assert notes.startswith("QSHALA-FORMAT v1")                       # restore_from_export reads it back
     # the answer never appears before the theme answer slide
     assert not any("Answer 1" in v.text for v in views[:r.theme_answer_slide - 1])
+
+
+# ------------------------------------------------------------------------------------------------ verified fixture
+# The owner's verified slide map of a real 9-clue round (title at 60, theme answer at 78, reveal 79-96), with neutral
+# text: this repo is public. Answer slides in the reveal carry a picture and NO text (the deck's alt text is an
+# image-search caption). Run through the same classifier + extractor as an upload.
+
+def deck_verified_9_clue_round() -> List[Dict[str, Any]]:
+    s: List[Dict[str, Any]] = []
+    n = 1
+    while n < 58:                                                     # ordinary question / ANSWER / answer triples
+        s.append(_slide(n, f"Q{n}. An ordinary question about topic {n}?", pics=1)); n += 1
+        s.append(_slide(n, "ANSWER")); n += 1
+        s.append(_slide(n, f"Ordinary answer {n}")); n += 1
+    while n < 60:
+        s.append(_slide(n, "SCORES!" if n == 58 else "")); n += 1
+    s.append(_slide(60, "LONG VISUAL CONNECT\nROUND 2", pics=1))
+    s.append(_slide(61, "Round 2 - Long Visual Connect", "9 elements spread across 3 sets\nWrite the overall theme on the "
+                        "sheet of paper\nDo not shout"))
+    layout = {62: ("SET 1 +30",), 66: ("ANSWER?", "SET 1 +30"), 67: ("SET 2 +20",), 71: ("ANSWER?", "SET 2 +20"),
+              72: ("SET 3 +10",), 76: ("ANSWER?", "SET 3 +10"), 77: ("WHAT\u2019S THE THEME?",), 78: ("Theme word",)}
+    clue_slide = {63: 1, 64: 2, 65: 3, 68: 4, 69: 5, 70: 6, 73: 7, 74: 8, 75: 9}
+    for k in range(62, 79):
+        if k in layout:
+            s.append(_slide(k, *layout[k]))
+        elif clue_slide[k] == 6:
+            s.append(_slide(k, "6.", "A text-only clue with no picture."))
+        elif clue_slide[k] == 9:
+            s.append(_slide(k, "9.", pic_md5s=[f"rebus{i}" for i in range(5)]))
+        else:
+            s.append(_slide(k, f"{clue_slide[k]}.", pic_md5s=[f"clue{clue_slide[k]}"]))
+    k = 79
+    for c in range(1, 10):                                            # reveal: clue again, then a text-less answer picture
+        if c == 6:
+            s.append(_slide(k, "6.", "A text-only clue with no picture."))
+        elif c == 9:
+            s.append(_slide(k, "9.", pic_md5s=[f"rebus{i}" for i in range(5)]))
+        else:
+            s.append(_slide(k, f"{c}.", pic_md5s=[f"clue{c}"]))
+        ans = _slide(k + 1, pic_md5s=[f"answer{c}"])
+        ans["shapes"][-1]["alt_text"] = f"An image-search caption about answer {c}"
+        s.append(ans)
+        k += 2
+    s.append(_slide(97, "AUDIENCE QUESTIONS"))
+    s.append(_slide(98, "Which phrase is shown here?", pics=1))
+    s.append(_slide(99, "ANSWER"))
+    s.append(_slide(100, "A phrase"))
+    return s
+
+
+def _upload_extract(slides):
+    from backend.app.services.ingestion.question_extractor import QuestionExtractor
+    from backend.app.services.ingestion.slide_classifier import SlideClassifier
+    for sl, t in zip(slides, SlideClassifier().classify_deck(slides)):
+        sl["slide_type"] = t
+    return QuestionExtractor().extract_from_slides(slides, doc_title="fixture", doc_year=None)
+
+
+def test_verified_round_detection_matches_the_slide_map():
+    (r,) = _rounds(deck_verified_9_clue_round())
+    assert (r.start, r.end) == (60, 96)
+    assert [(st.set_no, st.points) for st in r.sets] == [(1, 30), (2, 20), (3, 10)]
+    assert [c.slide for c in r.clues] == [63, 64, 65, 68, 69, 70, 73, 74, 75]
+    assert [c.answer_slide for c in r.clues] == [80, 82, 84, 86, 88, 90, 92, 94, 96]
+    assert (r.theme_prompt_slide, r.theme_answer_slide) == (77, 78)
+    assert r.stated_count == 9 and not r.reasons
+
+
+def test_verified_round_is_one_question_through_the_upload_path():
+    qs = _upload_extract(deck_verified_9_clue_round())
+    lvc_rows = [q for q in qs if q.get("question_format") == "LVC"]
+    assert len(lvc_rows) == 1                                         # reason 4: 37 slides, ONE question
+    q = lvc_rows[0]
+    assert q["source_slide_range"] == "Slide 60-96" and q["answer"] == "Theme word"
+    for other in qs:                                                  # reason 1: the ANSWER? prompts pair with nothing
+        if other is q:
+            continue
+        nums = [int(x) for x in re.findall(r"\d+", other["source_slide_range"])]
+        assert nums[-1] < 60 or nums[0] > 96, other["source_slide_range"]
+    p = q["format_payload"]
+    assert [(st["set_no"], st["points"], len(st["clues"])) for st in p["sets"]] == [(1, 30, 3), (2, 20, 3), (3, 10, 3)]
+    clues = {c["n"]: c for st in p["sets"] for c in st["clues"]}
+    assert all(clues[n]["images"] for n in (1, 2, 3, 4, 5, 7, 8))    # reason 3: a bare "1." is a clue, not junk
+    assert clues[6]["text"] and not clues[6]["images"]                # text-only clue
+    assert len(clues[9]["images"]) == 5                               # the five-picture rebus
+    for n, c in clues.items():                                        # reason 2: picture-only reveal answers
+        assert c["answer"] == "" and c["answer_images"], n
+        assert c["answer_alt_text"].startswith("An image-search caption"), n   # evidence, never the answer
+

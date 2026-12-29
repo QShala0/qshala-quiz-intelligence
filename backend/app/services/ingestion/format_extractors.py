@@ -1183,6 +1183,12 @@ def extract_lvc(ctx: Ctx) -> Dict[str, Any]:
                 "text": _slide_text_without_number(s),
                 "answer": _slide_text_without_number(a),
                 "answer_images": _urls(_clue_media(a, ctx.noise, "image")) if a else []}
+        if a is not None and not clue["answer"]:
+            # a picture-only reveal answer: keep its alt text (usually an image-search caption) as evidence for a
+            # person or the vision step; it is never copied into `answer`
+            alts = [sh.get("alt_text") for sh in _clue_media(a, ctx.noise, "image") if sh.get("alt_text")]
+            if alts:
+                clue["answer_alt_text"] = alts[0]
         if not clue["images"] and not clue["text"]:
             ctx.reasons.append(f"clue {c.n} has no picture or text")
         if a is None:

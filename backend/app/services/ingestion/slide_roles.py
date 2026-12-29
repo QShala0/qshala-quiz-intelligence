@@ -493,13 +493,13 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
         s = by_no[n]
         role = roles[n]
 
-        if n in lvc_at and role.role == ROUND_HEADER and i + 1 < len(nums):
-            r = lvc_at.pop(n)                # the header opens the round below; the LVC unit starts after it
-            r.start = nums[i + 1]
-            r.all_slides = [x for x in r.all_slides if x != n]
-            r.preamble_slides = [x for x in r.preamble_slides if x != n]
-            lvc_at[r.start] = r
-        elif n in lvc_at:
+        if n in lvc_at and role.role == ROUND_HEADER:
+            # the title slide opens the round (round name / number) AND stays the first slide of the LVC unit
+            cur_round = RoundInfo(key=len(rounds), number=role.detail.get("number"), name=role.detail.get("name"),
+                                  header_slide=n)
+            rounds.append(cur_round)
+            section, team = SECTION_MAIN, None
+        if n in lvc_at:
             r = lvc_at.pop(n)
             pos = {x: k for k, x in enumerate(nums)}
             content_idx = [pos[x] for x in r.content_slides if x in pos]
