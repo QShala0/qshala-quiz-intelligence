@@ -232,6 +232,10 @@ def _parse_from(views: List[SlideView], k1: int) -> Optional[LvcRound]:
         if k < k1:
             continue
         cn = _clue_number(v)
+        if not cn and expected > 1 and v.lines:
+            m = CLUE_RE.match(v.lines[0])           # the next number in the run: a long (table) clue is still a clue
+            if m and int(m.group(1)) == expected:
+                cn = (expected, " ".join([m.group(2)] + v.lines[1:]).strip()[:400])
         if cn and cn[0] == expected:
             clues.append(LvcClue(cn[0], v.n, cur.set_no if cur else None, cn[1]))
             clue_slides.append(v.n)
@@ -308,6 +312,29 @@ def _parse_from(views: List[SlideView], k1: int) -> Optional[LvcRound]:
         paired = sum(1 for c in clues if c.answer_slide is not None)
         if paired >= 3:
             signals.append("NUMBERED_REVEAL")
+        if r == 1 and k < len(views) and _set_header(views[k]):
+            # a reveal laid out by set ("Set 1", its answers, "Set 2", ...): answers in clue order
+            ans_k: List[int] = []
+            j = k
+            while j < len(views) and len(ans_k) < len(clues):
+                v = views[j]
+                if _set_header(v):
+                    reveal.append(v.n)
+                elif v.lines and not BOUNDARY_RE.match(v.first):
+                    ans_k.append(j)
+                    reveal.append(v.n)
+                else:
+                    break
+                j += 1
+            if len(ans_k) == len(clues):
+                for c, a in zip(clues, ans_k):
+                    c.answer_slide = views[a].n
+                r = len(clues) + 1
+                if "NUMBERED_REVEAL" not in signals:
+                    signals.append("SET_REVEAL")
+            else:
+                reasons.append(f"set-by-set reveal shows {len(ans_k)} answers for {len(clues)} clues: not paired")
+                r = len(clues) + 1
         if r == 1:
             reasons.append("per-clue answers are not numbered on the reveal slides: not paired")
             # the reveal still belongs to the round: take its slides up to the next boundary (at most 2 per clue)

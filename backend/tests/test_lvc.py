@@ -451,3 +451,32 @@ def test_verified_round_is_one_question_through_the_upload_path():
         assert c["answer"] == "" and c["answer_images"], n
         assert c["answer_alt_text"].startswith("An image-search caption"), n   # evidence, never the answer
 
+
+
+def test_long_table_clue_and_set_by_set_reveal():
+    # rules slide naming the round, 3 sets of 3 numbered clues (one is a long table), "THEME?", the theme, then
+    # "ANSWERS" with the answers laid out set by set
+    s = [_slide(1, "Session 5"), _slide(2, "Topic: something"),
+         _slide(3, "Long Visual Connect", "9 elements divided into sets of 3 each | Find the common theme or connection")]
+    n, c = 4, 1
+    for set_no, (p, w) in enumerate(((30, 15), (20, 10), (10, 0)), 1):
+        s.append(_slide(n, f"Set {set_no}", f"+{p}/-{w}")); n += 1
+        for _ in range(3):
+            body = (" | ".join(f"Row {i} of a long table" for i in range(40))) if c == 8 else f"A text clue number {c}"
+            s.append(_slide(n, f"{c}.", body, pics=1)); n += 1; c += 1
+    s.append(_slide(n, "THEME?")); n += 1
+    s.append(_slide(n, "The theme", pics=1)); n += 1
+    s.append(_slide(n, "ANSWERS")); n += 1
+    a = 1
+    for set_no, (p, w) in enumerate(((30, 15), (20, 10), (10, 0)), 1):
+        s.append(_slide(n, f"Set {set_no}", f"+{p}/-{w}")); n += 1
+        for _ in range(3):
+            s.append(_slide(n, f"Answer {a}", pics=1)); n += 1; a += 1
+    s.append(_slide(n, "Team Presentations")); n += 1
+    (r,) = _rounds(s)
+    table = next(x["slide_number"] for x in s if "long table" in (x["extracted_text"] or ""))
+    assert len(r.clues) == 9 and r.clues[7].slide == table           # the 700-character table clue is clue 8
+    assert all(x.answer_slide is not None for x in r.clues) and not r.reasons
+    by_no = {x["slide_number"]: x for x in s}
+    assert [by_no[x.answer_slide]["extracted_text"] for x in r.clues] == [f"Answer {i}" for i in range(1, 10)]
+    assert r.end == n - 2                                              # stops before "Team Presentations"
