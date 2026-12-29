@@ -983,6 +983,17 @@ def extract_arrange(ctx: Ctx) -> Dict[str, Any]:
 # ------------------------------------------------------------------------------------------------ MCQ
 
 
+def _strip_option_letters(lines: List[str]) -> Optional[List[str]]:
+    """["A. dry", "B. sweet", ...] -> ["dry", "sweet", ...] when every line carries the next letter A, B, C...; else None."""
+    out = []
+    for i, l in enumerate(lines):
+        m = _OPTION_LETTER_RE.match(l)
+        if not m or m.group(1).upper() != chr(65 + i):
+            return None
+        out.append(m.group(2).strip())
+    return out if len(out) >= 2 else None
+
+
 def _mcq_split(ctx: Ctx) -> Tuple[str, List[str], bool]:
     """(stem, option texts, letters_were_printed) from the question slides' text, or ('', [], False)."""
     shapes = []
@@ -999,12 +1010,16 @@ def _mcq_split(ctx: Ctx) -> Tuple[str, List[str], bool]:
         ls = _lines(t)
         if 3 <= len(ls) <= 6 and all(len(l) <= 80 and not l.endswith("?") for l in ls):
             stem = " ".join(" ".join(_lines(x)) for x in texts if x is not t)
-            return stem.strip(), ls, False
+            stripped = _strip_option_letters(ls)
+            return stem.strip(), stripped or ls, stripped is not None
     # options as separate one-line shapes after the stem shape
     if len(texts) >= 3 and len(_lines(texts[0])) >= 1:
         tail = texts[1:]
         if 2 <= len(tail) <= 6 and all(len(_lines(x)) == 1 and len(x) <= 80 and not x.endswith('?') for x in tail):
-            return _lines(texts[0])[0] if len(_lines(texts[0])) == 1 else ' '.join(_lines(texts[0])), [x.strip() for x in tail], False
+            tail = [x.strip() for x in tail]
+            stripped = _strip_option_letters(tail)
+            return _lines(texts[0])[0] if len(_lines(texts[0])) == 1 else ' '.join(_lines(texts[0])), stripped or tail, \
+                stripped is not None
     flat = [l for t in texts for l in _lines(t)]
     lettered = [i for i, l in enumerate(flat) if _OPTION_LETTER_RE.match(l)]
     if len(lettered) >= 2:
@@ -1027,10 +1042,34 @@ def _marked_option(opts: List[str]) -> Optional[int]:
     return marked[0] if len(marked) == 1 else None
 
 
+_opt_norm = lambda x: re.sub(r"\W+", "", (x or "").lower())
+
+
+def _lettered_answer(ctx: Ctx, opts: List[str]) -> Optional[Tuple[str, str]]:
+    """(letter, text) when some answer-slide shape reads "C. goods transported in bulk" and that text is option C.
+
+    For decks whose answer slide repeats the question word first ("FREIGHT", then "C. ..."), so the letter is not
+    in the first shape. The text must match the option with that letter: a lettered sub-answer ("A. Pay parity" for
+    a three-part question) is not an option and does not count."""
+    if not ctx.ans:
+        return None
+    for sh in _text_shapes(ctx.ans):
+        m = _ANSWER_LETTER_RE.match(" ".join(_lines(sh["text"])))
+        if not m:
+            continue
+        idx, body = ord(m.group(1).upper()) - 65, _opt_norm(m.group(2))
+        if body and idx < len(opts) and (body == _opt_norm(opts[idx]) or body in _opt_norm(opts[idx])
+                                         or _opt_norm(opts[idx]) in body):
+            return m.group(1).upper(), m.group(2).strip()
+    return None
+
+
 def is_mcq(ctx: Ctx) -> bool:
-    _stem, _opts, _ = _mcq_split(ctx)
+    _stem, _opts, _printed = _mcq_split(ctx)
     if 2 <= len(_opts) <= 6 and _marked_option(_opts) is not None:
         return True            # options + "(Correct)" marker: an MCQ even without a letter on the answer slide
+    if _printed and 2 <= len(_opts) <= 6 and _lettered_answer(ctx, _opts) is not None:
+        return True            # "A. ... B. ..." options and "C. <option C>" somewhere on the answer slide
     if not ctx.ans:
         return False
     first = " ".join(_lines(" ".join(s["text"] for s in _text_shapes(ctx.ans))))[:200]
@@ -1049,6 +1088,11 @@ def extract_mcq(ctx: Ctx) -> Dict[str, Any]:
     m = _ANSWER_LETTER_RE.match(ans_text)
     letter = m.group(1).upper() if m else None
     ans_body = (m.group(2) if m else ans_text).strip()
+    if letter is None and printed:
+        la = _lettered_answer(ctx, opts)
+        if la:
+            letter, ans_body = la
+            ans_text = ans_body          # the answer is the option, not the repeated question word ("FREIGHT")
     options = [{"letter": chr(65 + i), "text": o} for i, o in enumerate(opts)]
     conf = 0.95
     norm = lambda x: re.sub(r"\W+", "", x.lower())

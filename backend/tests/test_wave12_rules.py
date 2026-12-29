@@ -116,3 +116,60 @@ def test_no_marker_or_two_markers_is_not_an_mcq_by_marker():
     assert _marked_option(["A", "B", "C"]) is None
     assert _marked_option(["A (Correct)", "B (correct)", "C"]) is None
     assert _marked_option(["121", "1930 (Correct)", "911", "1088"]) == 1
+
+
+# ------------------------------------------------------------------ MCQ lettered "A. ... B. ..." vocabulary splitter
+
+def _vocab_ctx(answer_shapes, options="A. a sudden intense feeling of fear.\nB. to suddenly slide forward\n"
+                                      "C. goods transported in bulk\nD. to keep away from something"):
+    from types import SimpleNamespace
+    from backend.app.services.ingestion.format_extractors import Ctx, with_shapes
+    from backend.app.services.ingestion.slide_roles import DeckAnalysis, Unit
+    q = {"slide_number": 90, "extracted_text": "", "shapes": [
+        {"id": 1, "type": "TEXT_BOX", "name": "TextBox 1", "text": "4. FREIGHT"},
+        {"id": 2, "type": "TEXT_BOX", "name": "TextBox 2", "text": options}]}
+    ans = {"slide_number": 92, "extracted_text": "", "shapes": [
+        {"id": 10 + i, "type": "TEXT_BOX", "name": f"TextBox {i}", "text": t} for i, t in enumerate(answer_shapes)]}
+    by_no = {90: with_shapes(q), 92: with_shapes(ans)}
+    unit = Unit(index=0, content_slides=[90], marker_slide=None, answer_slide=92, extra_answer_slides=[],
+                self_contained=False, round_key=None, round_number=None, round_name="Vocabulary", section="MAIN",
+                slot="LIVE", play_mode=None, team=None, hidden=False)
+    analysis = DeckAnalysis(roles={}, units=[unit], rounds=[], noise=set())
+    extractor = SimpleNamespace(extract_answer_and_explanation=lambda *a, **kw: (" ".join(answer_shapes), ""))
+    return Ctx(unit, by_no, analysis, extractor)
+
+
+def test_lettered_options_with_letter_after_the_repeated_word_make_an_mcq():
+    from backend.app.services.ingestion.format_extractors import extract_mcq, is_mcq
+    ctx = _vocab_ctx(["FREIGHT", "C. goods transported in bulk"])
+    assert is_mcq(ctx)
+    r = extract_mcq(ctx)
+    p = r["format_payload"]
+    assert p["correct_letter"] == "C"
+    assert p["letters_inferred"] is False
+    assert [o["text"] for o in p["options"]] == ["a sudden intense feeling of fear.", "to suddenly slide forward",
+                                               "goods transported in bulk", "to keep away from something"]
+    assert r["answer"] == "goods transported in bulk"          # the option, not the word being defined
+
+
+def test_lettered_answer_must_match_that_option():
+    # "C. Pay parity" is a lettered sub-answer, not option C: never an MCQ by this rule
+    from backend.app.services.ingestion.format_extractors import _lettered_answer, _mcq_split, is_mcq
+    ctx = _vocab_ctx(["FREIGHT", "C. something else entirely"])
+    _stem, opts, printed = _mcq_split(ctx)
+    assert printed and _lettered_answer(ctx, opts) is None
+    assert not is_mcq(ctx)
+
+
+def test_no_letter_on_answer_slide_is_not_an_mcq():
+    # Article 21 style: A-D options, answer "All the options" -- no single correct letter, left for a person
+    from backend.app.services.ingestion.format_extractors import is_mcq
+    assert not is_mcq(_vocab_ctx(["All the options"]))
+
+
+def test_option_letters_must_run_in_order():
+    from backend.app.services.ingestion.format_extractors import _strip_option_letters
+    assert _strip_option_letters(["A. x", "B. y", "C. z"]) == ["x", "y", "z"]
+    assert _strip_option_letters(["A. x", "C. y", "D. z"]) is None
+    assert _strip_option_letters(["x", "y"]) is None
+    assert _strip_option_letters(["A. only one"]) is None
