@@ -65,3 +65,31 @@ def test_duplicate_options_and_stub_connect():
 def test_answer_verbatim():
     assert s.d_answer_in_qt(qt="Name the Maha Kumbh Mela campaign", ans="Maha Kumbh Mela")
     assert s.d_answer_in_qt(qt="Which festival is this?", ans="Holi") is None
+
+
+# Live false positives from the 29 Dec scan (owner review): multi-part lettered questions and a quoted MCQ inside a
+# longer stem are not merged MCQs.
+@pytest.mark.parametrize("qt", [
+    # 5605637d: three lettered sub-questions with points
+    "A. Which set of people signed hundreds of these autographed postal covers for their families? (5) "
+    "B. What were they refused something? (10) This was done as a backup measure. C. How would this backup measure help? (5)",
+    # 64f0a000: preamble, then lettered sub-questions with points
+    "Trusaic is a tech company that conducts certain audits for companies. A. What does Trusaic help companies "
+    "achieve? (10) Their latest feature helps organizations. B. Who is this feature a homage to? (5) C. After leading "
+    "a successful, landmark campaign in 2022, who was appointed as this? (5)",
+    # 04268e3c: the KBC options are part of the stem; the question comes after them
+    "A KBC video, from 2022, promoting fact-checking shows Amitabh Bachchan asking this question - Which of the "
+    "following has GPS technology in it? A. Typewriter B. Television C. Satellite What was option D?",
+])
+def test_lettered_multipart_and_quoted_options_are_not_merged_mcqs(qt):
+    assert s.d_lettered_inline_options(qt=qt, fmt="STANDARD_QA") is None
+
+
+@pytest.mark.parametrize("qt", [
+    "FREIGHT A. a sudden intense feeling of fear. B. to suddenly slide forward C. goods transported in bulk "
+    "D. to keep away from something",
+    "Which of the following is a Fundamental Right recognized by the Supreme Court under Article 21? "
+    "A. Right against handcuffing B. Right to privacy C. Right to Internet D. Right to sleep",
+])
+def test_lettered_real_options_are_still_merged_mcqs(qt):
+    assert s.d_lettered_inline_options(qt=qt, fmt="STANDARD_QA")

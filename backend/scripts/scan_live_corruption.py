@@ -145,8 +145,23 @@ def d_stub_connect_prompt(qt: str, fmt: str, payload, **_):
 _LETTERED = re.compile(r"(?:^|\s)A[.)]\s+\S.*?\sB[.)]\s+\S.*?\sC[.)]\s+\S", re.S)
 
 
+_LETTER_SPLIT = re.compile(r"(?:^|\s)[A-F][.)]\s+")
+_POINTS_MARK = re.compile(r"\(\s*\d{1,2}\s*(?:pts?|points?)?\s*\)", re.I)
+
+
+def _lettered_parts_are_questions(qt: str) -> bool:
+    """True when the lettered parts are not MCQ options.
+
+    Multi-part questions letter their sub-questions ("A. Which set of people...? (5) B. What were they refused? (10)"),
+    and a quoted MCQ can sit inside a longer stem ("...GPS in it? A. Typewriter B. Television C. Satellite What was
+    option D?"). In both cases some lettered part contains a question mark or a points marker. Real options
+    ("A. a dry region B. the sweet course...") never do."""
+    parts = _LETTER_SPLIT.split(qt)[1:]
+    return any("?" in p or _POINTS_MARK.search(p) for p in parts)
+
+
 def d_lettered_inline_options(qt: str, fmt: str, **_):
-    if fmt != "MCQ" and _LETTERED.search(qt):
+    if fmt != "MCQ" and _LETTERED.search(qt) and not _lettered_parts_are_questions(qt):
         return ("Lettered options (A. / B. / C.) are inside the question text: an MCQ stored as plain text",
                 re.split(r"(?:^|\s)A[.)]\s", qt, maxsplit=1)[0].strip() or None, "high (stem); options need the source deck")
     return None
