@@ -494,12 +494,64 @@ class QuestionExtractor:
 
         return structured + recovered
 
+    @staticmethod
+    def _answer_slide_key(q: Dict[str, Any]) -> Any:
+        return q.get("answer_slide_id") or q.get("answer_slide_number")
+
+    # Written rounds have 3+ questions. Two rows on one answer slide are usually the same question stored twice (a
+    # duplicate), and blanking both would throw away a good answer, so pairs are left to the duplicate checks.
+    GROUPED_ANSWER_MIN = 3
+
+    def _refuse_grouped_answers(self, recovered: List[Dict[str, Any]], slides: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Written rounds put every answer on one slide after the questions. The slide-pattern fallback then gives each
+        question that slide's text as its answer, so every row but one carries a wrong answer. Refuse instead: when
+        GROUPED_ANSWER_MIN or more rows share one answer slide, blank their answers, hold them as SUSPECT_PAIRING and put the
+        round's answers in review_reason for a person to pair. Non-questions in such a run (no "?" and under 4 words,
+        e.g. "EXCHANGE SHEETS") and repeats of a question already kept are dropped."""
+        groups: Dict[Any, List[Dict[str, Any]]] = {}
+        for q in recovered:
+            k = self._answer_slide_key(q)
+            if k is not None:
+                groups.setdefault(k, []).append(q)
+        grouped = {k for k, g in groups.items() if len(g) >= self.GROUPED_ANSWER_MIN}
+        if not grouped:
+            return recovered
+        by_id = {s.get("id"): s for s in slides if s.get("id")}
+        by_no = {s.get("slide_number"): s for s in slides if s.get("slide_number") is not None}
+        out: List[Dict[str, Any]] = []
+        seen_text: set = set()
+        for q in recovered:
+            k = self._answer_slide_key(q)
+            if k not in grouped:
+                out.append(q)
+                continue
+            qt = (q.get("question_text") or "").strip()
+            if "?" not in qt and len(qt.split()) < 4:
+                continue
+            norm_qt = re.sub(r"\W+", " ", qt.lower()).strip()
+            if norm_qt in seen_text:
+                continue
+            seen_text.add(norm_qt)
+            ans_slide = by_id.get(q.get("answer_slide_id")) or by_no.get(q.get("answer_slide_number")) or {}
+            round_answers = re.sub(r"\s+", " ", ans_slide.get("extracted_text") or q.get("answer") or "").strip()[:600]
+            q["answer"] = ""
+            q["format_needs_review"] = True
+            anomalies = list(q.get("anomalies_json") or [])
+            if "SUSPECT_PAIRING" not in anomalies:
+                anomalies.append("SUSPECT_PAIRING")
+            q["anomalies_json"] = anomalies
+            q["review_reason"] = ("written round: answers grouped at the end; pairing not attempted. "
+                                  f"Round answers: {round_answers}")
+            out.append(q)
+        return out
+
     def extract_from_slides(self, slides: List[Dict[str, Any]], doc_title: str, doc_year: Optional[int], use_structured: bool = True) -> List[Dict[str, Any]]:
         if use_structured:
             self._last_analysis = None
             structured = self._extract_structured(slides, doc_year)
             if structured is not None:
-                return self._recover_unclaimed_slides(slides, structured, doc_title, doc_year)
+                return self._refuse_grouped_answers(
+                    self._recover_unclaimed_slides(slides, structured, doc_title, doc_year), slides)
         extracted_questions = []
         i = 0
         n = len(slides)

@@ -516,11 +516,16 @@ _FORMAT_OR_ROUND_WORDS = (
 )
 
 
+# "Hotspot" is a round name, but only as the whole label: "Biodiversity Hotspots" is a real subject.
+_HOTSPOT_ROUND = re.compile(r"^hot\s?spots?(?:\s+round)?$")
+
+
 def is_format_or_round_label(label: str) -> bool:
     """True when a deck's slide/round label ("THREE CLUES", "Portfolio Builder", "Round 3") names a question
     format or a round, not a subject. Such a label must never become the question's topic."""
     low = (label or "").strip().lower()
-    return (not low) or low in {"topic", "topics", "direct", "general"} or any(w in low for w in _FORMAT_OR_ROUND_WORDS)
+    return ((not low) or low in {"topic", "topics", "direct", "general"} or any(w in low for w in _FORMAT_OR_ROUND_WORDS)
+            or bool(_HOTSPOT_ROUND.match(low)))
 
 
 def classify_taxonomy(q_text: str, ans_text: str, round_name: str = "", fmt: str = "QA") -> Tuple[str, str, List[str]]:

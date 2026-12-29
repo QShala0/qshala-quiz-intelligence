@@ -76,6 +76,17 @@ def keep_local_media(r2_configured: bool) -> bool:
     return not (running_in_job_worker() and r2_configured)
 
 
+def _with_script_codes(ingest_codes, extractor_codes):
+    """Anomaly codes for a new row: the ingest guard's codes plus any repair/hold code the extractor set itself
+    (SUSPECT_PAIRING on a refused written round), which the guard does not detect and would otherwise drop."""
+    from backend.app.services.ingestion.anomaly_rules import SCRIPT_HOLD_CODES
+    codes = list(ingest_codes or [])
+    for c in extractor_codes or []:
+        if c in SCRIPT_HOLD_CODES and c not in codes:
+            codes.append(c)
+    return codes or ingest_codes
+
+
 def delete_raw_deck_after_parse() -> bool:
     """Whether the local copy of the uploaded deck is deleted once parsing is done (the copy in R2 stays, so a retried
     task downloads it again). DELETE_RAW_DECK_AFTER_PARSE=1/0 forces it; auto (default): only in a Job worker."""
@@ -923,7 +934,7 @@ class IngestionPipeline:
                     slot=q_data.get("slot") or "LIVE",
                     topic_label=q_data.get("topic_label"),
                     format_needs_review=bool((q_data.get("_ingest") or {}).get("needs_review")),
-                    anomalies_json=(q_data.get("_ingest") or {}).get("anomalies"),
+                    anomalies_json=_with_script_codes((q_data.get("_ingest") or {}).get("anomalies"), q_data.get("anomalies_json")),
                     guard_version=(q_data.get("_ingest") or {}).get("guard_version"),
                     source_year=q_data.get("source_year", doc.year),
                     round_number=(q_data.get("_meta") or {}).get("round_number"),
@@ -957,6 +968,12 @@ class IngestionPipeline:
             # and let the commit below write them in a few batches, not a lookup and a flush per question.
             add_new_question_metadata(db, [(q_m, q_data.get("_meta")) for q_m, q_data in zip(question_models, unique_candidates)],
                                       deck_row, doc)
+            # A note the extractor left for the reviewer (e.g. a written round's grouped answers) is not a column: keep it in
+            # the edit history, never in the answer or explanation (explanations are printed on answer slides).
+            from backend.app.services.question_meta_service import log_edit as _log_edit
+            for q_m, q_data in zip(question_models, unique_candidates):
+                if q_data.get("review_reason"):
+                    _log_edit(db, q_m.id, "review_note", None, q_data["review_reason"], kind="NOTE", actor="system:ingest")
             for q_m in question_models:
                 try:
                     topic_paths.add_new_question_paths(
