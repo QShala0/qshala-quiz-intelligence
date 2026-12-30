@@ -10,7 +10,7 @@ from backend.app.models.auth import AuthUser
 from backend.app.models.prompt_history import PromptHistory, utc_now
 from backend.app.models.question import Question
 from backend.app.models.quiz import Quiz, GeneratedQuestion, RetrievalSource
-from backend.app.services.auth.dependencies import get_current_user, get_current_user_optional
+from backend.app.services.auth.dependencies import get_current_user, get_current_user_optional, require_admin
 from backend.app.services.prompt_quiz import engine
 
 router = APIRouter(prefix="/prompt-quiz", tags=["Prompt Quiz"])
@@ -137,6 +137,15 @@ def _inherit_brief_options(req: DraftReq) -> Dict[str, Any]:
         if k in prev_filters and k not in opts:
             opts[k] = prev_filters[k]
     return opts
+
+
+@router.post("/admin/bank-cache/invalidate")
+def invalidate_bank_cache_endpoint(_admin: AuthUser = Depends(require_admin)) -> Dict[str, Any]:
+    """Admin: drop this instance's in-memory question bank so the next build reads the database again. The cache is a
+    per-process dict, so a repair script on another machine cannot clear it; call this after a data fix. With more than
+    one instance, each instance keeps its own cache until its TTL runs out."""
+    engine.invalidate_bank_cache()
+    return {"invalidated": True, "scope": "this instance"}
 
 
 @router.get("/format-counts")
