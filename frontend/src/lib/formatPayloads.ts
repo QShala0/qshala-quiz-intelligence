@@ -149,6 +149,26 @@ export const isLvc = (p: unknown): p is LvcPayload => {
     && sets.some((st) => Array.isArray(obj(st)?.clues) && (obj(st)?.clues as unknown[]).length > 0);
 };
 
+const ownLetterRe = (letter: string) => new RegExp(`^\\s*\\(?${letter}[.):]\\s+`);
+
+/** An option's text without a leading copy of its own letter ("A. Assam" under pill A shows "Assam"). Display only. */
+export function mcqOptionText(o: { letter: string; text: string }): string {
+  if (!o.letter || !/^[A-Za-z]$/.test(o.letter)) return o.text;
+  const stripped = o.text.replace(ownLetterRe(o.letter), '');
+  return stripped.trim() ? stripped : o.text;
+}
+
+/** The footer note for letters added by position, or null when it would be wrong: the option texts carry their own
+ *  letters, or there are no options. The range follows the real option count ("A–B" for two options). */
+export function mcqInferredNote(p: Pick<McqPayload, 'options' | 'letters_inferred'>): string | null {
+  if (!p.letters_inferred || p.options.length === 0) return null;
+  if (p.options.some((o) => /^[A-Za-z]$/.test(o.letter) && ownLetterRe(o.letter).test(o.text))) return null;
+  const first = p.options[0].letter;
+  const last = p.options[p.options.length - 1].letter;
+  const range = p.options.length === 1 ? first : `${first}\u2013${last}`;
+  return `The deck prints no letters; ${range} follow the order on the slide.`;
+}
+
 /** Does this payload have a structured (format-aware) view? */
 export function hasStructuredView(payload: unknown): boolean {
   return isListIt(payload) || isImageReveal(payload) || isConnect(payload) || isStepped(payload)

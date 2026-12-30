@@ -91,6 +91,31 @@ def apply_keyword_filter(query_builder, query: str):
     return query_builder
 
 
+def filter_by_question_format(query_builder, question_format: str):
+    """Keep rows of one format (with its legacy aliases). Shared by bank search and the Needs Review queue so both
+    tabs read the format filter the same way."""
+    from backend.app.models.qshala_tag import QshalaQuestionMetadata
+    fmt_str = question_format.strip().upper()
+    target_fmts = [fmt_str]
+    if fmt_str in ("CONNECT_4", "CONNECT"):
+        target_fmts = ["CONNECT_4", "CONNECT"]
+    elif fmt_str in ("STEPPED_CLUE", "THREE_CLUE"):
+        target_fmts = ["STEPPED_CLUE", "THREE_CLUE"]
+    elif fmt_str in ("AUDIO", "AUDIO_CLUE"):
+        target_fmts = ["AUDIO", "AUDIO_CLUE"]
+    elif fmt_str in ("STANDARD_QA", "QA"):
+        target_fmts.extend(["STANDARD_QA", "QA", "SLIDE_QA"])
+    return query_builder.outerjoin(
+        QshalaQuestionMetadata, Question.id == QshalaQuestionMetadata.question_id
+    ).filter(
+        or_(
+            Question.question_format.in_(target_fmts),
+            Question.question_type.in_(target_fmts),
+            QshalaQuestionMetadata.question_format.in_(target_fmts),
+        )
+    )
+
+
 def apply_question_scope_filters(
     query_builder,
     *,
@@ -164,26 +189,7 @@ def apply_question_scope_filters(
     if play_mode:
         query_builder = query_builder.filter(Question.play_mode == play_mode)
     if question_format:
-        fmt_str = question_format.strip().upper()
-        target_fmts = [fmt_str]
-        if fmt_str in ("CONNECT_4", "CONNECT"):
-            target_fmts = ["CONNECT_4", "CONNECT"]
-        elif fmt_str in ("STEPPED_CLUE", "THREE_CLUE"):
-            target_fmts = ["STEPPED_CLUE", "THREE_CLUE"]
-        elif fmt_str in ("AUDIO", "AUDIO_CLUE"):
-            target_fmts = ["AUDIO", "AUDIO_CLUE"]
-        elif fmt_str in ("STANDARD_QA", "QA"):
-            target_fmts.extend(["STANDARD_QA", "QA", "SLIDE_QA"])
-        from backend.app.models.qshala_tag import QshalaQuestionMetadata
-        query_builder = query_builder.outerjoin(
-            QshalaQuestionMetadata, Question.id == QshalaQuestionMetadata.question_id
-        ).filter(
-            or_(
-                Question.question_format.in_(target_fmts),
-                Question.question_type.in_(target_fmts),
-                QshalaQuestionMetadata.question_format.in_(target_fmts),
-            )
-        )
+        query_builder = filter_by_question_format(query_builder, question_format)
     return query_builder
 
 

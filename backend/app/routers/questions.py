@@ -777,6 +777,7 @@ def _format_flagged_clause():
 @router.get("/needs-review", response_model=List[QuestionResponse])
 def list_review_candidates(
     kind: Optional[str] = Query(None, description="Filter queue: all | format | tag"),
+    question_format: Optional[str] = Query(None, description="Only this format (same aliases as bank search)"),
     limit: int = Query(100, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
@@ -784,12 +785,16 @@ def list_review_candidates(
     """Questions that need human review: broken/held format or content, or untrusted/weak topic tags.
     Use ?kind=format or ?kind=tag to view each bucket separately."""
     from backend.app.services.review_queue import needs_review_clause
+    from backend.app.services.retrieval.hybrid_retriever import filter_by_question_format
 
     items = db.query(Question, Document, Slide).\
         options(selectinload(Question.duplicate_of)).\
         outerjoin(Document, Question.document_id == Document.id).\
         outerjoin(Slide, Question.slide_id == Slide.id).\
-        filter(needs_review_clause(kind)).\
+        filter(needs_review_clause(kind))
+    if isinstance(question_format, str) and question_format.strip():
+        items = filter_by_question_format(items, question_format)
+    items = items.\
         order_by(Question.format_needs_review.is_(True).desc(), desc(Question.created_at), asc(Question.id)).\
         offset(offset).limit(limit).all()
     return _enrich(db, [to_question_response(q, doc, slide) for q, doc, slide in items])
@@ -803,12 +808,22 @@ def anomalies_summary(document_id: Optional[str] = None, db: Session = Depends(g
 
 
 @router.get("/needs-review/count", response_model=Dict[str, int])
-def review_candidates_count(db: Session = Depends(get_db)):
+def review_candidates_count(
+    question_format: Optional[str] = Query(None, description="Only this format (same aliases as bank search)"),
+    db: Session = Depends(get_db),
+):
     from backend.app.services.review_queue import needs_review_clause
+    from backend.app.services.retrieval.hybrid_retriever import filter_by_question_format
 
-    total = db.query(func.count(Question.id)).filter(needs_review_clause()).scalar()
-    format_count = db.query(func.count(Question.id)).filter(needs_review_clause("format")).scalar()
-    tag_count = db.query(func.count(Question.id)).filter(needs_review_clause("tag")).scalar()
+    def _count(kind: Optional[str] = None) -> int:
+        q = db.query(func.count(func.distinct(Question.id))).filter(needs_review_clause(kind))
+        if isinstance(question_format, str) and question_format.strip():
+            q = filter_by_question_format(q, question_format)
+        return q.scalar()
+
+    total = _count()
+    format_count = _count("format")
+    tag_count = _count("tag")
     return {
         "count": int(total or 0),
         "format_count": int(format_count or 0),
