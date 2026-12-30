@@ -49,9 +49,8 @@ def run(db, apply: bool, out_dir: Path) -> Dict[str, Any]:
     import backend.app.services.ingestion.anomaly_rules  # noqa: F401  (import order: avoids a circular import)
     from sqlalchemy import text
 
-    from backend.app.models.qshala_tag import QshalaQuestionMetadata
     from backend.app.models.question import Question
-    from backend.app.services.question_meta_service import log_edit
+    from backend.app.services.format_columns import format_columns_out_of_step, sync_format_columns
     from backend.app.services.review_queue import trusted_question_clause
 
     if not apply:
@@ -89,18 +88,11 @@ def run(db, apply: bool, out_dir: Path) -> Dict[str, Any]:
     report["snapshot_id"] = snapshot_questions(db, "wave12 format drift sync (before)", ids)
     rb = {"meta": {}, "question_type": {}}
     for qid, fmt, qtype, mfmt, _held in rows:
-        m = db.query(QshalaQuestionMetadata).filter(QshalaQuestionMetadata.question_id == qid).first()
-        q = db.get(Question, qid)
         rb["meta"][qid] = mfmt
         rb["question_type"][qid] = qtype
-        m.question_format = fmt
-        log_edit(db, qid, "meta.question_format", mfmt, fmt, kind="EDIT", actor=ACTOR)
-        if q.question_type != fmt:
-            log_edit(db, qid, "question_type", q.question_type, fmt, kind="EDIT", actor=ACTOR)
-            q.question_type = fmt
+        sync_format_columns(db, db.get(Question, qid), actor=ACTOR, log=True)
     db.flush()
-    left = db.execute(text("SELECT count(*) FROM questions q JOIN qshala_question_metadata m ON m.question_id = q.id "
-                           "WHERE q.id = ANY(:i) AND m.question_format <> q.question_format"), {"i": ids}).scalar()
+    left = len(format_columns_out_of_step(db, ids))
     after_trusted = _trusted_count(db)
     report.update(still_drifting=left, trusted_before=before_trusted, trusted_after=after_trusted)
     if left or after_trusted != before_trusted:

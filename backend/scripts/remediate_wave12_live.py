@@ -86,6 +86,31 @@ def _snap(q) -> Dict[str, Any]:
     return {c: copy.deepcopy(getattr(q, c, None)) for c in Q_COLS}
 
 
+def _meta_format(db, qid: str):
+    from backend.app.models.qshala_tag import QshalaQuestionMetadata
+    with db.no_autoflush:
+        m = db.query(QshalaQuestionMetadata).filter(QshalaQuestionMetadata.question_id == qid).first()
+    return (True, m.question_format) if m is not None else (False, None)
+
+
+def write_row(db, q, new: Dict[str, Any], *, apply: bool, has_embedding: bool) -> Dict[str, Any]:
+    """Apply one row's planned values, re-run the canonical gate, then bring question_type and the metadata format in
+    step with questions.question_format (Phase C wrote only the first; hybrid retrieval filters on the metadata copy).
+    Returns what sync_format_columns changed."""
+    from backend.app.services.format_columns import sync_format_columns
+    from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
+    from backend.app.services.question_meta_service import log_edit
+
+    for c, val in new.items():
+        if apply and c in ("question_text", "answer", "question_format", "options"):
+            log_edit(db, q.id, c, getattr(q, c), val, kind="EDIT", actor=ACTOR)
+        setattr(q, c, val)
+    if apply:
+        db.flush()
+    canonicalize_question_orm(q, has_embedding=has_embedding, preserve_human_release=True)
+    return sync_format_columns(db, q, actor=ACTOR, log=apply)
+
+
 def _trusted(db, ids) -> set:
     from backend.app.models.question import Question
     from backend.app.services.review_queue import trusted_question_clause
@@ -96,8 +121,6 @@ def run(db, apply: bool, out_dir: Path, plan: Dict[str, Any], sections, groups, 
     from sqlalchemy import text
 
     from backend.app.models.question import Question
-    from backend.app.services.ingestion.canonical_gate import canonicalize_question_orm
-    from backend.app.services.question_meta_service import log_edit
 
     if not apply:
         db.execute(text("SET TRANSACTION READ ONLY"))
@@ -145,6 +168,9 @@ def run(db, apply: bool, out_dir: Path, plan: Dict[str, Any], sections, groups, 
                 refuse(w, "question no longer starts with the navigation text")
                 continue
             rb["questions"][q.id] = _snap(q)
+            has_meta, mfmt = _meta_format(db, q.id)
+            if has_meta:
+                rb.setdefault("meta_question_format", {})[q.id] = mfmt
             todo.append((w, q))
 
     if apply and todo:
@@ -165,15 +191,12 @@ def run(db, apply: bool, out_dir: Path, plan: Dict[str, Any], sections, groups, 
                 new = {"answer": strip_letter(q.answer)}
             else:
                 new = {"question_text": strip_nav(q.question_text)}
-            for c, val in new.items():
-                if apply and c in ("question_text", "answer", "question_format", "options"):
-                    log_edit(db, q.id, c, getattr(q, c), val, kind="EDIT", actor=ACTOR)
-                setattr(q, c, val)
-            if apply:
-                db.flush()
-            canonicalize_question_orm(q, has_embedding=emb.get(q.id), preserve_human_release=True)
+            meta_before = _meta_format(db, q.id)[1]
+            synced = write_row(db, q, new, apply=apply, has_embedding=bool(emb.get(q.id)))
             after = _snap(q)
             changed = {c: [before[c], after[c]] for c in Q_COLS if before[c] != after[c]}
+            if "meta.question_format" in synced:
+                changed["meta.question_format"] = [meta_before, q.question_format]
             row = {"id": q.id, "class": w["cls"], "deck": q.document_id, "lvc_quarantined_deck": q.id in lvc,
                    "changed": changed, "embedding_kept": bool(emb.get(q.id)),
                    "embedding_text_changes": any(c in changed for c in EMBED_INPUTS),
@@ -204,8 +227,11 @@ def run(db, apply: bool, out_dir: Path, plan: Dict[str, Any], sections, groups, 
         t_after = _trusted(db, tids)
         held = db.execute(text("SELECT count(*) FROM questions WHERE id = ANY(:i) AND format_needs_review"), {"i": tids}).scalar()
         lost = db.execute(text("SELECT count(*) FROM questions WHERE id = ANY(:i) AND embedding IS NULL"), {"i": tids}).scalar()
-        report.update(trusted_after=len(t_after), of=len(tids), held_after=held, embeddings_lost=lost)
-        if len(t_after) != len(tids) or held or lost:
+        from backend.app.services.format_columns import format_columns_out_of_step
+        drift = format_columns_out_of_step(db, tids)
+        report.update(trusted_after=len(t_after), of=len(tids), held_after=held, embeddings_lost=lost,
+                      format_columns_out_of_step=len(drift))
+        if len(t_after) != len(tids) or held or lost or drift:
             db.rollback()
             report["result"] = "ROLLED BACK: verification failed, nothing committed"
             return report
@@ -236,6 +262,11 @@ def undo(db, path: Path, apply: bool) -> Dict[str, int]:
         if q is not None:
             for c, v in cols.items():
                 setattr(q, c, v)
+    from backend.app.models.qshala_tag import QshalaQuestionMetadata
+    for qid, v in rb.get("meta_question_format", {}).items():     # absent in Phase C's own rollback files
+        m = db.query(QshalaQuestionMetadata).filter(QshalaQuestionMetadata.question_id == qid).first()
+        if m is not None:
+            m.question_format = v
     db.commit() if apply else db.rollback()
     if apply:
         from backend.app.services.prompt_quiz import engine
