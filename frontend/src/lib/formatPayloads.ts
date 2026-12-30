@@ -114,6 +114,22 @@ export interface LvcPayload extends PayloadBase {
   clue_count?: number;
   set_count?: number;
   stated_clue_count?: number | null;
+  per_clue_answers?: LvcClueAnswers | null;
+}
+
+// Per-clue answer coverage of an LVC round. Same thresholds as backend lvc.per_clue_answers (keep in sync); the stored
+// payload carries it from ingestion, older rows derive it here. NONE = theme only, still a usable round.
+export type LvcClueAnswers = 'TEXT' | 'MOSTLY_TEXT' | 'PICTURE_ONLY' | 'NONE';
+export function lvcClueAnswers(p: LvcPayload): LvcClueAnswers | null {
+  if (p.per_clue_answers) return p.per_clue_answers;
+  const clues = p.sets.flatMap((st) => st.clues);
+  if (clues.length === 0) return null;
+  const text = clues.filter((c) => (c.answer || '').trim()).length;
+  const pic = clues.filter((c) => !(c.answer || '').trim() && (c.answer_images || []).length > 0).length;
+  if (text === clues.length) return 'TEXT';
+  if (text >= clues.length / 2) return 'MOSTLY_TEXT';
+  if (pic >= clues.length / 2) return 'PICTURE_ONLY';
+  return 'NONE';
 }
 
 function obj(p: unknown): Record<string, unknown> | null {

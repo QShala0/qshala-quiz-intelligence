@@ -697,6 +697,12 @@ def _ladder(st: Dict[str, Any]) -> str:
     return f"+{p}" + (f"/{MINUS}{abs(w)}" if w else ("/0" if w == 0 else ""))
 
 
+LVC_ANSWER_NOTES = {
+    "NONE": "Per-clue answers are not available for this round: only the theme answer.",
+    "PICTURE_ONLY": "Per-clue answers are pictures only (no text) for this round.",
+}
+
+
 def _lvc_slides(prs, blank, d, P, resolve, blob, idx):
     bg = d.get("question_bg")
     sets = [st for st in P["sets"] if (st or {}).get("clues")]
@@ -734,7 +740,12 @@ def _lvc_slides(prs, blank, d, P, resolve, blob, idx):
     _backdrop(sa, bg)
     _text(sa, 1.0, 2.6, 11.3, 2.0, P.get("theme_answer") or d["answer"], size=40, bold=True, color="000000",
           align="center", font="Causten Round Bold", name="Title 1")
-    _notes(sa, blob)
+    from backend.app.services.ingestion.lvc import per_clue_answers
+    cover = P.get("per_clue_answers") or per_clue_answers(P)
+    note = LVC_ANSWER_NOTES.get(cover or "")
+    _notes(sa, blob)                        # the theme slide's notes stay the bare blob (restore_from_export reads it)
+    if note:                                # on the round's opening slide, so the quiz master knows before running it
+        _notes(s, note)
     for c in clues:                         # the reveal: each clue again, then its own answer (after the theme answer)
         if not (c.get("answer") or c.get("answer_images")):
             continue

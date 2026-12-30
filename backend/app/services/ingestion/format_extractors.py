@@ -1222,6 +1222,8 @@ def extract_lvc(ctx: Ctx) -> Dict[str, Any]:
     payload = {"type": FMT_LVC, "theme_answer": theme, "sets": sets_out, "rules_text": rules_text[:600] or None,
                "clue_count": n_clues, "set_count": len([st for st in sets_out if st["clues"]]),
                "stated_clue_count": r.stated_count, "signals": list(r.signals)}
+    from backend.app.services.ingestion.lvc import per_clue_answers
+    payload["per_clue_answers"] = per_clue_answers(payload)   # NONE = theme only: still served, the UI/export say so
     if r.reveal_answers:
         payload["reveal_answers"] = list(r.reveal_answers)     # shown in order, not tied to a clue (see reasons)
     return _result(ctx, FMT_LVC, payload, conf, q_text, theme, expl)
