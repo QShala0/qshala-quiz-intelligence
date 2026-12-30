@@ -303,7 +303,10 @@ async function handleResponse<T>(res: Response): Promise<T> {
   if (res.status === 204) return undefined as T;
   try {
     return (await res.json()) as T;
-  } catch {
+  } catch (e) {
+    // A request cancelled while its body is still arriving is not a bad response: let the AbortError through so
+    // callers can ignore it (rapid filter changes cancel the older search).
+    if (isAbortError(e)) throw e;
     throw new Error('The server sent an unexpected response. Please try again.');
   }
 }
@@ -959,9 +962,11 @@ export const api = {
     offset = 0,
     limit = 100,
     kind?: 'all' | 'format' | 'tag',
+    questionFormat?: string,
   ): Promise<HistoricalQuestion[]> => {
     const kindQs = kind && kind !== 'all' ? `&kind=${encodeURIComponent(kind)}` : '';
-    const res = await fetch(`${getApiBase()}/questions/needs-review?limit=${limit}&offset=${offset}${kindQs}`, { cache: 'no-store', signal });
+    const fmtQs = questionFormat ? `&question_format=${encodeURIComponent(questionFormat)}` : '';
+    const res = await fetch(`${getApiBase()}/questions/needs-review?limit=${limit}&offset=${offset}${kindQs}${fmtQs}`, { cache: 'no-store', signal });
     return handleResponse<HistoricalQuestion[]>(res);
   },
 
@@ -971,8 +976,13 @@ export const api = {
     return handleResponse<AnomalySummary>(res);
   },
 
-  getReviewCounts: async (): Promise<{ count: number; format_count: number; tag_count: number }> => {
-    const res = await fetch(`${getApiBase()}/questions/needs-review/count`, { cache: 'no-store' });
+  // With a format, the counts cover only that format (the tab badges use the unfiltered counts).
+  getReviewCounts: async (
+    questionFormat?: string,
+    signal?: AbortSignal,
+  ): Promise<{ count: number; format_count: number; tag_count: number }> => {
+    const fmtQs = questionFormat ? `?question_format=${encodeURIComponent(questionFormat)}` : '';
+    const res = await fetch(`${getApiBase()}/questions/needs-review/count${fmtQs}`, { cache: 'no-store', signal });
     return handleResponse<{ count: number; format_count: number; tag_count: number }>(res);
   },
 

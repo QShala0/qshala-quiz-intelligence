@@ -216,10 +216,9 @@ export function useVaultQuestions(
     setLoadingMore(true);
     setLoadMoreError(null);
     try {
-      const activeReviewTotal =
-        reviewKind === 'format' ? reviewFormatCount : reviewKind === 'tag' ? reviewTagCount : reviewCount;
+      // `total` already holds the review total for the active bucket and format filter (set by fetchQuestions).
       const { items, total: matches } = activeTab === 'review'
-        ? { items: await api.getReviewCandidates(controller.signal, questions.length, PAGE_SIZE, reviewKind), total: activeReviewTotal }
+        ? { items: await api.getReviewCandidates(controller.signal, questions.length, PAGE_SIZE, reviewKind, formatFilter || undefined), total }
         : await api.searchQuestionsPage(searchParams(questions.length, controller.signal));
       if (inFlightRequest.current !== controller) return;
       const seen = new Set(questions.map((q) => q.id));
@@ -229,7 +228,7 @@ export function useVaultQuestions(
       if (matches !== null) setTotal(matches);
       setHasMore(items.length === 0 ? false : matches !== null ? merged.length < matches : items.length === PAGE_SIZE);
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || controller.signal.aborted) return;
       console.error(err);
       if (inFlightRequest.current === controller) {
         setLoadMoreError(err instanceof Error && err.message ? err.message : 'Could not load more questions.');
@@ -263,17 +262,20 @@ export function useVaultQuestions(
     setLoadingMore(false);
     try {
       if (activeTab === 'review') {
-        const [data, counts] = await Promise.all([
-          api.getReviewCandidates(controller.signal, 0, PAGE_SIZE, reviewKind),
-          api.getReviewCounts(),
+        const fmt = formatFilter || undefined;
+        const [data, counts, filtered] = await Promise.all([
+          api.getReviewCandidates(controller.signal, 0, PAGE_SIZE, reviewKind, fmt),
+          api.getReviewCounts(undefined, controller.signal),
+          fmt ? api.getReviewCounts(fmt, controller.signal) : Promise.resolve(null),
         ]);
         if (inFlightRequest.current !== controller) return;
         setQuestions(data);
         setReviewCount(counts.count);
         setReviewFormatCount(counts.format_count);
         setReviewTagCount(counts.tag_count);
+        const shown = filtered ?? counts;
         const activeTotal =
-          reviewKind === 'format' ? counts.format_count : reviewKind === 'tag' ? counts.tag_count : counts.count;
+          reviewKind === 'format' ? shown.format_count : reviewKind === 'tag' ? shown.tag_count : shown.count;
         setTotal(activeTotal);
         setHasMore(data.length > 0 && data.length < activeTotal);
         return;
@@ -290,7 +292,7 @@ export function useVaultQuestions(
     } catch (err) {
       // A superseded request aborting itself is expected traffic, not a failure -- don't log it
       // or flip off the loading state on behalf of the request that replaced it.
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || controller.signal.aborted) return;
       console.error(err);
       if (inFlightRequest.current === controller) {
         const message =

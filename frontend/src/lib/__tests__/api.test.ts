@@ -51,3 +51,13 @@ describe('api error handling', () => {
     }
   });
 });
+
+describe('cancelled requests', () => {
+  it('lets an abort during the body read through as an AbortError, not "unexpected response"', async () => {
+    const abort = Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
+    const res = new Response('[]', { status: 200 });
+    vi.spyOn(res, 'json').mockRejectedValue(abort);
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(res);
+    await expect(api.searchQuestionsPage({ limit: 10, offset: 0 })).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});

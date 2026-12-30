@@ -175,17 +175,17 @@ export default function ArrangeView({
       {hasItems ? (
         <ul className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {items.map((it) => (
-            <li key={it.label} className="rounded-lg border border-purple-200 bg-purple-50/50 p-2 text-[12px]">
+            <li key={it.label} className="min-w-0 rounded-lg border border-purple-200 bg-purple-50/50 p-2 text-[12px]">
               <div className="flex items-center gap-2">
                 <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-purple-700 text-[13px] font-extrabold text-white">{it.label}</span>
-                <span className="font-semibold text-slate-900 leading-tight">{it.text}</span>
+                <span className="min-w-0 break-words [overflow-wrap:anywhere] font-semibold text-slate-900 leading-tight">{it.text}</span>
               </div>
               {it.image && (
                 <button type="button" onClick={() => setPreviewImage(it.image as string)} className="mt-1.5 block w-full overflow-hidden rounded border border-purple-200 bg-white cursor-pointer">
                   <img loading="lazy" decoding="async" src={getImageSrc(it.image)} onError={() => handleImgError(it.image as string)} alt={it.text} className="h-14 w-full object-contain" />
                 </button>
               )}
-              {it.value && <div className="mt-1 font-mono text-[11px] text-slate-600">{it.value}</div>}
+              {it.value && <div className="mt-1 break-words [overflow-wrap:anywhere] font-mono text-[11px] text-slate-600">{it.value}</div>}
             </li>
           ))}
         </ul>
