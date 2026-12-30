@@ -28,7 +28,7 @@ import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -45,7 +45,7 @@ def _trusted_count(db) -> int:
     return db.query(Question.id).filter(trusted_question_clause()).count()
 
 
-def run(db, apply: bool, out_dir: Path) -> Dict[str, Any]:
+def run(db, apply: bool, out_dir: Path, approved: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
     import backend.app.services.ingestion.anomaly_rules  # noqa: F401  (import order: avoids a circular import)
     from sqlalchemy import text
 
@@ -60,13 +60,28 @@ def run(db, apply: bool, out_dir: Path) -> Dict[str, Any]:
         "FROM questions q JOIN qshala_question_metadata m ON m.question_id = q.id "
         "WHERE m.question_format IS NOT NULL AND q.question_format IS NOT NULL "
         "AND m.question_format <> q.question_format")).fetchall()
+    skipped = []
+    if approved is not None:
+        # Only the rows approved from an earlier dry run, and only if their three values are still what was approved.
+        keep = []
+        for r in rows:
+            a = approved.get(r[0])
+            if a is None:
+                skipped.append({"id": r[0], "why": "not in the approved set"})
+            elif (a["canonical"], a["meta_before"], a["question_type_before"]) != (r[1], r[3], r[2]):
+                skipped.append({"id": r[0], "why": "changed since the approved dry run"})
+            else:
+                keep.append(r)
+        rows = keep
     ids = [r[0] for r in rows]
     trusted = {r[0] for r in db.query(Question.id).filter(trusted_question_clause(), Question.id.in_(ids))} if ids else set()
     edits = db.execute(text("SELECT DISTINCT question_id FROM question_edit_history WHERE actor = 'script:remediate_wave12_live' "
                             "AND field = 'question_format'")).fetchall()
     phase_c = {r[0] for r in edits}
     report: Dict[str, Any] = {"mode": "apply" if apply else "dry-run", "rows": [],
-                              "by_pair": {}, "live": 0, "held": 0, "from_phase_c": 0}
+                              "by_pair": {}, "live": 0, "held": 0, "from_phase_c": 0,
+                              "skipped_not_approved": sum(x["why"] == "not in the approved set" for x in skipped),
+                              "skipped_changed": [x["id"] for x in skipped if x["why"] != "not in the approved set"]}
     pairs: Counter = Counter()
     for qid, fmt, qtype, mfmt, held in rows:
         pairs[f"{mfmt} (shown) -> {fmt} (canonical)"] += 1
@@ -136,6 +151,8 @@ def main() -> int:
     ap.add_argument("--undo", default=None)
     ap.add_argument("--out-dir", default=str(Path.home() / "qshala_wave9"))
     ap.add_argument("--json-out", default=None)
+    ap.add_argument("--approved", default=None,
+                    help="dry-run JSON whose rows are the only ones to touch (each must still have the approved values)")
     args = ap.parse_args()
     out_dir = Path(args.out_dir).expanduser()
     if REPO_ROOT in out_dir.resolve().parents or out_dir.resolve() == REPO_ROOT:
@@ -147,7 +164,10 @@ def main() -> int:
     try:
         if db.get_bind().dialect.name != "postgresql":
             raise SystemExit("refusing to run: not connected to Postgres")
-        res = undo(db, Path(args.undo), args.apply) if args.undo else run(db, args.apply, out_dir)
+        approved = None
+        if args.approved:
+            approved = {r["id"]: r for r in json.loads(Path(args.approved).read_text(encoding="utf-8"))["rows"]}
+        res = undo(db, Path(args.undo), args.apply) if args.undo else run(db, args.apply, out_dir, approved)
     finally:
         db.close()
     out = json.dumps(res, indent=1, default=str, ensure_ascii=False)
