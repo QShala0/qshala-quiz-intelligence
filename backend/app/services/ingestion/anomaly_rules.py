@@ -162,6 +162,8 @@ REASONS = {
     "IMAGE_REVEAL_NO_STEPS": "Image Reveal question has no reveal steps.",
     "MCQ_ANSWER_MISMATCH": "Multiple-choice answer does not match any of the listed options.",
     "TRUNCATED_TEXT": "Question text or answer appears cut off mid-sentence.",
+    "TRUNCATED_MID_PHRASE": "The answer or an option ends mid-phrase (on 'the', 'of', a comma or an open bracket).",
+    "STEPPED_TOO_MANY_CLUES": "Stepped Clue question has more than 3 clues, so several questions may be merged.",
     "VISUAL_ANSWER_IN_IMAGE": "The answer text appears visible inside the question image OCR.",
     "MEDIA_CUE_NO_MEDIA": "The question refers to a video or advert that is not attached.",
     # Hold codes written by repair scripts, not by detect_anomalies(). They are kept in anomalies_json while the row
@@ -179,6 +181,25 @@ SCRIPT_HOLD_CODES = frozenset({
     "UNMAPPED_DOC_RECOVERED", "UNSUPPORTED_MEDIA_EXTENSION", "EMPTY_MEDIA_AFTER_LOGO_STRIP",
     "STUB_QUESTION_TEXT", "SUSPECT_PAIRING", "NO_ANSWER_SLIDE",
 })
+
+
+# Wave 12 Gate 6: text that stops mid-phrase. Lower-case function words only, so titles ("Gone with the Wind") and
+# letters ("Vitamin A") are not caught; a trailing comma, colon, dash or ampersand; or an unclosed bracket. A trailing
+# slash or semicolon usually ends a complete list of accepted answers ("Spiderman /"), so it does not count.
+_MID_PHRASE_END = re.compile(
+    r"(?:\s(?:the|a|an|of|and|or|to|in|with|for|by|from|at|on|as|that|which|whose|is|was|are|were|its|their|his|her)"
+    r"|[,:&\u2013\u2014]|\s-)\s*$")
+
+
+def ends_mid_phrase(s: str) -> bool:
+    """True when ``s`` (an answer or option) looks cut off: at least two words and a dangling end. Ellipses are
+    TRUNCATED_TEXT's job and are not counted here."""
+    t = (s or "").strip()
+    if len(t.split()) < 2 or t.endswith(("...", "\u2026")):
+        return False
+    if t.count("(") > t.count(")") or t.count("[") > t.count("]"):
+        return True
+    return bool(_MID_PHRASE_END.search(t))
 
 
 def extract_ocr_text(visual_clues: Optional[str]) -> str:
@@ -357,6 +378,12 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
         ans.endswith(("...", "\u2026")) and not ans.endswith(('..."', '...\u201d', '\u2026"', '\u2026\u201d'))
     ):
         add("TRUNCATED_TEXT", HIGH, (qt or ans)[-40:])
+    elif ends_mid_phrase(ans):
+        add("TRUNCATED_MID_PHRASE", MEDIUM, f"answer: {ans[-40:]}")
+    elif isinstance(opts, list):
+        cut = next((i for i, o in enumerate(opts) if isinstance(o, str) and ends_mid_phrase(o)), None)
+        if cut is not None:
+            add("TRUNCATED_MID_PHRASE", MEDIUM, f"option {cut + 1}: {str(opts[cut])[-40:]}")
 
     if _PROMO.search(f"{qt}\n{ans}") or _CONTACT.search(qt):
         add("PROMO_SLIDE", HIGH)
@@ -413,6 +440,8 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
                 add("STEPPED_PLACEHOLDER_CLUE", HIGH)
             if len(clues) < 2 and not is_reviewed:
                 add("STEPPED_INCOMPLETE_CLUES", HIGH, f"{len(clues)} clues")
+            elif len(clues) > 3 and not is_reviewed:
+                add("STEPPED_TOO_MANY_CLUES", MEDIUM, f"{len(clues)} clues")
     if fmt == "IMAGE_REVEAL" and not is_reviewed:
         steps = payload.get("reveal_steps") if isinstance(payload, dict) else None
         if not isinstance(steps, list) or len(steps) == 0:
