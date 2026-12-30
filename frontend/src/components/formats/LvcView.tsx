@@ -1,6 +1,6 @@
 'use client';
 
-import { LvcPayload, LvcSet, ladderText } from '../../lib/formatPayloads';
+import { LvcPayload, LvcSet, ladderText, lvcClueAnswers } from '../../lib/formatPayloads';
 
 interface Props {
   payload: LvcPayload;
@@ -29,6 +29,7 @@ export default function LvcView({ payload, getImageSrc, handleImgError, setPrevi
   const sets = payload.sets.filter((st) => st.clues.length > 0);
   const total = sets.reduce((n, st) => n + st.clues.length, 0);
   const thumbProps = { getImageSrc, handleImgError, setPreviewImage };
+  const cover = lvcClueAnswers(payload);
   return (
     <div className="space-y-2 mt-1" data-testid="lvc-view">
       <div className="text-[11.5px] text-slate-500">
@@ -37,6 +38,13 @@ export default function LvcView({ payload, getImageSrc, handleImgError, setPrevi
           <span className="ml-1 font-semibold text-amber-700">(rules say {payload.stated_clue_count})</span>
         )}
       </div>
+      {(cover === 'NONE' || cover === 'PICTURE_ONLY') && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11.5px] text-amber-800" data-testid="lvc-no-clue-answers">
+          {cover === 'NONE'
+            ? 'Per-clue answers are not available for this round: only the theme answer.'
+            : 'Per-clue answers are pictures only (no text) for this round.'}
+        </div>
+      )}
       {sets.map((st) => (
         <div key={st.set_no} className="rounded-lg border border-indigo-200 bg-indigo-50/60 px-3 py-2">
           <span className="mb-1.5 inline-block rounded bg-indigo-200 px-2 py-0.5 font-mono text-[11px] font-bold text-indigo-900">

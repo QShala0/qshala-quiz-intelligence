@@ -93,8 +93,11 @@ def apply_keyword_filter(query_builder, query: str):
 
 def filter_by_question_format(query_builder, question_format: str):
     """Keep rows of one format (with its legacy aliases). Shared by bank search and the Needs Review queue so both
-    tabs read the format filter the same way."""
-    from backend.app.models.qshala_tag import QshalaQuestionMetadata
+    tabs read the format filter the same way.
+
+    Canonical column only (wave 12): the legacy `question_type` (VIDEO_CLUE there is a badge hint) and the metadata
+    copy are display/denormalised fields; OR-ing them in put rows under the wrong format (144 non-visual rows under
+    VISUAL_CLUE, 46 non-video rows under VIDEO_CLUE)."""
     fmt_str = question_format.strip().upper()
     target_fmts = [fmt_str]
     if fmt_str in ("CONNECT_4", "CONNECT"):
@@ -105,15 +108,7 @@ def filter_by_question_format(query_builder, question_format: str):
         target_fmts = ["AUDIO", "AUDIO_CLUE"]
     elif fmt_str in ("STANDARD_QA", "QA"):
         target_fmts.extend(["STANDARD_QA", "QA", "SLIDE_QA"])
-    return query_builder.outerjoin(
-        QshalaQuestionMetadata, Question.id == QshalaQuestionMetadata.question_id
-    ).filter(
-        or_(
-            Question.question_format.in_(target_fmts),
-            Question.question_type.in_(target_fmts),
-            QshalaQuestionMetadata.question_format.in_(target_fmts),
-        )
-    )
+    return query_builder.filter(Question.question_format.in_(target_fmts))
 
 
 def apply_question_scope_filters(

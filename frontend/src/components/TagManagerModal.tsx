@@ -50,6 +50,7 @@ const FORMAT_LABELS: Record<string, string> = {
   IMAGE_REVEAL: 'Image Reveal',
   LIST_IT: 'List It',
   MCQ: 'MCQ',
+  LVC: 'Long Visual Connect',
 };
 
 const CANONICAL_FORMAT_OPTIONS = [
@@ -65,6 +66,7 @@ const CANONICAL_FORMAT_OPTIONS = [
   'IMAGE_REVEAL',
   'LIST_IT',
   'MCQ',
+  'LVC',
 ];
 const ANSWER_TYPE_LABELS: Record<string, string> = {
   TEXT: 'Text',
