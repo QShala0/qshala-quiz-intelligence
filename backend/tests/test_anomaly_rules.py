@@ -57,7 +57,7 @@ def test_text_classes():
 
 def test_format_and_payload_classes():
     assert anomaly_codes(row(question_format="CONNECT_4", format_payload=GOOD_EXTRACTION, question_images=["u"]))["LEGACY_CONNECT_4"] == HIGH
-    assert anomaly_codes(row(question_format="QA"))["NONCANONICAL_FORMAT"] == MEDIUM
+    assert anomaly_codes(row(question_format="QA"))["NONCANONICAL_FORMAT"] == HIGH
     for display in ("VISUAL_CLUE", "BUZZER", "POTPOURRI", "VIDEO_CLUE", "AUDIO"):
         assert "NONCANONICAL_FORMAT" not in anomaly_codes(row(question_format=display))
     assert anomaly_codes(row(question_format="LIST_IT"))["PAYLOAD_NO_EXTRACTION"] == HIGH
@@ -65,7 +65,7 @@ def test_format_and_payload_classes():
     stepped = {**GOOD_EXTRACTION, "clues": [{"step": 1, "text": "Additional context clue"}]}
     assert anomaly_codes(row(question_format="STEPPED_CLUE", format_payload=stepped))["STEPPED_PLACEHOLDER_CLUE"] == HIGH
     assert anomaly_codes(row(options=[]))["OPTIONS_EMPTY_NON_MCQ"] == LOW
-    assert anomaly_codes(row(question_format="MCQ", options=[]))["MCQ_NO_OPTIONS"] == MEDIUM
+    assert anomaly_codes(row(question_format="MCQ", options=[]))["MCQ_NO_OPTIONS"] == HIGH
 
 
 def test_media_classes():

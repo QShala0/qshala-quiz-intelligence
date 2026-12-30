@@ -413,7 +413,7 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
     if fmt == "CONNECT_4":
         add("LEGACY_CONNECT_4", HIGH, "type must be CONNECT")
     elif fmt in FORMAT_ALIASES or fmt not in CANONICAL_FORMATS:
-        add("NONCANONICAL_FORMAT", MEDIUM, fmt)
+        add("NONCANONICAL_FORMAT", HIGH, fmt)          # wave 12: HIGH, 0 rows newly held
     if isinstance(payload, dict):
         p_type = payload.get("type")
         if isinstance(p_type, str) and p_type.strip():
@@ -452,7 +452,7 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
     if fmt != "MCQ" and isinstance(opts, list) and not opts:
         add("OPTIONS_EMPTY_NON_MCQ", LOW)
     if fmt == "MCQ" and not opts:
-        add("MCQ_NO_OPTIONS", MEDIUM)
+        add("MCQ_NO_OPTIONS", HIGH)          # wave 12: HIGH, 0 rows newly held
     elif fmt == "MCQ" and isinstance(opts, list) and len(opts) >= 2 and ans and not is_reviewed:
         ans_norm = re.sub(r"^\(?[A-D][.)]\s*", "", ans, flags=re.IGNORECASE)
         ans_norm = re.sub(r"\W+", "", ans_norm.lower())
