@@ -603,3 +603,30 @@ def lvc_question_ids(db, document_ids: Optional[Iterable[str]] = None) -> Dict[s
                 out[qid] = (r.start, r.end)                 # mostly inside the round, or it swallowed most of it
                 break
     return out
+
+
+# Per-clue answer coverage of a stored LVC payload. Same thresholds as the wave 12 coverage report and the frontend
+# `lvcClueAnswers` in formatPayloads.ts (keep the two in sync). A round is still a fine question without per-clue
+# answers ("what connects these 9 clues?" -> the theme); this only tells the UI and the export to say so up front.
+PER_CLUE_TEXT, PER_CLUE_MOSTLY_TEXT, PER_CLUE_PICTURE_ONLY, PER_CLUE_NONE = "TEXT", "MOSTLY_TEXT", "PICTURE_ONLY", "NONE"
+
+
+def per_clue_answers(payload: Any) -> Optional[str]:
+    """TEXT (every clue has a text answer), MOSTLY_TEXT (at least half), PICTURE_ONLY (at least half are only a
+    picture), NONE (theme only). None when the payload has no clues."""
+    if not isinstance(payload, dict):
+        return None
+    clues = [c for st in (payload.get("sets") or []) if isinstance(st, dict) for c in (st.get("clues") or [])
+             if isinstance(c, dict)]
+    if not clues:
+        return None
+    n = len(clues)
+    text = sum(1 for c in clues if str(c.get("answer") or "").strip())
+    pic = sum(1 for c in clues if not str(c.get("answer") or "").strip() and c.get("answer_images"))
+    if text == n:
+        return PER_CLUE_TEXT
+    if text >= n / 2:
+        return PER_CLUE_MOSTLY_TEXT
+    if pic >= n / 2:
+        return PER_CLUE_PICTURE_ONLY
+    return PER_CLUE_NONE

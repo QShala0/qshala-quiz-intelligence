@@ -122,7 +122,8 @@ _CONTACT = re.compile(r"[\w.+-]+@[\w-]+\.[a-z]{2,}|\+91[\s-]?\d{4}", re.IGNORECA
 
 # One question normally covers a few slides. These formats legitimately run long.
 MERGED_SPAN = 9
-_LONG_FORMATS = {"STEPPED_CLUE", "IMAGE_REVEAL", "LIST_IT", "ARRANGE_ORDER"}
+# An LVC round spans many slides by design (sets of clue slides, the theme and the reveal), like these.
+_LONG_FORMATS = {"STEPPED_CLUE", "IMAGE_REVEAL", "LIST_IT", "ARRANGE_ORDER", "LVC"}
 _CONNECT_MAX_CHARS = 600
 
 # Prompts that quiz masters really do reuse, so the same words twice in one deck mean nothing.
