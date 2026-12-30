@@ -2,7 +2,8 @@
 
 Internal tool for quiz masters: ingest quiz decks (PPTX) into a question bank, search it, build quizzes from a prompt,
 present them live, and export PPTX. Deep background: `QSHALA_HANDOFF.md`, `docs/DEPLOY.md`, `docs/BACKUPS.md`.
-Read `graphify-out/GRAPH_REPORT.md` before exploring code (run `graphify update .` after big changes).
+`graphify-out/` is gitignored, so a fresh clone has no graph: run `graphify update .` to build it, then read
+`graphify-out/GRAPH_REPORT.md` before exploring code. Without it, use targeted greps.
 
 ## Stack and where things run
 - Backend: FastAPI + SQLAlchemy in `backend/app`. Cloud Run service `qshala-quiz-intelligence`, worker job

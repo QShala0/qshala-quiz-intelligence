@@ -326,7 +326,8 @@ format name is **never** a tag. See `is_format_or_round_label` in `qshala_rules.
 from the answer.
 
 ### 4.8 Explore efficiently
-Read `graphify-out/GRAPH_REPORT.md` before exploring code. Use targeted greps, not whole-file reads.
+If `graphify-out/GRAPH_REPORT.md` exists, read it before exploring code (it is gitignored; build it with
+`graphify update .`). Use targeted greps, not whole-file reads.
 Run `graphify update .` after big structural changes.
 
 ---
@@ -389,7 +390,7 @@ something is genuinely unused, delete it.
 
 ### Before starting any task
 - [ ] Read `CLAUDE.md`, this file, and `frontend/AGENTS.md` if touching frontend
-- [ ] Read `graphify-out/GRAPH_REPORT.md` before exploring code
+- [ ] Read `graphify-out/GRAPH_REPORT.md` before exploring code (build it first with `graphify update .` if missing)
 - [ ] `git branch --show-current` — am I on the assigned feature branch?
 - [ ] `git status` — is the tree clean? If not, whose work is this?
 - [ ] Do I understand the task well enough to state the acceptance criteria? If not, ask.
