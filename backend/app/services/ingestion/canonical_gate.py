@@ -138,6 +138,8 @@ def _reconcile_format_and_payload(
                 pt = "STANDARD_QA"
         elif pt in ("BUZZER", "POTPOURRI"):
             fmt = pt
+        elif pt == "LVC" and isinstance(payload.get("sets"), list) and any((st or {}).get("clues") for st in payload.get("sets") or []):
+            fmt = "LVC"
         elif pt == "STEPPED_CLUE" and isinstance(payload.get("clues"), list) and len(payload.get("clues") or []) > 0:
             fmt = "STEPPED_CLUE"
         elif pt == "LIST_IT" and isinstance(payload.get("options"), list) and len(payload.get("options") or []) > 0:

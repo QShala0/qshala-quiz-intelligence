@@ -516,10 +516,13 @@ class PPTXParser:
         pass skips. Deck furniture (the same file on 3+ slides: timer video, round music, divider art) and timer
         shapes are left without one -- they are not clue media. Content that was already stored is reused."""
         use_count: Dict[str, set] = {}
+        from backend.app.services.ingestion.lvc import round_key_of_slides
+        in_lvc = round_key_of_slides(slides_data)        # an LVC round repeats its clue pictures: one round = one use
         for sd in slides_data:
             for sh in sd.get("shapes", []):
                 if sh.get("media_md5") and not (sh.get("name") or "").startswith("QSHALA "):   # QShala's own exports repeat pictures on purpose
-                    use_count.setdefault(sh["media_md5"], set()).add(sd["slide_number"])
+                    n = sd["slide_number"]
+                    use_count.setdefault(sh["media_md5"], set()).add(("lvc", in_lvc[n]) if n in in_lvc else n)
         furniture = {k for k, v in use_count.items() if len(v) >= 3}
         for sd in slides_data:
             for sh in sd.get("shapes", []):

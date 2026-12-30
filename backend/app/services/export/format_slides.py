@@ -6,6 +6,8 @@
     STEPPED_CLUE   one slide per clue + ANSWER + answer slide
     ARRANGE_ORDER  items with labels (grouped) + ANSWER + answer slide with the values and the order
     MCQ            stem and options + ANSWER + answer slide
+    LVC            title (rules), per set a header + one slide per clue, WHAT'S THE THEME? + ANSWER + theme answer,
+                   then the reveal: every clue again followed by its own answer
 
 The first slide of every question carries a machine-readable copy of the question in its speaker notes
 (`QSHALA-FORMAT v1` + JSON). Picture URLs inside it are replaced by {"$img": n}, n being the position of the picture in
@@ -26,8 +28,8 @@ from backend.app.services.connect_text import SEPARATOR, split_clue_parts
 logger = logging.getLogger(__name__)
 
 MARKER = "QSHALA-FORMAT v1"
-EXPORT_FORMATS = ("LIST_IT", "IMAGE_REVEAL", "CONNECT", "STEPPED_CLUE", "ARRANGE_ORDER", "MCQ")
-_IMG_KEYS = {"image", "images", "cover", "full_image"}
+EXPORT_FORMATS = ("LIST_IT", "IMAGE_REVEAL", "CONNECT", "STEPPED_CLUE", "ARRANGE_ORDER", "MCQ", "LVC")
+_IMG_KEYS = {"image", "images", "cover", "full_image", "answer_images"}
 MINUS = "−"           # typed minus, so exported ladders are never mistaken for rules text on re-ingestion
 
 
@@ -79,10 +81,25 @@ def detokenize_payload(node: Any, urls: List[str]) -> Any:
 def build_blob(fmt: str, payload: Dict[str, Any], question_text: str, answer: str, explanation: str,
                options: Optional[List[str]], meta: Dict[str, Any]) -> Tuple[str, List[str]]:
     clean = {k: v for k, v in payload.items() if k != "extraction"}
-    tok, urls = tokenize_payload(clean)
+    urls: List[str] = _lvc_urls_in_slide_order(clean) if fmt == "LVC" else []
+    tok = _walk_urls(clean, urls)
     blob = {"v": 1, "format": fmt, "payload": tok, "question_text": question_text, "answer": answer,
             "explanation": explanation, "options": options, "meta": meta}
     return MARKER + "\n" + json.dumps(blob, ensure_ascii=False, separators=(",", ":")), urls
+
+
+def _lvc_urls_in_slide_order(payload: Dict[str, Any]) -> List[str]:
+    """An exported LVC shows every clue first and the per-clue answers later (the reveal), so its picture tokens are
+    numbered in that order: all clue pictures, then all answer pictures. restore_from_export reads them back in slide
+    order; the plain payload walk would interleave them."""
+    urls: List[str] = []
+    clues = [c for st in payload.get("sets") or [] for c in (st or {}).get("clues") or []]
+    for key in ("images", "answer_images"):
+        for c in clues:
+            for u in c.get(key) or []:
+                if isinstance(u, str) and u and u not in urls:
+                    urls.append(u)
+    return urls
 
 
 def parse_blob(notes: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -658,14 +675,88 @@ def _mcq_slides(prs, blank, d, P, resolve, blob, idx):
     _notes(sa, blob)
 
 
+def _picture_row(slide, urls: List[str], resolve, x: float, y: float, w: float, h: float, prefix: str = "Picture") -> None:
+    """Up to 6 pictures side by side (two rows when more than 3) inside the box."""
+    urls = [u for u in urls if u][:6]
+    if not urls:
+        return
+    cols = min(3, len(urls))
+    rows = 1 if len(urls) <= 3 else 2
+    gap = 0.2
+    cw = (w - gap * (cols - 1)) / cols
+    ch = (h - gap * (rows - 1)) / rows
+    for i, u in enumerate(urls):
+        col, row = i % cols, i // cols
+        _picture(slide, resolve(u), x + col * (cw + gap), y + row * (ch + gap), cw, ch, name=f"{prefix} {i + 1}")
+
+
+def _ladder(st: Dict[str, Any]) -> str:
+    p, w = st.get("points"), st.get("wrong")
+    if p is None:
+        return ""
+    return f"+{p}" + (f"/{MINUS}{abs(w)}" if w else ("/0" if w == 0 else ""))
+
+
+def _lvc_slides(prs, blank, d, P, resolve, blob, idx):
+    bg = d.get("question_bg")
+    sets = [st for st in P["sets"] if (st or {}).get("clues")]
+    clues = [c for st in sets for c in st["clues"]]
+    s = prs.slides.add_slide(blank)
+    _backdrop(s, bg)
+    _text(s, 1.0, 0.55, 11.3, 0.9, f"{idx}. Long Visual Connect", size=34, bold=True, name="Heading")
+    rules = (P.get("rules_text") or "").strip() or (
+        f"{len(clues)} clues in {len(sets)} set{'s' if len(sets) != 1 else ''}, all connected by one theme.")
+    _text(s, 1.0, 1.9, 11.3, 3.6, rules[:400], size=22, color="334155", name="Rules")
+
+    def clue_slide(c: Dict[str, Any]) -> None:
+        cs = prs.slides.add_slide(blank)
+        _backdrop(cs, bg)
+        _text(cs, 1.0, 0.55, 11.3, 0.9, f"{c['n']}.", size=30, bold=True, name="Heading")
+        imgs = c.get("images") or []
+        if c.get("text"):
+            _text(cs, 1.0, 1.5, 11.3, 1.1 if imgs else 4.2, c["text"], size=22 if imgs else 28, name="Clue")
+        _picture_row(cs, imgs, resolve, 1.0, 2.7 if c.get("text") else 1.6, 11.3, 4.3 if c.get("text") else 5.4)
+
+    for st in sets:
+        if len(sets) > 1 or st.get("points") is not None:
+            hs = prs.slides.add_slide(blank)
+            _backdrop(hs, bg)
+            _text(hs, 1.0, 2.8, 11.3, 1.6, f"Set {st['set_no']}  {_ladder(st)}".strip(), size=44, bold=True, align="center",
+                  name="Heading")
+        for c in st["clues"]:
+            clue_slide(c)
+    ts = prs.slides.add_slide(blank)
+    _backdrop(ts, bg)
+    _text(ts, 1.0, 2.8, 11.3, 1.6, "What’s the theme?", size=44, bold=True, align="center", name="Heading")
+    if d.get("show_answer_divider") is not False:
+        _answer_marker(prs, blank, bg, d.get("answer_layout"))
+    sa = prs.slides.add_slide(blank)
+    _backdrop(sa, bg)
+    _text(sa, 1.0, 2.6, 11.3, 2.0, P.get("theme_answer") or d["answer"], size=40, bold=True, color="000000",
+          align="center", font="Causten Round Bold", name="Title 1")
+    _notes(sa, blob)
+    for c in clues:                         # the reveal: each clue again, then its own answer (after the theme answer)
+        if not (c.get("answer") or c.get("answer_images")):
+            continue
+        clue_slide(c)
+        ra = prs.slides.add_slide(blank)
+        _backdrop(ra, bg)
+        imgs = c.get("answer_images") or []
+        if c.get("answer"):
+            _text(ra, 1.0, 0.7 if imgs else 2.6, 11.3, 1.2 if imgs else 2.0, c["answer"], size=34 if imgs else 40, bold=True,
+                  color="000000", align="center", font="Causten Round Bold", name="Answer")
+        _picture_row(ra, imgs, resolve, 1.5, 2.1 if c.get("answer") else 1.0, 10.3, 4.8 if c.get("answer") else 5.8,
+                     prefix="Answer picture")
+
+
 _BUILDERS = {
     "IMAGE_REVEAL": _reveal_slides, "LIST_IT": _list_it_slides, "CONNECT": _connect_slides,
-    "STEPPED_CLUE": _stepped_slides, "ARRANGE_ORDER": _arrange_slides, "MCQ": _mcq_slides,
+    "STEPPED_CLUE": _stepped_slides, "ARRANGE_ORDER": _arrange_slides, "MCQ": _mcq_slides, "LVC": _lvc_slides,
 }
 
 _REQUIRED = {
     "IMAGE_REVEAL": ("reveal_steps",), "LIST_IT": ("options",), "CONNECT": ("items",), "STEPPED_CLUE": ("clues",),
-    "ARRANGE_ORDER": ("items",), "MCQ": ("options",),
+    "ARRANGE_ORDER": ("items",), "MCQ": ("options",), "LVC": ("sets",),
 }
 
 

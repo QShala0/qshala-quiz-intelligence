@@ -211,6 +211,12 @@ def _walk(slide, shapes, groups: List[Dict], path: List[str], out: List[Dict[str
             rec["type"] = "MEDIA" if (kind in ("video", "audio") or ext_url) else "PICTURE"
             rec["media_kind"] = kind
             rec["zip_name"] = zip_name
+            try:                        # alt text: often an image-search caption, kept as evidence, never as an answer
+                alt = s._element.xpath("./*[1]/p:cNvPr/@descr")
+                if alt and alt[0].strip() and alt[0].strip().lower() != "undefined":
+                    rec["alt_text"] = alt[0].strip()[:300]
+            except Exception:
+                pass
             if ext_url:
                 rec["external_url"] = ext_url
             if zip_name and md5_fn is not None:

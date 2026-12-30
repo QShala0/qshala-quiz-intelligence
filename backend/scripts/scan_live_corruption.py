@@ -227,7 +227,8 @@ EXISTING_FIX = {"ANSWER_PREFIX_LEAK": True, "INLINE_META_LEAK": True, "TOPIC_IS_
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--lvc-ids", default=str(Path.home() / "qshala_wave9" / "wave12_lvc_quarantine_ids.json"))
+    ap.add_argument("--lvc-ids", default=None,
+                    help="JSON list of question ids to mark as LVC; default: the LVC round detector on stored slides")
     ap.add_argument("--hotspot6", default="7a154a01,b3bbca57,9298436a,671005e8,618b507c,a24a83bf")
     ap.add_argument("--check-r2", action="store_true")
     ap.add_argument("--json-out", default=None)
@@ -261,7 +262,11 @@ def main() -> int:
     trusted = {r[0] for r in db.query(Question.id).filter(trusted_question_clause())}
     emb = {r[0] for r in db.execute(text("SELECT id FROM questions WHERE embedding IS NOT NULL"))}
     docs = {d.id: d for d in db.query(Document).all()}
-    lvc = set(json.loads(Path(args.lvc_ids).read_text())) if Path(args.lvc_ids).exists() else set()
+    if args.lvc_ids:
+        lvc = set(json.loads(Path(args.lvc_ids).read_text()))
+    else:
+        from backend.app.services.ingestion.lvc import lvc_question_ids
+        lvc = set(lvc_question_ids(db))             # rows inside an LVC round (round level, not whole decks)
     live_tag = {}
     for qid, l1, l2, st, ca in db.execute(text("SELECT question_id, topic_l1, subtopic_l2, status, created_at FROM qshala_tags "
                                                "WHERE status IN ('confirmed','draft')")):
@@ -390,7 +395,7 @@ def main() -> int:
     ws2 = wb.create_sheet("Rows")
     ws2.append(["question_id", "deck", "slide range", "question_format", "current question_text", "current answer",
                 "fault class(es)", "what is wrong (one line each)", "proposed clean value", "confidence",
-                "source .pptx available (Y/N)", "in LVC quarantine (Y/N)"])
+                "source .pptx available (Y/N)", "in an LVC round (Y/N)"])
     for e in sorted(per_q.values(), key=lambda e: (sorted(e["codes"])[0], e["deck"] or "")):
         ws2.append([e["id"], e["deck"], e["range"], e["fmt"], e["qt"], e["ans"], "; ".join(sorted(set(e["codes"]))),
                     " | ".join(dict.fromkeys(e["details"])), " | ".join(e["proposals"]), " | ".join(e["confs"]), e["src"], e["lvc"]])

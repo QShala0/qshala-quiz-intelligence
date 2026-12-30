@@ -28,6 +28,7 @@ CANONICAL_FORMATS: Set[str] = {
     "STEPPED_CLUE",
     "ARRANGE_ORDER",
     "MCQ",
+    "LVC",
     # Display-only aliases (valid; renderer handles them)
     "VISUAL_CLUE",
     "VIDEO_CLUE",

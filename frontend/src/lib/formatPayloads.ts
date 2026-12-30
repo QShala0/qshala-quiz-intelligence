@@ -4,7 +4,7 @@
 // so the old rendering stays as the fallback.
 
 export type FormatName =
-  | 'STANDARD_QA' | 'LIST_IT' | 'IMAGE_REVEAL' | 'CONNECT' | 'STEPPED_CLUE' | 'ARRANGE_ORDER' | 'MCQ';
+  | 'STANDARD_QA' | 'LIST_IT' | 'IMAGE_REVEAL' | 'CONNECT' | 'STEPPED_CLUE' | 'ARRANGE_ORDER' | 'MCQ' | 'LVC';
 
 export interface ExtractionInfo {
   confidence: number;
@@ -89,6 +89,33 @@ export interface McqPayload extends PayloadBase {
   star: boolean;
 }
 
+// Long Visual Connect: one row per round. Sets of numbered clues (pictures and/or text), each clue with its own reveal
+// answer when the deck reveals them, and one theme answer. Clue and set counts vary (backend lvc.py derives them).
+export interface LvcClue {
+  n: number;
+  images: string[];
+  text: string;
+  answer: string;
+  answer_images?: string[];
+}
+
+export interface LvcSet {
+  set_no: number;
+  points: number | null;
+  wrong?: number | null;
+  clues: LvcClue[];
+}
+
+export interface LvcPayload extends PayloadBase {
+  type: 'LVC';
+  theme_answer: string;
+  sets: LvcSet[];
+  rules_text?: string | null;
+  clue_count?: number;
+  set_count?: number;
+  stated_clue_count?: number | null;
+}
+
 function obj(p: unknown): Record<string, unknown> | null {
   return p && typeof p === 'object' && !Array.isArray(p) ? (p as Record<string, unknown>) : null;
 }
@@ -115,11 +142,17 @@ export const isArrange = (p: unknown): p is ArrangePayload => {
 };
 export const isMcq = (p: unknown): p is McqPayload =>
   Boolean(extractionOf(p)) && obj(p)?.type === 'MCQ' && hasArr(p, 'options');
+// Same rule as backend canonical_gate: an LVC payload needs at least one set holding clues.
+export const isLvc = (p: unknown): p is LvcPayload => {
+  const sets = obj(p)?.sets;
+  return Boolean(extractionOf(p)) && obj(p)?.type === 'LVC' && Array.isArray(sets)
+    && sets.some((st) => Array.isArray(obj(st)?.clues) && (obj(st)?.clues as unknown[]).length > 0);
+};
 
 /** Does this payload have a structured (format-aware) view? */
 export function hasStructuredView(payload: unknown): boolean {
   return isListIt(payload) || isImageReveal(payload) || isConnect(payload) || isStepped(payload)
-    || isArrange(payload) || isMcq(payload);
+    || isArrange(payload) || isMcq(payload) || isLvc(payload);
 }
 
 export function extractionOf(payload: unknown): ExtractionInfo | null {
@@ -138,6 +171,7 @@ const STYLES: Record<string, FormatStyle> = {
   THREE_CLUE: { label: '3 Clue', chip: 'bg-amber-100 border-amber-200 text-amber-700' },
   ARRANGE_ORDER: { label: 'Arrange', chip: 'bg-purple-100 border-purple-200 text-purple-700' },
   MCQ: { label: 'MCQ', chip: 'bg-teal-100 border-teal-200 text-teal-700' },
+  LVC: { label: 'Long Visual Connect', chip: 'bg-indigo-100 border-indigo-200 text-indigo-700' },
   BUZZER: { label: 'Buzzer', chip: 'bg-rose-50 border-rose-200 text-rose-700' },
   POTPOURRI: { label: 'Potpourri', chip: 'bg-orange-50 border-orange-200 text-orange-700' },
   VIDEO_CLUE: { label: 'Text + Video', chip: 'bg-purple-50 border-purple-200 text-purple-700' },
@@ -157,6 +191,7 @@ export const FORMAT_FILTER_OPTIONS: { value: string; label: string }[] = [
   { value: 'STEPPED_CLUE', label: '3 Clue' },
   { value: 'ARRANGE_ORDER', label: 'Arrange the Order' },
   { value: 'MCQ', label: 'Multiple Choice' },
+  { value: 'LVC', label: 'Long Visual Connect' },
   { value: 'VISUAL_CLUE', label: 'Text + Image' },
   { value: 'VIDEO_CLUE', label: 'Text + Video' },
   { value: 'AUDIO', label: 'Text + Audio' },

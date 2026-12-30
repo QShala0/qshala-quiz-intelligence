@@ -103,13 +103,17 @@ def is_export_shape(shape: Dict[str, Any]) -> bool:
 
 
 def noise_media(slides: List[Dict[str, Any]]) -> set:
-    """Media identities used on 3+ slides: timer video, decorative GIF slides, round music, divider art."""
+    """Media identities used on 3+ slides: timer video, decorative GIF slides, round music, divider art.
+    The slides of one Long Visual Connect round count as one use (its reveal repeats every clue picture)."""
+    from backend.app.services.ingestion.lvc import round_key_of_slides
+    in_lvc = round_key_of_slides(slides)
     seen: Dict[str, set] = {}
     for s in slides:
         for sh in s.get("shapes") or []:
             key = sh.get("media_md5")
             if key and not is_export_shape(sh):
-                seen.setdefault(key, set()).add(s.get("slide_number"))
+                n = s.get("slide_number")
+                seen.setdefault(key, set()).add(("lvc", in_lvc[n]) if n in in_lvc else n)
     return {k for k, v in seen.items() if len(v) >= NOISE_MIN_SLIDES}
 
 
@@ -248,6 +252,7 @@ class Unit:
     review_reason: Optional[str] = None
     topic_label: Optional[str] = None
     summary_answer: Optional[str] = None
+    lvc: Optional[Any] = None                 # lvc.LvcRound when the unit is a whole Long Visual Connect round
 
     @property
     def first_slide(self) -> int:
@@ -425,6 +430,10 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
     divider_art = {k for k, v in art_counts.items() if v >= NOISE_MIN_SLIDES and k in noise}
 
     roles: Dict[int, SlideRole] = {n: classify_slide(by_no[n], noise, divider_art) for n in nums}
+    # Long Visual Connect rounds are found first and taken out whole: their "ANSWER? SET n" prompts and per-clue
+    # reveals would otherwise be cut into many small question/answer units (lvc.py).
+    from backend.app.services.ingestion.lvc import lvc_rounds_of_parser_slides
+    lvc_at: Dict[int, Any] = {r.start: r for r in lvc_rounds_of_parser_slides(ordered)}
     if nums and roles[nums[0]].role == CONTENT:          # a one-line first slide ("Hotspot Reserve", "Prelim MCQs") is the deck title
         first = by_no[nums[0]]
         ft = _norm(first.get("extracted_text"))
@@ -483,6 +492,30 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
         n = nums[i]
         s = by_no[n]
         role = roles[n]
+
+        if n in lvc_at and role.role == ROUND_HEADER:
+            # the title slide opens the round (round name / number) AND stays the first slide of the LVC unit
+            cur_round = RoundInfo(key=len(rounds), number=role.detail.get("number"), name=role.detail.get("name"),
+                                  header_slide=n)
+            rounds.append(cur_round)
+            section, team = SECTION_MAIN, None
+        if n in lvc_at:
+            r = lvc_at.pop(n)
+            pos = {x: k for k, x in enumerate(nums)}
+            content_idx = [pos[x] for x in r.content_slides if x in pos]
+            ans_idx = pos.get(r.theme_answer_slide) if r.theme_answer_slide is not None else None
+            u = make_unit(content_idx, None, ans_idx, False)
+            u.lvc = r
+            u.extra_answer_slides = [x for x in r.reveal_slides if x in pos]
+            if ans_idx is None:
+                u.needs_review, u.review_reason = True, "LVC round: theme answer slide not found"
+            units.append(u)
+            claimed.update(r.all_slides)
+            end_idx = pos[r.end]
+            last_boundary_idx = end_idx
+            rules_open = False
+            i = end_idx + 1
+            continue
 
         if role.role == ROUND_HEADER:
             cur_round = RoundInfo(key=len(rounds), number=role.detail.get("number"), name=role.detail.get("name"),
