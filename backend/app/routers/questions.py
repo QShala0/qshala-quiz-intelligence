@@ -64,8 +64,8 @@ def _enrich(db: Session, responses: List[QuestionResponse]) -> List[QuestionResp
             r.question_number = m.question_number
             r.question_label = question_label(m.question_number, m.round_number, m.question_in_round) or None
             r.star_marked = bool(m.star_marked)
-            if m.question_format:
-                r.question_format = m.question_format
+            # questions.question_format is the canonical format. The metadata copy used to override it here, so a row
+            # whose format was corrected (Wave 9 reclassifications, Wave 12 MCQ fills) kept showing the stale one.
         r.topic_paths = paths.get(r.id, [])
         r.repeated = reps.get(r.id, [])
         r.repeated_count = len(r.repeated)
