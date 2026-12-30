@@ -38,3 +38,38 @@ def test_apply_and_in_repo_outputs_are_refused(monkeypatch, tmp_path):
                                       "--out", str(tmp_path / "o.json")])
     with pytest.raises(SystemExit, match="outside the repo"):
         g8.main()
+
+
+def _plan(rows, replace=120, release=58):
+    rows = list(rows)
+    return {"rows": rows, "summary": {"groups": {"REPLACE": replace}, "would_release": release,
+                                      "format_columns_in_step_after": True}}
+
+
+def test_guards_pass_on_a_clean_plan_and_trip_on_each_rule():
+    ok = {"id": "aaaa0001", "group": "REPLACE", "release": True}
+    v2 = _plan([])
+    assert g8.check_guards(_plan([ok]), v2, ["fb81fb58"], 10) == []
+    assert g8.check_guards(_plan([ok], replace=131), v2, [], 10)                          # REPLACE drifted
+    assert g8.check_guards(_plan([ok], release=47), v2, [], 10)                           # released drifted
+    assert g8.check_guards(_plan([dict(ok, media_missing_in_r2=1)]), v2, [], 10)
+    assert g8.check_guards(_plan([dict(ok, id="fb81fb58-x")]), v2, ["fb81fb58"], 10)
+    assert g8.check_guards(_plan([dict(ok, visual_answer_in_image=True)]), v2, [], 10)
+    bad = _plan([ok]); bad["summary"]["format_columns_in_step_after"] = False
+    assert g8.check_guards(bad, v2, [], 10)
+    # rows that are never written do not trip the per-row guards
+    assert g8.check_guards(_plan([{"id": "fb81fb58-y", "group": "NO_SOURCE"},
+                                  {"id": "b", "group": "MEDIA_MISSING", "media_missing_in_r2": 2}]), v2, ["fb81fb58"], 10) == []
+
+
+def test_only_the_approved_groups_are_written():
+    assert g8._applies({"group": "REPLACE"}) and g8._applies({"group": "LVC"}) and g8._applies({"group": "TRASH"})
+    assert g8._applies({"group": "SAME", "release": True}) and not g8._applies({"group": "SAME", "release": False})
+    for grp in ("SPLIT", "MEDIA_MISSING", "NO_SOURCE", "NO_MATCH", "REPAIRED_ELSEWHERE", "GONE"):
+        assert not g8._applies({"group": grp, "release": True})
+
+
+def test_stored_codes_reads_plain_codes_and_dicts():
+    class Q:
+        anomalies_json = ["VISUAL_ANSWER_IN_IMAGE", {"code": "TOPIC_MISSING"}, 3]
+    assert g8.stored_codes(Q()) == {"VISUAL_ANSWER_IN_IMAGE", "TOPIC_MISSING"}
