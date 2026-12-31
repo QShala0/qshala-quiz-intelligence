@@ -130,6 +130,9 @@ _CONNECT_MAX_CHARS = 600
 _STOCK_PROMPT = re.compile(r"overall theme|what (?:is the )?(?:common )?(?:thread|concept|link|connect)|identify what is shown",
                            re.IGNORECASE)
 _REPEAT_MIN_WORDS = 8
+SHORT_ANSWER_WORDS = 8       # "La la la..." is how a deck writes a song title; text cut by a length limit is longer
+_ABOUT_MEDIA = re.compile(r"\b(?:video|clip|song|tune|audio|voice|picture|image|photo|logo|shown)\b", re.IGNORECASE)
+_MEDIA_COLUMNS = ("question_videos", "question_audio", "question_images")
 _NO_ANSWER_CODES = {"ANSWER_EMPTY", "ANSWER_PLACEHOLDER", "ANSWER_SEE_MEDIA", "ANSWER_FURNITURE"}
 
 # What a quiz master is told when a question is held. Only HIGH codes hold a question.
@@ -201,6 +204,11 @@ def ends_mid_phrase(s: str) -> bool:
     if t.count("(") > t.count(")") or t.count("[") > t.count("]"):
         return True
     return bool(_MID_PHRASE_END.search(t))
+
+
+def _title_with_dots(ans: str) -> bool:
+    """A short answer the deck itself ends in dots ("La la la..."), as opposed to one that was cut off ("It was the...")."""
+    return len(ans.split()) <= SHORT_ANSWER_WORDS and not ends_mid_phrase(ans.rstrip(".\u2026 "))
 
 
 def extract_ocr_text(visual_clues: Optional[str]) -> str:
@@ -376,7 +384,7 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
             add("DEICTIC_SLIDE_REF", MEDIUM, qt[:40])
 
     if (qt.endswith(("...", "\u2026")) and not qt.endswith(('..."', '...\u201d', '\u2026"', '\u2026\u201d'))) or (
-        ans.endswith(("...", "\u2026")) and not ans.endswith(('..."', '...\u201d', '\u2026"', '\u2026\u201d'))
+        ans.endswith(("...", "\u2026")) and not _title_with_dots(ans) and not ans.endswith(('..."', '...\u201d', '\u2026"', '\u2026\u201d'))
     ):
         add("TRUNCATED_TEXT", HIGH, (qt or ans)[-40:])
     elif ends_mid_phrase(ans):
@@ -529,6 +537,17 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
     return found
 
 
+def _own_media(rows: List[Any], idx: List[int]) -> bool:
+    """Every one of these questions has a picture or clip, and no two share one."""
+    seen: set = set()
+    for i in idx:
+        urls = {u for c in _MEDIA_COLUMNS for u in _urls(_get(rows[i], c))}
+        if not urls or urls & seen:
+            return False
+        seen |= urls
+    return True
+
+
 def repeated_in_deck(rows: List[Any]) -> List[int]:
     """Positions (in ``rows``, all from ONE deck) to hold because the deck gave the same question more than once.
 
@@ -549,6 +568,9 @@ def repeated_in_deck(rows: List[Any]) -> List[int]:
         answers = {re.sub(r"\W+", " ", _text(_get(rows[i], "answer")).lower()).strip() for i in good}
         if len(good) == 1:
             held += [i for i in idx if i != good[0]]
+        elif len(good) == len(idx) == len(answers) and _own_media(rows, idx) \
+                and _ABOUT_MEDIA.search(_text(_get(rows[idx[0]], "question_text"))):
+            continue                       # one wording for several clips ("Which concept does this video explain?")
         elif len(answers) == 1:
             held += [i for i in idx if i != good[0]]
         else:

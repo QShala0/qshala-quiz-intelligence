@@ -15,7 +15,8 @@ from typing import List, Dict, Any, Optional, Set, Tuple
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from backend.app.config import settings
-from backend.app.services.ingestion.pptx_structure import extract_slide_structure, classify_overlay_pixels, picture_crop
+from backend.app.services.ingestion.pptx_structure import (
+    absolute_box, extract_slide_structure, classify_overlay_pixels, picture_crop)
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,7 @@ _INLINE_TRACKING_RE = re.compile(r"(?:&utm_[^/\s]+|\?fbclid=[^/\s]+)", re.IGNORE
 _ICON_CHECK_MAX_BYTES = 512 * 1024
 # Media identity (shape.media_md5) is a real MD5 up to this size; bigger entries use size + CRC instead.
 _MD5_MAX_BYTES = 512 * 1024
+_CLUE_MIN_SIZE = 0.6 * 914400        # on the slide: a picture under 2 KB drawn smaller than 0.6 inch is a bullet or an icon
 _CROP_MAX_PIXELS = 40_000_000        # a bigger picture would take too much memory to cut; it is stored whole
 
 # Parts the "lite" copy of the deck keeps byte-for-byte. Everything else (pictures, audio, video,
@@ -233,8 +235,26 @@ class PPTXParser:
             icon_cache[zip_name] = cached
         return cached
 
+    def _picture_suffix(self, zip_name: str) -> str:
+        """File ending of a media entry. Pictures saved from the web can have names like "image1.org&utm_campaign=x": then the
+        file's own header says what it is."""
+        ext = Path(zip_name).suffix.lower()
+        if ext in IMAGE_EXTS or ext in VIDEO_EXTS or ext in AUDIO_EXTS:
+            return ext
+        header = self._image_header(zip_name)
+        return f".{_PIL_FORMAT_EXT[header[0]]}" if header and header[0] in _PIL_FORMAT_EXT else ext
+
+    def _is_small_but_real(self, zip_name: str, shape: Optional[Dict[str, Any]]) -> bool:
+        """A picture under 2 KB that is still a clue: a flat-colour logo or flag compresses to almost nothing. It has to be
+        drawn at a readable size. Without a shape (a file found only in the zip) nothing shows it is a clue."""
+        header = self._image_header(zip_name)
+        if shape is None or not header or header[0] == "GIF" or min(header[1]) < 80:
+            return False
+        return min(absolute_box(shape)[2:]) >= _CLUE_MIN_SIZE and not self._is_blank_solid_image(zip_name)
+
     def _is_blank_solid_image(self, zip_name: str) -> bool:
-        """True if an embedded image is a flat uniform/transparent rectangle (e.g. blank RGBA spacer)."""
+        """True if an embedded image is a flat uniform/transparent rectangle (e.g. blank RGBA spacer). A strong colour is not
+        blank: "three colour blocks" is a clue."""
         blank_cache = self.__dict__.setdefault("_blank_cache", {})
         if zip_name in blank_cache:
             return blank_cache[zip_name]
@@ -249,7 +269,9 @@ class PPTXParser:
                         with Image.open(fh) as im:
                             im.seek(0)
                             extrema = im.convert("RGBA").getextrema()
-                            is_blank = all(lo == hi for lo, hi in extrema)
+                            flat = all(hi - lo <= 1 for lo, hi in extrema)
+                            top = [hi for _, hi in extrema[:3]]
+                            is_blank = flat and not (extrema[3][0] >= 250 and max(top) - min(top) >= 100)
             except Exception:
                 is_blank = False
         blank_cache[zip_name] = is_blank
@@ -309,6 +331,9 @@ class PPTXParser:
         info = self._entry_info(zip_name)
         if info is None:
             raise KeyError(zip_name)
+        known = self._picture_suffix(zip_name)
+        if known in IMAGE_EXTS and Path(wanted_filename).suffix.lower() not in IMAGE_EXTS:     # "image1.org&utm_campaign=x"
+            wanted_filename = f"{wanted_filename.split('.')[0]}{known}"
         # The slide often shows only part of a picture (a caption with the answer is cut off). That part is what is stored,
         # under a name of its own, so the same file can appear cut on the question and whole on the answer.
         if crop and Path(wanted_filename).suffix.lower() not in (".jpg", ".jpeg", ".png"):
@@ -479,7 +504,8 @@ class PPTXParser:
             return "image"
         return "other"
 
-    def _is_valid_quiz_image(self, zip_name: str, ext: str, dims: Optional[Tuple[int, int]] = None) -> bool:
+    def _is_valid_quiz_image(self, zip_name: str, ext: str, dims: Optional[Tuple[int, int]] = None,
+                             shape: Optional[Dict[str, Any]] = None) -> bool:
         """
         Filters out presentation clutter:
         - Animated GIFs (in tournament decks these are timers / countdowns)
@@ -491,7 +517,7 @@ class PPTXParser:
         if ext_clean == "gif":
             return False
         info = self._entry_info(zip_name)
-        if info is None or info.file_size < 2048:  # Under 2 KB
+        if info is None or (info.file_size < 2048 and not self._is_small_but_real(zip_name, shape)):  # Under 2 KB
             return False
         if self._is_video_icon(zip_name, info.file_size):
             return False
@@ -563,14 +589,14 @@ class PPTXParser:
                     continue
                 if (sh.get("media_md5") in furniture and not (sh.get("name") or "").startswith("QSHALA ")) or is_timer_shape(sh):
                     continue
-                ext = Path(zip_name).suffix.lower()
+                ext = self._picture_suffix(zip_name)
                 if ext not in IMAGE_EXTS and ext not in VIDEO_EXTS and ext not in AUDIO_EXTS:
                     continue
                 dims = self._image_header(zip_name)
                 if dims and dims[1] and (dims[1][0] < 80 or dims[1][1] < 80) and not (sh.get("name") or "").startswith("QSHALA "):
                     continue
                 info = self._entry_info(zip_name)
-                if info is None or info.file_size < 2048:        # spacer / bullet artefacts
+                if info is None or (info.file_size < 2048 and not self._is_small_but_real(zip_name, sh)):     # spacer / bullet
                     continue
                 if any(tok in Path(zip_name).name.lower() for tok in ("play_icon", "play-button", "video_icon", "video-icon")):
                     continue
@@ -755,6 +781,7 @@ class PPTXParser:
                 from backend.app.services.ingestion.cancellation import IngestionCancelled
                 raise IngestionCancelled(self.document_id)
             structure = extract_slide_structure(slide, self._media_md5, self._overlay_class)
+            by_shape = {sh["id"]: sh for sh in structure["shapes"]}
             slide_text_chunks = []
             title = None
             speaker_notes = ""
@@ -834,7 +861,7 @@ class PPTXParser:
                         dims = header[1]
 
                         # Validate that this is a genuine quiz image (not a GIF timer, bullet icon, or spacer)
-                        if not self._is_valid_quiz_image(zip_name, ext, dims):
+                        if not self._is_valid_quiz_image(zip_name, ext, dims, by_shape.get(int(shape.shape_id))):
                             continue
 
                         crop = picture_crop(shape)
