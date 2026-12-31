@@ -82,6 +82,13 @@ class Deduplicator:
         return repeats
 
     @classmethod
+    def _answer_items(cls, answer: str) -> Set[str]:
+        """The items of a list answer ("A, B, C" or "A → B → C"), else an empty set."""
+        parts = [cls.canonicalize_text(p) for p in re.split(r"→|,|;|\n", answer or "")]
+        parts = [p for p in parts if p]
+        return set(parts) if len(parts) >= 3 and all(len(p.split()) <= 8 for p in parts) else set()
+
+    @classmethod
     def is_plausible_semantic_duplicate(
         cls,
         cand_text: str,
@@ -111,6 +118,11 @@ class Deduplicator:
         m_q = (match_text or "").strip()
         c_a = (cand_ans or "").strip()
         m_a = (match_ans or "").strip()
+
+        # List It and Arrange: the same title with other items is another question ("States that..." has many versions).
+        items_c, items_m = cls._answer_items(c_a), cls._answer_items(m_a)
+        if len(items_c) >= 3 and len(items_m) >= 3 and len(items_c & items_m) < 0.6 * max(len(items_c), len(items_m)):
+            return False
 
         # Matched record has no question text (e.g. image-only slide)
         if not m_q:
@@ -507,6 +519,8 @@ def build_duplicate_report(
     provenance_warnings: Optional[List[str]] = None,
     skipped_media_slides: Optional[List[int]] = None,
     unused_slides: Optional[List[Dict[str, Any]]] = None,
+    deck_check: Optional[Dict[str, Any]] = None,
+    missing_media: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """The per-deck duplicate/reconciliation report shown on the upload page: what deduplicate_batch
     found, in plain categories, plus extracted/saved/dropped so the numbers visibly add up.
@@ -540,5 +554,8 @@ def build_duplicate_report(
         "possible_duplicates_kept": possible_duplicates_kept,
         "skipped_media_slides": skipped_media_slides or [],
         "unused_slides": unused_slides or [],
+        "deck_check": deck_check,
+        "missing_media": missing_media or [],
+        "weak_topics": [],
         "provenance_warnings": provenance_warnings or [],
     }

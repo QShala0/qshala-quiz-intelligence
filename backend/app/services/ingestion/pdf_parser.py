@@ -57,6 +57,13 @@ def is_non_quiz_pdf(slides_data: List[Dict[str, Any]], filename: str = "") -> Op
         avg_chars = len(joined) / max(len(slides_data), 1)
         if avg_chars > 600 or re.search(r"\b(?:table\s+of\s+contents|learning\s+objectives|course\s+outline)\b", joined, re.IGNORECASE):
             return "prose_or_reference_without_quiz_signals"
+    # A worksheet, lesson plan or textbook also has question marks. A quiz has answers: labelled ("Answer: ..."), or lettered
+    # choices. Without at least two of either (one, on a PDF of a page or two) there is nothing to build a question from.
+    answers = len(re.findall(r"(?:^|\n)\W*(?:correct\s+)?(?:answers?|ans)\s*(?:[:.\-\u2013]|\d|\n|$)", joined, re.IGNORECASE))
+    choices = len(re.findall(r"(?:^|\n)\s*\(?a\s*[.)]\s+\S.*\n\s*\(?b\s*[.)]\s+\S", joined, re.IGNORECASE))
+    need = 1 if len(slides_data) <= 2 else 2
+    if answers < need and choices < max(need, len(slides_data) // 4):      # a textbook has a few exercises among many pages
+        return "no_answers_found"
     return None
 
 

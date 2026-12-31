@@ -530,6 +530,20 @@ export interface UploadDuplicateReport {
   skipped_media_slides: number[];
   /** Slides that became neither a question nor an answer. Missing on reports made before this was added. */
   unused_slides?: { slide: number; text: string; looks_like_question: boolean }[];
+  /** "Answer" slides counted against questions. Null for PDFs and old uploads. */
+  deck_check?: {
+    answer_slides: number;
+    answer_slides_without_question: number[];
+    questions: number;
+    questions_without_answer: number;
+    held: number;
+    held_near: number;
+    whole_deck_held: boolean;
+    copies_dropped: number;
+    copy_slides: string[];
+  } | null;
+  missing_media?: { question_text: string; files: string[] }[];
+  weak_topics?: { question_text: string; topic: string | null }[];
   provenance_warnings: string[];
 }
 

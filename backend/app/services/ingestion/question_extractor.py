@@ -644,10 +644,14 @@ class QuestionExtractor:
         if use_structured:
             self._last_analysis = None
             self.unused_slides = []
+            self.deck_check = None
             structured = self._extract_structured(slides, doc_year)
             if self._last_analysis is not None and any(s.get("shapes") for s in slides):
-                return self._refuse_grouped_answers(
-                    (structured or []) + self._find_without_divider(slides, doc_year), slides)
+                from backend.app.services.ingestion.deck_check import check_deck, drop_copies
+                questions, copies = drop_copies(self._refuse_grouped_answers(
+                    (structured or []) + self._find_without_divider(slides, doc_year), slides))
+                self.deck_check = check_deck(self._last_analysis, questions, self.unused_slides, copies)
+                return questions
             if structured is not None:
                 return self._refuse_grouped_answers(
                     self._recover_unclaimed_slides(slides, structured, doc_title, doc_year), slides)

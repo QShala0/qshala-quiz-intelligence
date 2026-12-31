@@ -397,6 +397,9 @@ def test_image_code_never_touches_ai_or_embeddings():
             elif isinstance(n, ast.ImportFrom):
                 used.add((n.module or "").lower())
                 used.update(a.name.lower() for a in n.names)
+    # One exception, asked for by the owner: an edit of a question's WORDS refreshes its search vector. It does nothing when
+    # only pictures changed (test_deck_check.py: test_picture_edit_makes_no_embedding_call).
+    used -= {"backend.app.services.embedding_refresh", "embedding_fields", "refresh_after_edit"}
     for word in ("gemini", "embed", "tagger", "llm", "vision"):
         assert not any(word in u for u in used), word
     cleanup = (Path(media_cleanup.__file__)).read_text(encoding="utf-8").lower()
