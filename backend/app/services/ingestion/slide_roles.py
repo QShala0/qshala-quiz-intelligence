@@ -86,8 +86,9 @@ _RULE_WORDS_RE = re.compile(
 
 # Minimum entrance-animated overlay pictures that make a slide a List-It slide.
 LISTIT_MIN_OVERLAYS = 6
-# A picture reused on this many slides is deck furniture (divider art, timer, music), not clue media.
+# A picture reused in this many questions is deck furniture (divider art, timer, music), not clue media.
 NOISE_MIN_SLIDES = 3
+USE_SPAN = 3            # slides one question can spread over: question, larger picture, "Answer", answer
 
 
 def _norm(text: Optional[str]) -> str:
@@ -99,7 +100,8 @@ def _lines(text: str) -> List[str]:
 
 
 def is_timer_shape(shape: Dict[str, Any]) -> bool:
-    return (shape.get("name") or "").strip().lower().startswith("timer")
+    """A countdown clip or picture. The word can stand anywhere: "Timer 1min", "QT 2 mins timer", "COUNTDOWN TIMER"."""
+    return bool(re.search(r"\btimer|countdown", (shape.get("name") or "").strip(), re.I))
 
 
 # Pictures on slides exported by QShala (export/format_slides.py) are named "QSHALA ...". A progressive Image Reveal shows
@@ -112,18 +114,48 @@ def is_export_shape(shape: Dict[str, Any]) -> bool:
 
 
 def noise_media(slides: List[Dict[str, Any]]) -> set:
-    """Media identities used on 3+ slides: timer video, decorative GIF slides, round music, divider art.
-    The slides of one Long Visual Connect round count as one use (its reveal repeats every clue picture)."""
+    """Media that is deck furniture: timer video, round music, divider and scoreboard art.
+
+    Uses are counted per QUESTION, not per slide. One question often shows its picture three times (the question, a larger
+    view, the answer), and a written round shows every question twice; that is still one or two uses. A file is furniture
+    when it turns up in NOISE_MIN_SLIDES different questions, or on the "Answer" slides themselves."""
     from backend.app.services.ingestion.lvc import round_key_of_slides
     in_lvc = round_key_of_slides(slides)
+    ordered = sorted((s for s in slides if s.get("slide_number") is not None), key=lambda s: int(s["slide_number"]))
+    marker = {int(s["slide_number"]) for s in ordered if _is_answer_marker(s)}
+    part: Dict[int, int] = {}            # slide -> the question it belongs to: everything up to the slide after "Answer"
+    k = 0
+    for s in ordered:
+        n = int(s["slide_number"])
+        part[n] = k
+        if n - 1 in marker and n not in marker:
+            k += 1
+
     seen: Dict[str, set] = {}
-    for s in slides:
+    for s in ordered:
         for sh in s.get("shapes") or []:
-            key = sh.get("media_md5")
-            if key and not is_export_shape(sh):
-                n = s.get("slide_number")
-                seen.setdefault(key, set()).add(("lvc", in_lvc[n]) if n in in_lvc else n)
-    return {k for k, v in seen.items() if len(v) >= NOISE_MIN_SLIDES}
+            if sh.get("media_md5") and not is_export_shape(sh):
+                seen.setdefault(sh["media_md5"], set()).add(int(s["slide_number"]))
+    out = set()
+    for key, on in seen.items():
+        if len(on) < NOISE_MIN_SLIDES:
+            continue
+        uses = len({in_lvc[n] for n in on if n in in_lvc})
+        start = before = None
+        for n in sorted(on - set(in_lvc)):
+            # the next question, unless it follows directly (question, answer) or the stretch gets too long for one question
+            if start is None or n - start > USE_SPAN or (part[n] != part[before] and n - before > 1):
+                start = n
+                uses += 1
+            before = n
+        if uses >= NOISE_MIN_SLIDES or len(on & marker) >= 2:
+            out.add(key)
+    return out
+
+
+def _is_answer_marker(slide: Dict[str, Any]) -> bool:
+    lines = _lines(_norm(slide.get("extracted_text")))
+    return bool(lines) and (bool(_ANSWER_RE.match(" ".join(lines))) or (len(lines) <= 2 and all(_ANSWER_RE.match(ln) for ln in lines)))
 
 
 def listit_overlays(slide: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -766,15 +798,17 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
 
 # ----------------------------------------------------------------------------------------------- question runs
 
-_LONE_NUMBER_RE = re.compile(r"^\W*(?:q(?:uestion)?\W*)?(\d{1,2})\s*[.)*:]*\W*$", re.I)
+_LONE_NUMBER_RE = re.compile(r"^\W*(?:q(?:uestion)?\W*)?(\d{1,2})\s*([a-h])?\s*[.)*:]*\W*$", re.I)
 
 
 def slide_number_label(slide: Dict[str, Any]) -> Optional[int]:
-    """The question number printed on a slide: a box that says only "3." or a first line that starts with "3. "."""
+    """The question number printed on a slide: a box that says only "3." or a first line that starts with "3. ". A part of a
+    question ("3b.") counts as 302, so that 3a, 3b and 3c are different questions that follow each other."""
     for t in _shape_text_list(slide) or _lines(_norm(slide.get("extracted_text"))):
         m = _LONE_NUMBER_RE.match(t.strip())
         if m:
-            return int(m.group(1))
+            n = int(m.group(1))
+            return n * 100 + ord(m.group(2).lower()) - 96 if m.group(2) else n
     return _leading_question_number(_norm(slide.get("extracted_text")))
 
 
@@ -828,10 +862,19 @@ def _is_clue(slide: Dict[str, Any], number: Optional[int]) -> bool:
     return bool(m) and (number is None or int(m.group(1)) == number)
 
 
+def _is_word_card(slide: Dict[str, Any]) -> bool:
+    """A game card: words drawn as a diagram, perhaps with a number, and nothing that asks anything."""
+    words = [s for s in slide.get("shapes") or [] if s.get("type") == "TEXT_BOX" and (s.get("text") or "").strip()
+             and not _LONE_NUMBER_RE.match(s["text"].strip())]
+    return bool(words) and all(s.get("diagram") for s in words) and not any("?" in s["text"] or "___" in s["text"] for s in words)
+
+
 def _is_lead_in(slide: Dict[str, Any]) -> bool:
     """A heading or class instruction in front of a question: no number, no picture, and short or worded as an instruction."""
     from backend.app.services.ingestion.answer_finder import CLASS_WORDING_RE
     text = _norm(slide.get("extracted_text"))
+    if _is_word_card(slide):
+        return True
     if slide_number_label(slide) is not None:
         return False
     if CLASS_WORDING_RE.search(text):
@@ -843,7 +886,8 @@ def _last_question_start(run: List[int], nums: List[int], by_no: Dict[int, Dict[
     """Position in `run` where the last question starts."""
     slides = [by_no[nums[k]] for k in run]
     marks = [p for p, s in enumerate(slides) if slide_number_label(s) is not None]
-    while len(marks) > 1 and slide_number_label(slides[marks[-2]]) == slide_number_label(slides[marks[-1]]):
+    while len(marks) > 1 and slide_number_label(slides[marks[-2]]) == slide_number_label(slides[marks[-1]]) \
+            and not _is_word_card(slides[marks[-2]]):
         marks.pop()                       # "4." on the picture and again on its text: one question
     start = 0
     if marks and marks[-1] > 0:

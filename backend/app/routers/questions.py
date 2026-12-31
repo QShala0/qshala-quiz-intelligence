@@ -1181,6 +1181,8 @@ def update_question(
         raise HTTPException(status_code=404, detail="Question not found")
 
     q, doc, slide = item
+    from backend.app.services.embedding_refresh import embedding_fields, refresh_after_edit
+    words_before = embedding_fields(q)
 
     if payload.tags is not None:
         # Clean, trim, strip leading '#', and deduplicate case-insensitively while preserving order
@@ -1276,6 +1278,8 @@ def update_question(
 
     db.commit()
     db.refresh(q)
+    if refresh_after_edit(db, q, words_before):
+        db.refresh(q)
     _invalidate_caches()
     response = _enrich_one(db, to_question_response(q, doc, slide))
     if touches_images:

@@ -240,6 +240,18 @@ def exact_duplicate_indices(db: Session, questions: list) -> set:
     return Deduplicator.tier1_exact_indices(hashes, in_vault)
 
 
+def _weakly_tagged(db: Session, questions: list) -> list:
+    """The questions whose topic the main list would not trust (review_queue.well_tagged_ids)."""
+    from backend.app.services.review_queue import well_tagged_ids
+    db.flush()
+    ids = [q.id for q in questions]
+    good: set = set()
+    for i in range(0, len(ids), 500):
+        good.update(r[0] for r in db.query(Question.id).filter(
+            Question.id.in_(ids[i:i + 500]), Question.id.in_(well_tagged_ids())).all())
+    return [q for q in questions if q.id not in good and (q.question_text or "").strip() and (q.answer or "").strip()]
+
+
 def embedding_text(q: Dict[str, Any]) -> str:
     """The text a question's vector is made from. Shared with scripts/backfill_embeddings.py so a backfilled vector
     is built exactly like one made at upload."""
@@ -486,7 +498,14 @@ class IngestionPipeline:
                 doc_year=doc.year
             )
 
+            from backend.app.services.ingestion.deck_check import hold_missing_media
+            missing_media = hold_missing_media(raw_questions, getattr(parser, "failed_media", None) or [])
+            deck_check = getattr(self.extractor, "deck_check", None)
+
             progress.event(INGESTION_STATUS_REGISTRY[document_id], f"Found {len(raw_questions)} questions")
+            if deck_check and deck_check["whole_deck_held"]:
+                progress.event(INGESTION_STATUS_REGISTRY[document_id],
+                               "Most of this deck could not be read safely: every question goes to review")
 
             # Deck details from the file name, then the no-AI per-question fields
             # (question number, format, star, answer type, language).
@@ -994,7 +1013,8 @@ class IngestionPipeline:
                 exact_duplicates=duplicates, final_candidates=unique_candidates,
                 provenance_warnings=dedup_warnings,
                 skipped_media_slides=list(getattr(self.extractor, "skipped_media_slides", None) or []),
-                unused_slides=list(getattr(self.extractor, "unused_slides", None) or []))
+                unused_slides=list(getattr(self.extractor, "unused_slides", None) or []),
+                deck_check=deck_check, missing_media=missing_media)
             _skipped = duplicate_report.get("skipped_media_slides") or []
             if _skipped:
                 progress.event(INGESTION_STATUS_REGISTRY[document_id],
@@ -1050,6 +1070,28 @@ class IngestionPipeline:
                         progress.event(INGESTION_STATUS_REGISTRY[document_id],
                                        f"Tagging AI usage: {tag_stats['calls']} calls, {tag_stats['tokens_in']:,} input / "
                                        f"{tag_stats['tokens_out']:,} output / {tag_stats.get('tokens_think', 0):,} thinking tokens")
+                    # A weak or missing topic keeps a question out of the main list without anyone noticing: try those once
+                    # more with more thinking, then name what is still weak in the upload report.
+                    weak = _weakly_tagged(db, question_models)
+                    if weak:
+                        again = await tag_questions_batched(
+                            db, weak, provider=self.qshala_tagger.provider, model=self.qshala_tagger.model,
+                            actor="deck_upload", thinking_level="medium")
+                        for k in ("calls", "tokens_in", "tokens_out", "tokens_think", "tokens_cached"):
+                            tag_stats[k] = tag_stats.get(k, 0) + again.get(k, 0)
+                        if again.get("calls"):
+                            from backend.app.services.ai.usage_cost import save_usage
+                            save_usage(db, document_id, "tagging", self.qshala_tagger.model,
+                                       {"calls": again["calls"], "in": again.get("tokens_in", 0),
+                                        "out": again.get("tokens_out", 0), "think": again.get("tokens_think", 0),
+                                        "cached": again.get("tokens_cached", 0)})     # its own row, not the total
+                        still = _weakly_tagged(db, weak)
+                        tag_stats["draft"] = max(0, tag_stats.get("draft", 0) - (len(weak) - len(still)))
+                        if still:
+                            duplicate_report = {**duplicate_report, "weak_topics": [
+                                {"question_text": (q_m.question_text or "")[:160], "topic": q_m.topic} for q_m in still]}
+                            INGESTION_STATUS_REGISTRY[document_id]["duplicate_report"] = duplicate_report
+                            doc.duplicate_report = duplicate_report
                     # Mirror each question's resulting tag onto its metadata row (geography, year, ...).
                     try:
                         apply_latest_tags_to_meta(db, [q_m.id for q_m in question_models])
