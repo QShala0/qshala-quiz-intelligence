@@ -34,6 +34,7 @@ class DocumentListItem(DocumentBase):
     file_size_bytes: int
     slide_count: int
     question_count: int
+    held_candidate_count: Optional[int] = None
     processing_status: str
     processing_error: Optional[str] = None
     uploaded_by_user_id: Optional[str] = None

@@ -21,6 +21,7 @@ export interface DocumentItem {
   file_size_bytes: number;
   slide_count: number;
   question_count: number;
+  held_candidate_count?: number | null;
   processing_status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
   processing_error?: string | null;
   uploaded_by_user_id?: string | null;

@@ -13,6 +13,7 @@ from backend.app.models.custom_template import CustomPptTemplate
 from backend.app.models.cost import CostEvent, CostRateCard, CostFxRate, CostRefreshRun
 from backend.app.models.auth import AuthTeam, AuthUser, AuthSession, AuthAudit
 from backend.app.models.prompt_history import PromptHistory
+from backend.app.models.held_deck import HeldDeck, HeldDeckCandidate
 
 __all__ = [
     "Document",
@@ -48,4 +49,6 @@ __all__ = [
     "AuthSession",
     "AuthAudit",
     "PromptHistory",
+    "HeldDeck",
+    "HeldDeckCandidate",
 ]

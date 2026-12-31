@@ -1021,11 +1021,28 @@ def list_documents(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
-    return (db.query(Document)
-            .options(noload(Document.slides))
-            .order_by(Document.created_at.desc())
-            .offset(offset).limit(limit)
-            .all())
+    docs = (
+        db.query(Document)
+        .options(noload(Document.slides))
+        .order_by(Document.created_at.desc())
+        .offset(offset).limit(limit)
+        .all()
+    )
+    if docs:
+        from backend.app.models.held_deck import HeldDeck
+        doc_ids = [d.id for d in docs]
+        held_map = {}
+        for hd_doc_id, cand_cnt in (
+            db.query(HeldDeck.document_id, HeldDeck.candidate_count)
+            .filter(HeldDeck.document_id.in_(doc_ids), HeldDeck.status == "resolved_salvaged")
+            .order_by(HeldDeck.resolved_at.desc(), HeldDeck.held_at.desc())
+            .all()
+        ):
+            if hd_doc_id and hd_doc_id not in held_map:
+                held_map[hd_doc_id] = cand_cnt
+        for d in docs:
+            setattr(d, "held_candidate_count", held_map.get(d.id))
+    return docs
 
 @router.get("/sources")
 def list_document_sources(db: Session = Depends(get_db)):
