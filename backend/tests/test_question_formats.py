@@ -1,7 +1,7 @@
 import pytest
 from backend.app.services.ingestion.question_formats import (
     FMT_CONNECT_4,
-    FMT_STEPPED_CLUE,
+    FMT_THREE_CLUE,
     FMT_ARRANGE_ORDER,
     FMT_QA,
     detect_and_structure_format,
@@ -9,7 +9,7 @@ from backend.app.services.ingestion.question_formats import (
 from backend.app.services.export.exporter import QuizExporter
 
 
-def test_detect_stepped_clue_portfolio_builder():
+def test_detect_three_clue_portfolio_builder():
     q_text = (
         "Portfolio Builder Round\n"
         "Clue 1: +20/-15 Obscure history of stock exchange.\n"
@@ -21,9 +21,9 @@ def test_detect_stepped_clue_portfolio_builder():
         answer="Bombay Stock Exchange (BSE)",
         options=None,
     )
-    assert fmt == FMT_STEPPED_CLUE
+    assert fmt == FMT_THREE_CLUE
     assert payload is not None
-    assert payload["type"] == FMT_STEPPED_CLUE
+    assert payload["type"] == FMT_THREE_CLUE
     assert len(payload["clues"]) == 3
     assert payload["clues"][0]["points"] == "+20/-15"
     assert payload["clues"][1]["points"] == "+15/-10"
@@ -88,10 +88,10 @@ def test_pptx_export_with_question_formats():
                 "id": "q2",
                 "question_text": "Portfolio Builder 3-Stage Question",
                 "answer": "NSE",
-                "question_format": FMT_STEPPED_CLUE,
+                "question_format": FMT_THREE_CLUE,
                 "format_payload": {
-                    "type": FMT_STEPPED_CLUE,
-                    "badge": "Portfolio Builder • Stepped Clues",
+                    "type": FMT_THREE_CLUE,
+                    "badge": "Portfolio Builder • 3 Clue",
                     "clues": [
                         {"step": 1, "points": "+20/-15", "text": "Set up NAL Academy."},
                         {"step": 2, "points": "+15/-10", "text": "Mega IPO planned."},

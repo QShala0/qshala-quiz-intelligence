@@ -16,7 +16,7 @@ const LABELS: Record<string, string> = {
   PAYLOAD_NO_EXTRACTION: 'Format data missing (shows as plain text)',
   LEGACY_CONNECT_4: 'Old Connect type (CONNECT_4)',
   TOPIC_IS_FORMAT_LABEL: 'Topic is a round or format name',
-  STEPPED_PLACEHOLDER_CLUE: 'Stepped clue has a placeholder clue',
+  THREE_CLUE_PLACEHOLDER: '3 Clue question has a placeholder clue',
   ANSWER_PLACEHOLDER: 'Answer is a slide number',
   IMAGE_FORMAT_NO_IMAGES: 'Picture format with no pictures',
   INSTRUCTION_SLIDE: 'Deck instruction slide stored as a question',

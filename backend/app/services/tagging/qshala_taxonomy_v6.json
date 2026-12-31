@@ -791,13 +791,11 @@
   "formats": [
     "QA",
     "CONNECT_4",
-    "STEPPED_CLUE",
+    "THREE_CLUE",
     "ARRANGE_ORDER",
-    "BUZZER",
     "VISUAL_CLUE",
     "AUDIO_CLUE",
     "VIDEO_CLUE",
-    "POTPOURRI",
     "IMAGE_REVEAL",
     "LIST_IT"
   ]

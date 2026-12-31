@@ -4,7 +4,7 @@
 roles, group shapes, animations, pictures) and extracts the payload. The result is the ONE source of truth for
 `question_format`: tagging/format_classifier reads it instead of classifying again.
 
-Formats: LIST_IT, IMAGE_REVEAL, CONNECT, STEPPED_CLUE, ARRANGE_ORDER, MCQ, STANDARD_QA.
+Formats: LIST_IT, IMAGE_REVEAL, CONNECT, THREE_CLUE, ARRANGE_ORDER, MCQ, STANDARD_QA.
 Every result carries a confidence (>= 0.9 accept, 0.7-0.9 optional vision check, < 0.7 needs review).
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ FMT_STANDARD_QA = "STANDARD_QA"
 FMT_LIST_IT = "LIST_IT"
 FMT_IMAGE_REVEAL = "IMAGE_REVEAL"
 FMT_CONNECT = "CONNECT"
-FMT_STEPPED_CLUE = "STEPPED_CLUE"
+FMT_THREE_CLUE = "THREE_CLUE"
 FMT_ARRANGE_ORDER = "ARRANGE_ORDER"
 FMT_MCQ = "MCQ"
 FMT_LVC = "LVC"
@@ -51,7 +51,7 @@ _ARRANGE_WORDS_RE = re.compile(r"\b(arrange|rearrange|order|sequence|sort|rank)\
                                re.I)
 _ARRANGE_ROUND_RE = re.compile(r"ticker\s*tangle|arrange", re.I)
 _CONNECT_ROUND_RE = re.compile(r"\bconnect", re.I)
-_STEPPED_ROUND_RE = re.compile(r"three\s*clues?|3\s*clues?|portfolio\s*builder|stepped", re.I)
+_THREE_CLUE_ROUND_RE = re.compile(r"three\s*clues?|3\s*clues?|portfolio\s*builder|stepped", re.I)
 _MCQ_ROUND_RE = re.compile(r"\bmcq\b|multiple\s*choice", re.I)
 
 _ASC_WORDS = {"lowest", "earliest", "oldest", "first", "weakest", "slowest", "north", "smallest", "shortest", "least",
@@ -665,7 +665,7 @@ def extract_connect(ctx: Ctx) -> Dict[str, Any]:
     return _result(ctx, FMT_CONNECT, payload, conf, q_text, answer, expl)
 
 
-# ------------------------------------------------------------------------------------------------ STEPPED CLUE
+# ------------------------------------------------------------------------------------------------ 3 CLUE
 
 
 def _clue_label(slide: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], re.Match]]:
@@ -677,15 +677,15 @@ def _clue_label(slide: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], re.Matc
     return None
 
 
-def is_stepped_clue(ctx: Ctx) -> bool:
+def is_three_clue(ctx: Ctx) -> bool:
     labelled = sum(1 for s in ctx.slides if _clue_label(s))
     if len(ctx.slides) >= 2 and labelled >= 2:
         return True
     # a Three Clues round whose clue slides lost their labels is still one slide per clue
-    return len(ctx.slides) >= 2 and bool(_STEPPED_ROUND_RE.search(ctx.round_name))
+    return len(ctx.slides) >= 2 and bool(_THREE_CLUE_ROUND_RE.search(ctx.round_name))
 
 
-def extract_stepped_clue(ctx: Ctx) -> Dict[str, Any]:
+def extract_three_clue(ctx: Ctx) -> Dict[str, Any]:
     ladder = ctx.rules.ladder[:len(ctx.slides)] if len(ctx.rules.ladder) >= 3 else DEFAULT_LADDER
     clues: List[Dict[str, Any]] = []
     ok = True
@@ -736,11 +736,11 @@ def extract_stepped_clue(ctx: Ctx) -> Dict[str, Any]:
     if not all(c["text"] for c in clues):
         ctx.reasons.append("a clue slide has no text")
         conf = min(conf, 0.85)
-    payload = {"type": FMT_STEPPED_CLUE, "clues": clues, "scoring_ladder_ok": ok, "answer": answer}
+    payload = {"type": FMT_THREE_CLUE, "clues": clues, "scoring_ladder_ok": ok, "answer": answer}
     if missing:
         payload["points_missing"] = True
     q_text = " ".join(f"Clue {c['step']}: {c['text']}" for c in clues)
-    return _result(ctx, FMT_STEPPED_CLUE, payload, conf, q_text, answer, expl)
+    return _result(ctx, FMT_THREE_CLUE, payload, conf, q_text, answer, expl)
 
 
 # ------------------------------------------------------------------------------------------------ ARRANGE ORDER
@@ -1334,8 +1334,8 @@ def detect_format(ctx: Ctx) -> str:
         return FMT_LIST_IT
     if any(is_image_reveal(s) for s in ctx.slides):
         return FMT_IMAGE_REVEAL
-    if is_stepped_clue(ctx):
-        return FMT_STEPPED_CLUE
+    if is_three_clue(ctx):
+        return FMT_THREE_CLUE
     if is_arrange(ctx):
         return FMT_ARRANGE_ORDER
     if is_connect(ctx):
@@ -1347,7 +1347,7 @@ def detect_format(ctx: Ctx) -> str:
 
 _EXTRACTORS = {
     FMT_LIST_IT: extract_list_it, FMT_IMAGE_REVEAL: extract_image_reveal, FMT_CONNECT: extract_connect,
-    FMT_STEPPED_CLUE: extract_stepped_clue, FMT_ARRANGE_ORDER: extract_arrange, FMT_MCQ: extract_mcq,
+    FMT_THREE_CLUE: extract_three_clue, FMT_ARRANGE_ORDER: extract_arrange, FMT_MCQ: extract_mcq,
     FMT_STANDARD_QA: extract_standard, FMT_LVC: extract_lvc,
 }
 

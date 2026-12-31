@@ -1,20 +1,20 @@
-"""Repair STEPPED_CLUE questions in the bank so every surface (live presenter, quiz review, PPT export)
+"""Repair THREE_CLUE questions in the bank so every surface (live presenter, quiz review, PPT export)
 reveals the clues one at a time instead of showing all three at once.
 
 Each question's format_payload is rewritten into the one shape the renderers require:
 
-    {type: "STEPPED_CLUE", scoring_ladder_ok: bool, extraction: {...},
+    {type: "THREE_CLUE", scoring_ladder_ok: bool, extraction: {...},
      clues: [{step, text, correct, wrong, images}], answer}
 
-export_format_of() (PPT export) needs the `extraction` block; the frontend isStepped() guard needs
+export_format_of() (PPT export) needs the `extraction` block; the frontend isThreeClue() guard needs
 `scoring_ladder_ok`; and every renderer reads clue `correct`/`wrong`/`images` — not the legacy
 `points_correct`/`image` keys the healer used to write, which is why the clues collapsed into one block.
 
 Clues are taken from the existing structured payload (remapping the legacy field names) when they carry
 real text, otherwise reconstructed by parsing the merged "• Clue N (+x / -y): ..." question_text.
 
-    python backend/scripts/fix_stepped_clue_payloads.py            # dry run: report what would change
-    python backend/scripts/fix_stepped_clue_payloads.py --apply    # write the changes
+    python backend/scripts/fix_three_clue_payloads.py            # dry run: report what would change
+    python backend/scripts/fix_three_clue_payloads.py --apply    # write the changes
 
 Idempotent: a question already in canonical shape is left untouched. Needs DATABASE_URL set.
 """
@@ -42,7 +42,7 @@ def _clue_images(c: dict) -> list:
     return [one] if one else []
 
 
-def canonical_payload(payload, question_text, images, answer, parse_stepped_clues):
+def canonical_payload(payload, question_text, images, answer, parse_three_clues):
     """Return the stepped payload in canonical shape, or None if the clues cannot be recovered."""
     payload = dict(payload or {})
     src = payload.get("clues") if isinstance(payload.get("clues"), list) else []
@@ -60,7 +60,7 @@ def canonical_payload(payload, question_text, images, answer, parse_stepped_clue
                 "images": _clue_images(c),
             })
     else:
-        tiers = parse_stepped_clues(question_text or "")
+        tiers = parse_three_clues(question_text or "")
         if not all(tiers):
             return None
         for i, (step, cor, wrg) in enumerate(LADDER):
@@ -76,7 +76,7 @@ def canonical_payload(payload, question_text, images, answer, parse_stepped_clue
             c["wrong"] = wrg
 
     out = dict(payload)
-    out["type"] = "STEPPED_CLUE"
+    out["type"] = "THREE_CLUE"
     out["clues"] = clues
     out["scoring_ladder_ok"] = bool(payload.get("scoring_ladder_ok", True))
     out["answer"] = payload.get("answer") or answer or ""
@@ -87,7 +87,7 @@ def canonical_payload(payload, question_text, images, answer, parse_stepped_clue
 
 
 def is_canonical(p) -> bool:
-    if not isinstance(p, dict) or p.get("type") != "STEPPED_CLUE":
+    if not isinstance(p, dict) or p.get("type") != "THREE_CLUE":
         return False
     if not isinstance(p.get("extraction"), dict) or "scoring_ladder_ok" not in p:
         return False
@@ -109,11 +109,11 @@ def main(argv) -> int:
 
     from backend.app.database import SessionLocal
     from backend.app.models.question import Question
-    from backend.app.services.ingestion.heal_specialized import parse_stepped_clues
+    from backend.app.services.ingestion.heal_specialized import parse_three_clues
 
     db = SessionLocal()
     try:
-        qs = db.query(Question).filter(Question.question_format.in_(["STEPPED_CLUE", "THREE_CLUE"])).all()
+        qs = db.query(Question).filter(Question.question_format.in_(["THREE_CLUE", "THREE_CLUE"])).all()
         changed = skipped = failed = 0
         for q in qs:
             cur = q.format_payload or q.format_data
@@ -121,7 +121,7 @@ def main(argv) -> int:
                 skipped += 1
                 continue
             imgs = list(q.question_images or q.image_refs or [])
-            new = canonical_payload(cur, q.question_text, imgs, q.answer, parse_stepped_clues)
+            new = canonical_payload(cur, q.question_text, imgs, q.answer, parse_three_clues)
             if not new:
                 failed += 1
                 print(f"  UNFIXABLE {q.id}: no structured clues and question_text is not parseable")
@@ -129,8 +129,8 @@ def main(argv) -> int:
             changed += 1
             print(f"  fix {q.id}: {len(new['clues'])} clues, points {[ (c['correct'], c['wrong']) for c in new['clues'] ]}")
             if args.apply:
-                q.question_format = "STEPPED_CLUE"
-                q.question_type = "STEPPED_CLUE"
+                q.question_format = "THREE_CLUE"
+                q.question_type = "THREE_CLUE"
                 q.format_payload = new
                 q.format_data = new
         print(f"\n{'APPLIED' if args.apply else 'DRY RUN'}: {changed} to fix, {skipped} already canonical, "

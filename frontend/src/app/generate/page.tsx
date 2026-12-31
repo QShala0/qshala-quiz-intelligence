@@ -1219,7 +1219,7 @@ export default function QuizzerHome() {
                           </div>
                         )}
                       </div>
-                    ) : q.question_format === 'STEPPED_CLUE' && q.format_payload ? (
+                    ) : q.question_format === 'THREE_CLUE' && q.format_payload ? (
                       /* Specialized 3 Clue Rendering */
                       <div className="space-y-2.5">
                         <div className="flex items-center gap-2">
@@ -1294,7 +1294,7 @@ export default function QuizzerHome() {
                         <span className={`text-[11px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-md ${
                           q.question_format === 'CONNECT_4'
                             ? 'bg-blue-100 text-blue-800'
-                            : q.question_format === 'STEPPED_CLUE'
+                            : q.question_format === 'THREE_CLUE'
                             ? 'bg-amber-100 text-amber-900'
                             : 'bg-emerald-100 text-emerald-800'
                         }`}>

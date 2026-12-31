@@ -27,7 +27,7 @@ HIGH, MEDIUM, LOW = "HIGH", "MEDIUM", "LOW"
 SEVERITY_ORDER = {HIGH: 0, MEDIUM: 1, LOW: 2}
 
 # Formats whose canonical payload must carry an ``extraction`` dict (see CLAUDE.md domain rules).
-PAYLOAD_FORMATS = {"STEPPED_CLUE", "CONNECT", "CONNECT_4", "LIST_IT", "ARRANGE_ORDER", "IMAGE_REVEAL", "LVC"}
+PAYLOAD_FORMATS = {"THREE_CLUE", "CONNECT", "CONNECT_4", "LIST_IT", "ARRANGE_ORDER", "IMAGE_REVEAL", "LVC"}
 IMAGE_FORMATS = {"IMAGE_REVEAL", "CONNECT", "CONNECT_4"}
 # Formats where the answer legitimately is an unsorted/sorted item prompt inside the text.
 _ANSWER_ECHO_SKIP = {"ARRANGE_ORDER"}
@@ -123,7 +123,7 @@ _CONTACT = re.compile(r"[\w.+-]+@[\w-]+\.[a-z]{2,}|\+91[\s-]?\d{4}", re.IGNORECA
 # One question normally covers a few slides. These formats legitimately run long.
 MERGED_SPAN = 9
 # An LVC round spans many slides by design (sets of clue slides, the theme and the reveal), like these.
-_LONG_FORMATS = {"STEPPED_CLUE", "IMAGE_REVEAL", "LIST_IT", "ARRANGE_ORDER", "LVC"}
+_LONG_FORMATS = {"THREE_CLUE", "IMAGE_REVEAL", "LIST_IT", "ARRANGE_ORDER", "LVC"}
 _CONNECT_MAX_CHARS = 600
 
 # Prompts that quiz masters really do reuse, so the same words twice in one deck mean nothing.
@@ -148,7 +148,7 @@ REASONS = {
     "ANSWER_LABEL_IN_QUESTION": "The question text contains the answer line.",
     "LEGACY_CONNECT_4": "Old Connect format that no longer displays properly.",
     "PAYLOAD_NO_EXTRACTION": "Read by the old method, so its format may display wrongly.",
-    "STEPPED_PLACEHOLDER_CLUE": "A clue is filler text, not the real clue.",
+    "THREE_CLUE_PLACEHOLDER": "A clue is filler text, not the real clue.",
     "IMAGE_FORMAT_NO_IMAGES": "A picture format with no pictures.",
     "TOPIC_IS_FORMAT_LABEL": "The topic is the name of a round or format.",
     "ANSWER_ECHO_IN_CONNECT": "The Connect question text or clue labels contain the answer.",
@@ -159,12 +159,12 @@ REASONS = {
     "EXTRACTION_NEEDS_REVIEW": "Format extraction flagged this question for human review.",
     "FORMAT_PAYLOAD_MISMATCH": "Stored question format and format payload type disagree.",
     "ARRANGE_ORDER_INCOMPLETE": "Arrange the Order question is missing its items or correct sequence.",
-    "STEPPED_INCOMPLETE_CLUES": "Stepped Clue question has fewer than 2 clues.",
+    "THREE_CLUE_INCOMPLETE": "3 Clue question has fewer than 2 clues.",
     "IMAGE_REVEAL_NO_STEPS": "Image Reveal question has no reveal steps.",
     "MCQ_ANSWER_MISMATCH": "Multiple-choice answer does not match any of the listed options.",
     "TRUNCATED_TEXT": "Question text or answer appears cut off mid-sentence.",
     "TRUNCATED_MID_PHRASE": "The answer or an option ends mid-phrase (on 'the', 'of', a comma or an open bracket).",
-    "STEPPED_TOO_MANY_CLUES": "Stepped Clue question has more than 3 clues, so several questions may be merged.",
+    "THREE_CLUE_TOO_MANY": "3 Clue question has more than 3 clues, so several questions may be merged.",
     "VISUAL_ANSWER_IN_IMAGE": "The answer text appears in the question picture (information only: a picture may show the answer).",
     "MEDIA_CUE_NO_MEDIA": "The question refers to a video or advert that is not attached.",
     # Hold codes written by repair scripts, not by detect_anomalies(). They are kept in anomalies_json while the row
@@ -431,18 +431,18 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
         order_ok = isinstance(payload, dict) and bool(payload.get("correct_order")) and payload.get("order_source") != "none"
         if "not recorded" in ans.lower() or not items_ok or not order_ok:
             add("ARRANGE_ORDER_INCOMPLETE", HIGH, ans[:40])
-    elif fmt in ("STANDARD_QA", "VISUAL_CLUE", "POTPOURRI") and not is_reviewed and _DISGUISED_ARRANGE.search(qt):
+    elif fmt in ("STANDARD_QA", "VISUAL_CLUE") and not is_reviewed and _DISGUISED_ARRANGE.search(qt):
         if ans and "\u2192" not in ans and "->" not in ans and len(ans) >= 3 and ans.lower() in qt.lower():
             add("ARRANGE_ORDER_INCOMPLETE", HIGH, f"disguised arrange: {ans[:30]}")
-    if fmt == "STEPPED_CLUE" and isinstance(payload, dict):
+    if fmt == "THREE_CLUE" and isinstance(payload, dict):
         clues = payload.get("clues")
         if isinstance(clues, list):
             if any(isinstance(c, dict) and _PLACEHOLDER_CLUE in _text(c.get("text")).lower() for c in clues):
-                add("STEPPED_PLACEHOLDER_CLUE", HIGH)
+                add("THREE_CLUE_PLACEHOLDER", HIGH)
             if len(clues) < 2 and not is_reviewed:
-                add("STEPPED_INCOMPLETE_CLUES", HIGH, f"{len(clues)} clues")
+                add("THREE_CLUE_INCOMPLETE", HIGH, f"{len(clues)} clues")
             elif len(clues) > 3 and not is_reviewed:
-                add("STEPPED_TOO_MANY_CLUES", MEDIUM, f"{len(clues)} clues")
+                add("THREE_CLUE_TOO_MANY", MEDIUM, f"{len(clues)} clues")
     if fmt == "IMAGE_REVEAL" and not is_reviewed:
         steps = payload.get("reveal_steps") if isinstance(payload, dict) else None
         if not isinstance(steps, list) or len(steps) == 0:

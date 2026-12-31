@@ -231,7 +231,7 @@ def test_plan_stepped_rebuilds_clue_read_as_answer():
         27: _slide(27, "ANSWER_TRANSITION", "ANSWER"),
         28: _slide(28, "ANSWER", "Nehru Place\n\nA commercial hub in South Delhi."),
     }
-    q = _q(question_format="STEPPED_CLUE", slide_id="s24", answer="Clue 2: +15/-10")
+    q = _q(question_format="THREE_CLUE", slide_id="s24", answer="Clue 2: +15/-10")
     status, new = w9.plan_stepped(q, deck, {s.id: n for n, s in deck.items()})
     assert status == "rebuildable"
     assert new["answer"] == "Nehru Place" and len(new["format_payload"]["clues"]) == 3
@@ -246,6 +246,6 @@ def test_plan_stepped_refuses_when_clue_1_is_missing():
         12: _slide(12, "QUESTION", "Clue – 3\n+10/-5\n\nHe was the first Deputy Prime Minister of India."),
         13: _slide(13, "ANSWER", "Sardar Vallabhbhai Patel"),
     }
-    q = _q(question_format="STEPPED_CLUE", slide_id="s11")
+    q = _q(question_format="THREE_CLUE", slide_id="s11")
     status, new = w9.plan_stepped(q, deck, {s.id: n for n, s in deck.items()})
     assert status == "clue_1_not_found" and new is None

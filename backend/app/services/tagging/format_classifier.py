@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 STANDARD_QA   = "STANDARD_QA"
 CONNECT_4     = "CONNECT"
-STEPPED_CLUE  = "STEPPED_CLUE"
+THREE_CLUE  = "THREE_CLUE"
 ARRANGE_ORDER = "ARRANGE_ORDER"
 
 
@@ -54,12 +54,12 @@ def _structural_connect4(
     return False
 
 
-def _structural_stepped_clue(
+def _structural_three_clue(
     question_text: str,
     question_images: Optional[List[str]] = None,
 ) -> bool:
     """
-    Stepped Clue structural signal:
+    3 Clue structural signal:
     - Question text is LONG (contains multiple clue paragraphs)
     - OR has 3+ numbered sections in the text
     """
@@ -100,8 +100,8 @@ def _text_connect4(q: str, a: str) -> bool:
     return False
 
 
-# ── Stepped Clue text patterns ──
-_STEPPED_RE = [
+# ── 3 Clue text patterns ──
+_THREE_CLUE_RE = [
     re.compile(r"clue\s*[#]?\s*[123]", re.I),
     re.compile(r"\+\s*20\s*/\s*-\s*15", re.I),
     re.compile(r"\+\s*15\s*/\s*-\s*10", re.I),
@@ -110,10 +110,10 @@ _STEPPED_RE = [
     re.compile(r"\b(portfolio\s+builder)\b", re.I),
 ]
 
-def _text_stepped(q: str, a: str) -> bool:
-    if any(p.search(q) for p in _STEPPED_RE):
+def _text_three_clue(q: str, a: str) -> bool:
+    if any(p.search(q) for p in _THREE_CLUE_RE):
         return True
-    if any(p.search(a) for p in _STEPPED_RE):
+    if any(p.search(a) for p in _THREE_CLUE_RE):
         return True
     return False
 
@@ -146,7 +146,7 @@ def _text_arrange(q: str, a: str) -> bool:
 # ═══════════════════════════════════════════════════════════════
 
 _ROUND_CONNECT_RE = re.compile(r"\b(connect|common\s*link|market\s*indicators)\b", re.I)
-_ROUND_STEPPED_RE = re.compile(r"\b(portfolio\s+builder|stepped|decreasing|buzzer\s+clue)\b", re.I)
+_ROUND_THREE_CLUE_RE = re.compile(r"\b(portfolio\s+builder|stepped|decreasing|buzzer\s+clue)\b", re.I)
 _ROUND_ARRANGE_RE = re.compile(r"\b(ticker\s+tangle|arrange|chronolog|sequence)\b", re.I)
 
 
@@ -156,8 +156,8 @@ def _round_format(round_name: Optional[Any]) -> Optional[str]:
         return None
     r = str(round_name).strip()
     # Check in priority order
-    if _ROUND_STEPPED_RE.search(r):
-        return STEPPED_CLUE
+    if _ROUND_THREE_CLUE_RE.search(r):
+        return THREE_CLUE
     if _ROUND_CONNECT_RE.search(r):
         return CONNECT_4
     if _ROUND_ARRANGE_RE.search(r):
@@ -179,17 +179,17 @@ def classify_format(
     """
     Classify a question into one of four format types using all available signals.
 
-    Priority: Stepped Clue > Connect 4 > Arrange > Standard.
+    Priority: 3 Clue > Connect 4 > Arrange > Standard.
     Each type is checked across all three layers; first match wins.
     """
     q = question_text or ""
     a = answer_text or ""
 
-    # ── Stepped Clue (most unambiguous — points notation is unique) ──
-    if _text_stepped(q, a):
-        return STEPPED_CLUE
-    if _structural_stepped_clue(q, question_images):
-        return STEPPED_CLUE
+    # ── 3 Clue (most unambiguous — points notation is unique) ──
+    if _text_three_clue(q, a):
+        return THREE_CLUE
+    if _structural_three_clue(q, question_images):
+        return THREE_CLUE
 
     # ── List-It / Image Reveal / Buzzer guard (never misclassify grid/multi-image slides as Connect 4) ──
     if re.search(r"\b(?:list[\s\-]*it|image\s*reveal|closing\s*bell|rapid\s*fire|buzzers?|buzz(?!\s+aldrin))\b", f"{q} {round_name or ''}", re.I):
@@ -199,7 +199,7 @@ def classify_format(
             if re.search(r"\bimage\s*reveal\b", f"{round_name or ''}", re.I):
                 return "IMAGE_REVEAL"
             if re.search(r"\b(?:closing\s*bell|rapid\s*fire|buzzers?|buzz(?!\s+aldrin))\b", f"{round_name or ''}", re.I):
-                return "BUZZER"
+                return STANDARD_QA      # a buzzer round says how it is played, not what the question looks like
 
     # ── Connect 4 ──
     if _structural_connect4(q, a, question_images, answer_images):

@@ -57,6 +57,7 @@ function KnowledgeBaseContent() {
     tagFilter, setTagFilter,
     difficulty, setDifficulty,
     formatFilter, setFormatFilter,
+    roundFilter, setRoundFilter,
     slotFilter, setSlotFilter,
     selectedDeckIds, setSelectedDeckIds,
     gradeMin, setGradeMin,
@@ -182,6 +183,7 @@ function KnowledgeBaseContent() {
         tagFilter={tagFilter} setTagFilter={setTagFilter}
         difficulty={difficulty} setDifficulty={setDifficulty}
         formatFilter={formatFilter} setFormatFilter={setFormatFilter}
+        roundFilter={roundFilter} setRoundFilter={setRoundFilter}
         slotFilter={slotFilter} setSlotFilter={setSlotFilter}
         selectedDeckIds={selectedDeckIds} setSelectedDeckIds={setSelectedDeckIds}
         gradeMin={gradeMin} setGradeMin={setGradeMin}

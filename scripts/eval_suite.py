@@ -295,12 +295,12 @@ def run_all():
     print("\n--- SECTION F: FORMAT ---")
     f_tests = [
         ("F1", "10 connect-4 questions on entertainment", "CONNECT_4"),
-        ("F2", "stepped clue round on finance", "STEPPED_CLUE"),
+        ("F2", "stepped clue round on finance", "THREE_CLUE"),
         ("F3", "arrange in order questions on history", "ARRANGE_ORDER"),
         ("F4", "chronological order questions", "ARRANGE_ORDER"),
         ("F5", "plain QA on cricket", "STANDARD_QA"),
         ("F6", "ticker tangle round", "ARRANGE_ORDER"),
-        ("F7", "portfolio builder on stocks", "STEPPED_CLUE"),
+        ("F7", "portfolio builder on stocks", "THREE_CLUE"),
         ("F8", "no connect-4 questions", "!CONNECT_4"),
         ("F9", "mix of formats", "None"),
     ]
@@ -410,7 +410,7 @@ def run_all():
         ("J4", "20 India-focused hard questions on cricket, school safe", {"count": 20, "india": True, "hard": True, "school_safe": True}),
         ("J5", "8 evergreen image questions on geography for corporate", {"count": 8, "evergreen": True, "corporate": True}),
         ("J6", "15 easy text-only questions on food for a family quiz night", {"count": 15, "easy": True, "no_images": True, "school_safe": True}),
-        ("J7", "finals round: 10 killer stepped-clue questions on finance, India only", {"count": 10, "hard": True, "format": "STEPPED_CLUE", "india": True}),
+        ("J7", "finals round: 10 killer stepped-clue questions on finance, India only", {"count": 10, "hard": True, "format": "THREE_CLUE", "india": True}),
         ("J8", "3 visual connect-4 on brands for school assembly", {"count": 3, "format": "CONNECT_4", "school": True}),
     ]
     for jid, prompt, checks in j_tests:
@@ -593,7 +593,7 @@ def run_all():
         ("O3", "only image questions", "require_images"),
         ("O4", "at least 4 image questions", "min_images"),
         ("O5", "make it connect-4 style", "CONNECT_4"),
-        ("O6", "no connect-4, use stepped clues", "STEPPED_CLUE"),
+        ("O6", "no connect-4, use stepped clues", "THREE_CLUE"),
         ("O7", "back to standard QA", "STANDARD_QA"),
         ("O8", "remove the image questions", "remove_images"),
         ("O9", "mix of formats", "None"),
@@ -604,7 +604,7 @@ def run_all():
         fmt = brief.get("format_filter")
         filters = brief.get("filters", {})
         no_img = filters.get("no_images") or filters.get("exclude_image")
-        if exp_change in ("CONNECT_4", "STEPPED_CLUE", "STANDARD_QA"):
+        if exp_change in ("CONNECT_4", "THREE_CLUE", "STANDARD_QA"):
             p = status == 200 and fmt == exp_change
         elif exp_change == "no_images":
             p = status == 200 and no_img is True

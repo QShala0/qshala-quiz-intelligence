@@ -27,6 +27,7 @@ class QuestionBase(BaseModel):
     question_format: Optional[str] = "STANDARD_QA"
     format_data: Optional[Dict[str, Any]] = None
     format_payload: Optional[Dict[str, Any]] = None
+    round_type: Optional[str] = None     # BUZZER | POTPOURRI
     play_mode: Optional[str] = None      # BUZZER | DIRECTED | PASS | AUDIENCE | TIEBREAK | ALL_ON_SCREEN | BUFFER
     slot: str = "LIVE"                   # LIVE | RESERVE | EXAMPLE
     topic_label: Optional[str] = None

@@ -14,7 +14,7 @@ from backend.app.services.tagging.format_classifier import (
     classify_and_extract,
     STANDARD_QA,
     CONNECT_4,
-    STEPPED_CLUE,
+    THREE_CLUE,
     ARRANGE_ORDER,
 )
 
@@ -56,13 +56,13 @@ class TestStructuralConnect4:
 
 
 class TestTextFormats:
-    def test_stepped_clue_points(self):
+    def test_three_clue_points(self):
         q = "Clue 1 (+20/-15): Founder started in 1910. Clue 2 (+15/-10): Famous for pens."
-        assert classify_format(q, "Parker") == STEPPED_CLUE
+        assert classify_format(q, "Parker") == THREE_CLUE
 
-    def test_stepped_clue_numbered_sections(self):
+    def test_three_clue_numbered_sections(self):
         q = "Clue 1: Something obscure\nClue 2: Moderate hint\nClue 3: Giveaway"
-        assert classify_format(q, "Answer") == STEPPED_CLUE
+        assert classify_format(q, "Answer") == THREE_CLUE
 
     def test_arrange_order_keywords(self):
         q = "Arrange the following companies by market cap (from lowest to highest):"
@@ -82,7 +82,7 @@ class TestTextFormats:
 
 class TestRoundNameFallback:
     def test_portfolio_builder_round(self):
-        assert classify_format("What is this company?", "Infosys", round_name="Portfolio Builder") == STEPPED_CLUE
+        assert classify_format("What is this company?", "Infosys", round_name="Portfolio Builder") == THREE_CLUE
 
     def test_ticker_tangle_round(self):
         assert classify_format("What order did they launch?", "A, B, C", round_name="Ticker Tangle") == ARRANGE_ORDER

@@ -231,7 +231,7 @@ class SlideClassifier:
             elif len(non_pipe_lines) >= 5 and not re.search(r"\b(?:scoreboard|leaderboard)\b", text_lower):
                 scores["QUESTION"] += 0.55
 
-        # A stepped-clue slide ("Clue 2: +15/-10", "Q3. Clue – 2") is always a question slide. Without this, a clue
+        # A 3 Clue slide ("Clue 2: +15/-10", "Q3. Clue – 2") is always a question slide. Without this, a clue
         # whose text says "it is ..." scored as an answer and cut the series after clue 1 (wave 9).
         if self.CLUE_LABEL_LINE.search(text) and scores["SECTION_MARKER"] < 0.5:
             scores["QUESTION"] = max(scores["QUESTION"], 0.95)

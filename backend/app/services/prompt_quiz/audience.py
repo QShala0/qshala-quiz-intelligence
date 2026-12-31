@@ -6,6 +6,8 @@ SOFT rules (audience_score, difficulty_penalty) only reorder; they never remove 
 """
 from typing import Any, Dict, Iterable, List, Optional, Set
 
+from backend.app.services.ingestion.round_types import ROUND_TYPES
+
 Candidate = Dict[str, Any]
 
 HARD_FLAGS = ("format", "no_images", "school_safe", "evergreen", "india_international", "source")
@@ -31,9 +33,9 @@ def _lc(v: Any) -> str:
 # ------------------------------------------------------------------ hard filters
 _FORMAT_ALIASES = {
     "CONNECT_4": "CONNECT",
-    "THREE_CLUE": "STEPPED_CLUE",
-    "3_CLUE": "STEPPED_CLUE",
-    "3CLUE": "STEPPED_CLUE",
+    "STEPPED_CLUE": "THREE_CLUE",
+    "3_CLUE": "THREE_CLUE",
+    "3CLUE": "THREE_CLUE",
     "AUDIO_CLUE": "AUDIO",
     "QA": "STANDARD_QA",
     "SLIDE_QA": "STANDARD_QA",
@@ -42,16 +44,25 @@ _FORMAT_ALIASES = {
 
 
 def canon_format(f: Optional[str]) -> str:
-    """One name per format: CONNECT_4 and CONNECT, THREE_CLUE and STEPPED_CLUE, QA and STANDARD_QA are the same thing."""
+    """One name per format: CONNECT_4 and CONNECT, STEPPED_CLUE (old name) and THREE_CLUE, QA and STANDARD_QA are the same thing."""
     f = (f or "STANDARD_QA").upper()
     return _FORMAT_ALIASES.get(f, f)
+
+
+def matches_kind(c: Dict[str, Any], kind: str) -> bool:
+    """Is this question of the asked-for kind? A kind is a format ("3 clue") or a round ("potpourri", "buzzer")."""
+    kind = canon_format(kind)
+    if kind in ROUND_TYPES:
+        return str(c.get("round_type") or "").upper() == kind or (
+            kind == "BUZZER" and str(c.get("play_mode") or "").upper() == kind)
+    return canon_format(c.get("question_format")) == kind
 
 
 def passes_hard(c: Candidate, filters: Dict[str, Any], format_filter: Optional[str] = None,
                 skip: Optional[str] = None) -> bool:
     """True if the candidate satisfies every hard rule. `skip` ignores one rule (used to count what a rule blocks)."""
     f = filters or {}
-    if skip != "format" and format_filter and canon_format(c.get("question_format")) != canon_format(format_filter):
+    if skip != "format" and format_filter and not matches_kind(c, format_filter):
         return False
     if skip != "no_images" and f.get("no_images"):
         # Real image lists only. `image_dependent` is a loose "short question" heuristic, so it is NOT used here.
@@ -100,7 +111,7 @@ def passes_hard(c: Candidate, filters: Dict[str, Any], format_filter: Optional[s
     if skip != "play_mode" and f.get("play_mode"):
         target_mode = str(f.get("play_mode")).upper().strip()
         c_mode = str(c.get("play_mode") or "").upper().strip()
-        if target_mode and c_mode != target_mode:
+        if target_mode and target_mode not in (c_mode, str(c.get("round_type") or "").upper()):
             return False
     if skip != "star_marked" and f.get("star_marked"):
         if not c.get("star_marked"):

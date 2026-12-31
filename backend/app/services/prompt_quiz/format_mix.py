@@ -1,4 +1,4 @@
-"""Per-format quotas for a quiz: "10 picture, 10 connect, 10 stepped clue".
+"""Per-format quotas for a quiz: "10 picture, 10 connect, 10 3 clue".
 
 A brief carries `format_mix` = {canonical format: how many}. It is read from the prompt by `parse_format_mix` (deterministic, so it
 still works when Gemini is down or ignores it) and/or from Gemini's `format_mix` list via `normalize_mix`.
@@ -8,9 +8,9 @@ from typing import Any, Dict, Iterable, Optional
 
 from backend.app.services.prompt_quiz.audience import canon_format
 
-# Canonical formats a quiz can be split by. "Picture" means a VISUAL_CLUE question.
+# Canonical formats a quiz can be split by, plus the two rounds people ask for by name (BUZZER, POTPOURRI). "Picture" means a VISUAL_CLUE question.
 MIX_FORMATS = (
-    "STEPPED_CLUE", "CONNECT", "VISUAL_CLUE", "ARRANGE_ORDER", "BUZZER",
+    "THREE_CLUE", "CONNECT", "VISUAL_CLUE", "ARRANGE_ORDER", "BUZZER",
     "POTPOURRI", "VIDEO_CLUE", "AUDIO", "LIST_IT", "IMAGE_REVEAL", "MCQ", "STANDARD_QA",
 )
 
@@ -20,9 +20,9 @@ _NUM_WORDS = {
 }
 _NUM = r"(\d{1,2}|" + "|".join(sorted(_NUM_WORDS, key=len, reverse=True)) + r")"
 
-# Alternation order matters: "stepped clue" and "video clue"/"audio clue" must win before bare words.
+# Alternation order matters: "3 clue" and "video clue"/"audio clue" must win before bare words.
 _FORMAT_WORDS = (
-    ("STEPPED_CLUE", r"stepped[\s-]*clues?|three[\s-]*clues?|3[\s-]*clues?|clue[\s-]*ladders?"),
+    ("THREE_CLUE", r"stepped[\s-]*clues?|three[\s-]*clues?|3[\s-]*clues?|clue[\s-]*ladders?"),
     ("IMAGE_REVEAL", r"image[\s-]*reveals?|picture[\s-]*reveals?|reveals?"),
     ("CONNECT", r"connect(?:[\s-]*(?:4|four))?"),
     ("LIST_IT", r"list[\s-]*its?"),
@@ -42,7 +42,7 @@ _PATTERN = re.compile(
 
 # Display names for messages.
 FORMAT_LABELS = {
-    "STEPPED_CLUE": "stepped clue", "CONNECT": "connect", "VISUAL_CLUE": "picture",
+    "THREE_CLUE": "3 clue", "CONNECT": "connect", "VISUAL_CLUE": "picture",
     "ARRANGE_ORDER": "ordering", "BUZZER": "buzzer", "POTPOURRI": "potpourri",
     "VIDEO_CLUE": "video", "AUDIO": "audio", "LIST_IT": "list it",
     "IMAGE_REVEAL": "image reveal", "MCQ": "mcq", "STANDARD_QA": "normal",
@@ -57,7 +57,7 @@ def _to_int(raw: str) -> Optional[int]:
 
 
 def parse_format_mix(prompt: str) -> Dict[str, int]:
-    """{'VISUAL_CLUE': 10, 'CONNECT': 10, 'STEPPED_CLUE': 10} from '10 picture rounds, 10 connect, 10 stepped clue'."""
+    """{'VISUAL_CLUE': 10, 'CONNECT': 10, 'THREE_CLUE': 10} from '10 picture rounds, 10 connect, 10 3 clue'."""
     mix: Dict[str, int] = {}
     for m in _PATTERN.finditer(prompt or ""):
         n = _to_int(m.group(1))

@@ -199,7 +199,7 @@ def run_audit(db: Any) -> Dict[str, Any]:
                 tiny_connect += 1
         if fmt == "IMAGE_REVEAL" and (not p or not (p.get("reveal_steps") or [])):
             bare_image_reveal += 1
-        if fmt == "STEPPED_CLUE" and p and isinstance(p.get("clues"), list) and len(p["clues"]) < 2:
+        if fmt == "THREE_CLUE" and p and isinstance(p.get("clues"), list) and len(p["clues"]) < 2:
             short_stepped += 1
         if fmt == "ARRANGE_ORDER" and p and (not p.get("correct_order") or p.get("order_source") == "none"):
             orderless_arrange += 1

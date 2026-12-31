@@ -15,11 +15,11 @@ def _q(i, fmt, score=1.0):
 
 def test_parse_the_failing_prompt():
     p = "Make a 30 question quiz, 10 picture rounds, 10 connect, 10 stepped clue, nothing repeated from the last 3 quizzes."
-    assert parse_format_mix(p) == {"VISUAL_CLUE": 10, "CONNECT": 10, "STEPPED_CLUE": 10}
+    assert parse_format_mix(p) == {"VISUAL_CLUE": 10, "CONNECT": 10, "THREE_CLUE": 10}
 
 
 def test_parse_words_and_plain_prompts():
-    assert parse_format_mix("A round of 5 connect questions about food, then five stepped clues") == {"CONNECT": 5, "STEPPED_CLUE": 5}
+    assert parse_format_mix("A round of 5 connect questions about food, then five stepped clues") == {"CONNECT": 5, "THREE_CLUE": 5}
     assert parse_format_mix("20 questions: 5 history, 5 science, 5 sports, 5 pop culture") == {}
     assert parse_format_mix("10 questions on cricket") == {}
 
@@ -36,12 +36,12 @@ def test_single_format_filling_the_quiz_is_not_a_mix():
 
 def test_pick_with_mix_meets_each_quota_and_keeps_rounds_together():
     cands = [_q(i, "VISUAL_CLUE") for i in range(0, 8)] + [_q(i, "CONNECT_4") for i in range(8, 16)] + \
-            [_q(i, "STEPPED_CLUE") for i in range(16, 24)] + [_q(i, "STANDARD_QA") for i in range(24, 40)]
-    brief = Brief(prompt="p", query="", count=12, format_mix={"VISUAL_CLUE": 4, "CONNECT": 4, "STEPPED_CLUE": 4}, ramp=False)
+            [_q(i, "THREE_CLUE") for i in range(16, 24)] + [_q(i, "STANDARD_QA") for i in range(24, 40)]
+    brief = Brief(prompt="p", query="", count=12, format_mix={"VISUAL_CLUE": 4, "CONNECT": 4, "THREE_CLUE": 4}, ramp=False)
     picked, bd = pick_with_mix(cands, [], brief)
     fmts = [c["question_format"] for c in picked]
-    assert fmts == ["VISUAL_CLUE"] * 4 + ["CONNECT_4"] * 4 + ["STEPPED_CLUE"] * 4
-    assert bd == {f: {"requested": 4, "delivered": 4} for f in ("VISUAL_CLUE", "CONNECT", "STEPPED_CLUE")}
+    assert fmts == ["VISUAL_CLUE"] * 4 + ["CONNECT_4"] * 4 + ["THREE_CLUE"] * 4
+    assert bd == {f: {"requested": 4, "delivered": 4} for f in ("VISUAL_CLUE", "CONNECT", "THREE_CLUE")}
 
 
 def test_pick_with_mix_reports_shortfall_and_never_fills_with_another_format():

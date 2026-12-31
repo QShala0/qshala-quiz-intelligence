@@ -102,8 +102,8 @@ def filter_by_question_format(query_builder, question_format: str):
     target_fmts = [fmt_str]
     if fmt_str in ("CONNECT_4", "CONNECT"):
         target_fmts = ["CONNECT_4", "CONNECT"]
-    elif fmt_str in ("STEPPED_CLUE", "THREE_CLUE"):
-        target_fmts = ["STEPPED_CLUE", "THREE_CLUE"]
+    elif fmt_str in ("THREE_CLUE", "STEPPED_CLUE"):
+        target_fmts = ["THREE_CLUE", "STEPPED_CLUE"]
     elif fmt_str in ("AUDIO", "AUDIO_CLUE"):
         target_fmts = ["AUDIO", "AUDIO_CLUE"]
     elif fmt_str in ("STANDARD_QA", "QA"):
@@ -123,6 +123,7 @@ def apply_question_scope_filters(
     difficulty: Optional[str] = None,
     slot: Optional[str] = None,
     play_mode: Optional[str] = None,
+    round_type: Optional[str] = None,
     question_format: Optional[str] = None,
     include_untrusted: bool = False,
     only_trusted: bool = False,
@@ -183,6 +184,8 @@ def apply_question_scope_filters(
         query_builder = query_builder.filter(Question.slot == slot)
     if play_mode:
         query_builder = query_builder.filter(Question.play_mode == play_mode)
+    if round_type:
+        query_builder = query_builder.filter(Question.round_type == round_type)
     if question_format:
         query_builder = filter_by_question_format(query_builder, question_format)
     return query_builder
@@ -464,6 +467,7 @@ class HybridRetriever:
         duplicate_status: Optional[str] = None,
         slot: Optional[str] = None,
         play_mode: Optional[str] = None,
+        round_type: Optional[str] = None,
         question_format: Optional[str] = None,
         difficulty_strict: bool = False,
         require_tag_match: bool = False,
@@ -505,6 +509,7 @@ class HybridRetriever:
                 difficulty=(difficulty if difficulty_strict else None),
                 slot=slot,
                 play_mode=play_mode,
+                round_type=round_type,
                 question_format=question_format,
                 include_untrusted=include_untrusted,
                 only_trusted=only_trusted,

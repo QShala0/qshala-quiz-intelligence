@@ -43,7 +43,7 @@ for i in range(int(os.getenv('BANK_N','600'))):
         "search_summary": rng.choice([None, f"about {kws[2]} {kws[3]}"]),
         "difficulty": rng.choice(["Easy", "Medium", "Hard"]), "difficulty_score": round(rng.random(), 3),
         "document_id": f"d{i%7}", "document_title": f"Deck {i%7}", "tagged": rng.random() < 0.8,
-        "question_format": rng.choice(["STANDARD_QA", "STANDARD_QA", "CONNECT_4", "STEPPED_CLUE", "ARRANGE_ORDER"]),
+        "question_format": rng.choice(["STANDARD_QA", "STANDARD_QA", "CONNECT_4", "THREE_CLUE", "ARRANGE_ORDER"]),
         "format_payload": None, "city_name": rng.choice([None, "Bengaluru", "Mumbai"]), "geo_region": rng.choice([None, "Karnataka"]),
         "primary_audience": rng.choice([None, "school", "college", "corporate"]),
     })

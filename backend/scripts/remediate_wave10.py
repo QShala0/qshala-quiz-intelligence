@@ -4,7 +4,7 @@ round-name subtopics.
 Dry-run by default (SET TRANSACTION READ ONLY, everything rolled back). No Gemini, embedding, OCR or R2 call is made.
 
 Sections that can write with ``--apply`` (each needs ``--approved-ids``, the list the owner approved from the dry-run):
-  stepped       P1-1  rebuild short / legacy STEPPED_CLUE rows from stored Slide rows (one clue per slide)
+  stepped       P1-1  rebuild short / legacy THREE_CLUE rows from stored Slide rows (one clue per slide)
   dup_clear     P1-3  clear POSSIBLE_DUPLICATE pairs ONLY when live similarity < 0.92 AND the normalized answers differ
   slide_links   P1-5  set a missing slide_id / extend source_slide_range to an adjacent unmapped question slide
 
@@ -142,7 +142,7 @@ def run(db: Any, sections: List[str], apply: bool, out_dir: Path, approved: Opti
         out = defaultdict(list)
         for q in questions:
             p = q.format_payload if isinstance(q.format_payload, dict) else None
-            if q.question_format != "STEPPED_CLUE" or p is None:
+            if q.question_format != "THREE_CLUE" or p is None:
                 continue
             clues = p.get("clues") if isinstance(p.get("clues"), list) else []
             if len(clues) >= 2 and isinstance(p.get("extraction"), dict):
@@ -158,7 +158,7 @@ def run(db: Any, sections: List[str], apply: bool, out_dir: Path, approved: Opti
                 out["rebuildable_not_approved"].append(r)
                 continue
             # A short row is often a leftover fragment of a question the deck already stores in full: never copy it.
-            twin = next((o for o in qs_by_doc[q.document_id] if o.id != q.id and o.question_format == "STEPPED_CLUE"
+            twin = next((o for o in qs_by_doc[q.document_id] if o.id != q.id and o.question_format == "THREE_CLUE"
                          and answers_match(o.answer, new["answer"])), None)
             if twin is not None:
                 out["already_stored_in_deck"].append({**r, "twin": twin.id})

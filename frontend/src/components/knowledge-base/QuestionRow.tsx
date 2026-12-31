@@ -7,7 +7,7 @@ import { HistoricalQuestion } from '../../lib/types';
 import { isPlaceholderIcon } from '../../lib/placeholderIcons';
 import QuestionFormatDisplay from './QuestionFormatDisplay';
 import FormatReviewBar from '../formats/FormatReviewBar';
-import { formatStyle, playModeLabel } from '../../lib/formatPayloads';
+import { formatStyle, playModeLabel, ROUND_OPTIONS } from '../../lib/formatPayloads';
 import { api } from '../../lib/api';
 import { useConfirm, useToast } from '../ui';
 
@@ -118,6 +118,7 @@ function QuestionRow({
   const rawQImgs = (q.question_images && q.question_images.length > 0 ? q.question_images : q.image_refs || []);
   const cleanQImgs = rawQImgs.filter(x => !isPlaceholderIcon(x));
   const cleanAnsImgs = (q.answer_images || []).filter(x => !isPlaceholderIcon(x));
+  const round = ROUND_OPTIONS.find((r) => r.value === q.round_type);
   const hasVideoClue = Boolean(
     ((q.video_refs && q.video_refs.length > 0 && !q.video_refs.some(r => r.toLowerCase().includes('timer') || q.question_format === 'ARRANGE_ORDER')) ||
      (q.question_videos && q.question_videos.length > 0 && !q.question_videos.some(r => r.toLowerCase().includes('timer') || q.question_format === 'ARRANGE_ORDER')) ||
@@ -225,14 +226,15 @@ function QuestionRow({
         </div>
 
         {/* Where it sits in the quiz: slot, how it is played, the deck's own topic label */}
-        {(q.slot && q.slot !== 'LIVE') || q.play_mode || q.topic_label ? (
+        {(q.slot && q.slot !== 'LIVE') || q.play_mode || q.round_type || q.topic_label ? (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10.5px] font-semibold" data-testid="row-meta">
             {q.slot && q.slot !== 'LIVE' && (
               <span className={`rounded-full border px-2 py-0.5 ${q.slot === 'RESERVE' ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-slate-100 border-slate-300 text-slate-700'}`}>
                 {q.slot === 'RESERVE' ? 'Reserve' : 'Example'}
               </span>
             )}
-            {playModeLabel(q.play_mode, (q.format_payload as { team?: number | null } | null)?.team) && (
+            {round && <span className={`rounded-full border px-2 py-0.5 ${round.chip}`}>{round.label} round</span>}
+            {q.play_mode !== q.round_type && playModeLabel(q.play_mode, (q.format_payload as { team?: number | null } | null)?.team) && (
               <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-slate-600">
                 {playModeLabel(q.play_mode, (q.format_payload as { team?: number | null } | null)?.team)}
               </span>

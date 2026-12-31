@@ -1,10 +1,10 @@
 'use client';
 
 import { AlertTriangle } from 'lucide-react';
-import { SteppedCluePayload, ladderText } from '../../lib/formatPayloads';
+import { ThreeCluePayload, ladderText } from '../../lib/formatPayloads';
 
 interface Props {
-  payload: SteppedCluePayload;
+  payload: ThreeCluePayload;
   getImageSrc: (url: string) => string;
   handleImgError: (url: string) => void;
   setPreviewImage: (url: string) => void;
@@ -12,10 +12,10 @@ interface Props {
 
 // 3 clue: one slide per clue, each worth fewer points than the one before. Every clue and the answer are shown at
 // once (no reveal buttons): the card is for reading and curating a question, not for playing it.
-export default function SteppedClueView({ payload, getImageSrc, handleImgError, setPreviewImage }: Props) {
+export default function ThreeClueView({ payload, getImageSrc, handleImgError, setPreviewImage }: Props) {
   const clues = payload.clues;
   return (
-    <div className="space-y-2 mt-1" data-testid="stepped-view">
+    <div className="space-y-2 mt-1" data-testid="three-clue-view">
       {!payload.scoring_ladder_ok && (
         <div className="flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11.5px] font-semibold text-amber-800">
           <AlertTriangle className="h-3.5 w-3.5" />
@@ -47,7 +47,7 @@ export default function SteppedClueView({ payload, getImageSrc, handleImgError, 
           );
         })}
       </ol>
-      <div className="text-[12.5px]" data-testid="stepped-answer">
+      <div className="text-[12.5px]" data-testid="three-clue-answer">
         <span className="font-bold text-amber-800">Answer:</span> <span className="font-semibold text-slate-900">{payload.answer}</span>
       </div>
     </div>

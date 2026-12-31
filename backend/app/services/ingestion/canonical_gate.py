@@ -24,6 +24,7 @@ from backend.app.services.ingestion.question_normalizer import (
     FORMAT_ALIASES,
     normalize_question_dict,
 )
+from backend.app.services.ingestion.round_types import normalize_round_type, split_round_from_format
 from backend.app.services.question_meta_service import infer_media_type
 
 logger = logging.getLogger(__name__)
@@ -136,12 +137,10 @@ def _reconcile_format_and_payload(
                 fmt = "AUDIO"
             else:
                 pt = "STANDARD_QA"
-        elif pt in ("BUZZER", "POTPOURRI"):
-            fmt = pt
         elif pt == "LVC" and isinstance(payload.get("sets"), list) and any((st or {}).get("clues") for st in payload.get("sets") or []):
             fmt = "LVC"
-        elif pt == "STEPPED_CLUE" and isinstance(payload.get("clues"), list) and len(payload.get("clues") or []) > 0:
-            fmt = "STEPPED_CLUE"
+        elif pt == "THREE_CLUE" and isinstance(payload.get("clues"), list) and len(payload.get("clues") or []) > 0:
+            fmt = "THREE_CLUE"
         elif pt == "LIST_IT" and isinstance(payload.get("options"), list) and len(payload.get("options") or []) > 0:
             fmt = "LIST_IT"
         elif pt == "IMAGE_REVEAL" and isinstance(payload.get("reveal_steps"), list) and len(payload.get("reveal_steps") or []) > 0:
@@ -194,6 +193,7 @@ def canonicalize_question_record(
     # 1. Canonicalize question_format and normalize text/answer/options
     raw_fmt = (q.get("_meta") or {}).get("question_format") or q.get("question_format") or q.get("question_type") or "QA"
     q["question_format"] = raw_fmt
+    split_round_from_format(q)      # "Buzzer" / "Potpourri" are rounds: move them to round_type, keep the real format
     normalize_question_dict(q)
     fmt = q["question_format"]
 
@@ -249,6 +249,7 @@ def canonicalize_question_orm(
         "explanation": q.explanation,
         "question_format": q.question_format,
         "format_payload": q.format_payload,
+        "round_type": getattr(q, "round_type", None),
         "topic": q.topic,
         "subtopic": q.subtopic,
         "question_images": q.question_images,
@@ -273,6 +274,9 @@ def canonicalize_question_orm(
         has_embedding=has_embedding,
     )
     q.question_format = row_d["question_format"]
+    q.round_type = row_d["round_type"]
+    if normalize_round_type(q.question_type):
+        q.question_type = q.question_format
     q.question_text = row_d["question_text"]
     q.answer = row_d["answer"]
     q.options = row_d["options"]

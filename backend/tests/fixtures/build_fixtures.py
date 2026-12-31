@@ -392,10 +392,10 @@ EXPECTED = {
     "listit_reserve": {"cases": [{"q": 3, "format": "LIST_IT", "ticks": 6, "crosses": 3},
                                  {"q": 68, "needs_review": True, "options": 8}]},
     "three_clues_reserve": {"cases": [
-        {"q": 3, "a": 7, "format": "STEPPED_CLUE", "ladder": [[20, -15], [15, -10], [10, -5]], "scoring_ladder_ok": True,
+        {"q": 3, "a": 7, "format": "THREE_CLUE", "ladder": [[20, -15], [15, -10], [10, -5]], "scoring_ladder_ok": True,
          "answer": "T. Nagar"},
-        {"q": 13, "a": 17, "format": "STEPPED_CLUE", "scoring_ladder_ok": False, "answer": "Cashew"},
-        {"q": 313, "a": 317, "format": "STEPPED_CLUE", "slot": "RESERVE", "points_missing": True,
+        {"q": 13, "a": 17, "format": "THREE_CLUE", "scoring_ladder_ok": False, "answer": "Cashew"},
+        {"q": 313, "a": 317, "format": "THREE_CLUE", "slot": "RESERVE", "points_missing": True,
          "answer": "Punjab National Bank (PNB)"}]},
     "arrange_reserve": {"cases": [
         {"q": 3, "a": 5, "format": "ARRANGE_ORDER", "direction": "desc", "correct_order": [3, 1, 4, 2],

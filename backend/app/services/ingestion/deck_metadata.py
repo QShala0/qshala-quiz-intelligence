@@ -18,6 +18,7 @@ from dataclasses import dataclass, asdict
 from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.app.services.ingestion.round_types import format_from_media, normalize_round_type, round_type_from_name
 from backend.app.services.tagging.qshala_rules import CITIES_IN, CITIES_INTL
 
 # ---------------------------------------------------------------------- vocabularies
@@ -25,17 +26,14 @@ from backend.app.services.tagging.qshala_rules import CITIES_IN, CITIES_INTL
 QUESTION_FORMATS = [
     "QA",
     "CONNECT_4",
-    "STEPPED_CLUE",
+    "THREE_CLUE",
     "ARRANGE_ORDER",
-    "BUZZER",
     "VISUAL_CLUE",
     "AUDIO_CLUE",
     "VIDEO_CLUE",
-    "POTPOURRI",
     "IMAGE_REVEAL",
     "LIST_IT",
     "CONNECT",
-    "THREE_CLUE",
     "STANDARD_QA",
     "MCQ",
 ]
@@ -315,10 +313,10 @@ def parse_deck_filename(filename: Optional[str], title: Optional[str] = None) ->
 # ---------------------------------------------------------------------- question format tracker
 
 _FORMAT_PATTERNS: List[Tuple[str, "re.Pattern[str]"]] = [
-    # 1. Image reveal (must precede STEPPED_CLUE since Agastya Image Reveal rules mention +20/-15)
+    # 1. Image reveal (must precede THREE_CLUE since Agastya Image Reveal rules mention +20/-15)
     ("IMAGE_REVEAL", re.compile(r"\bimage\s*reveal\b|\breveal\s*round\b|\bpixelat", re.I)),
-    # 2. Stepped clues / Portfolio Builder (must precede generic buzzer)
-    ("STEPPED_CLUE", re.compile(r"\b(?:portfolio\s*builder|stepped\s*clues?|(?:3|three)[\s\-]*clues?|3\s*parts/clues|\+20\s*/\s*-15)\b", re.I)),
+    # 2. 3 Clue / Portfolio Builder (must precede generic buzzer)
+    ("THREE_CLUE", re.compile(r"\b(?:portfolio\s*builder|stepped\s*clues?|(?:3|three)[\s\-]*clues?|3\s*parts/clues|\+20\s*/\s*-15)\b", re.I)),
     # 3. Connect 4 / Common Link / Market Indicators (must precede generic buzzer)
     ("CONNECT_4", re.compile(r"\b(?:market\s*indicators|connect\s*4|4\s*pics\s*1\s*word|four\s*images|common\s*(?:theme|link|thread)|what\s*connects|connect(?:ion|ions|s)?\b|\bfind\s+the\s+link\b)", re.I)),
     # 4. Arrange the order / Ticker Tangle
@@ -388,7 +386,7 @@ def infer_formats(slides: List[Dict[str, Any]]) -> Dict[int, str]:
             fmt = detect_format_in_text(blob)
             if stype == "SECTION_MARKER":
                 if fmt and not re.match(r"^\s*topics?\s*:", blob, re.I):
-                    if not (current == "IMAGE_REVEAL" and fmt == "STEPPED_CLUE" and not re.search(r"\b(?:portfolio\s*builder|stepped\s*clues?|(?:3|three)[\s\-]*clues?|3\s*parts/clues)\b", blob, re.I)):
+                    if not (current == "IMAGE_REVEAL" and fmt == "THREE_CLUE" and not re.search(r"\b(?:portfolio\s*builder|stepped\s*clues?|(?:3|three)[\s\-]*clues?|3\s*parts/clues)\b", blob, re.I)):
                         current = fmt
                 elif re.search(r"\b(?:round\s*\d+|part\s*\d+|section\s*\d+|direct\s+round)\b", blob, re.I):
                     current = "QA"
@@ -398,7 +396,7 @@ def infer_formats(slides: List[Dict[str, Any]]) -> Dict[int, str]:
                 if fmt in ("CONNECT_4", "CONNECT") and not re.search(r"\b(?:round|section|set|questions?|following|next|indicators|market|theme|4\s*pics|common|what\s*connects|connect\s*4)\b", blob, re.I):
                     pass
                 else:
-                    if not (current == "IMAGE_REVEAL" and fmt == "STEPPED_CLUE" and not re.search(r"\b(?:portfolio\s*builder|stepped\s*clues?|(?:3|three)[\s\-]*clues?|3\s*parts/clues)\b", blob, re.I)):
+                    if not (current == "IMAGE_REVEAL" and fmt == "THREE_CLUE" and not re.search(r"\b(?:portfolio\s*builder|stepped\s*clues?|(?:3|three)[\s\-]*clues?|3\s*parts/clues)\b", blob, re.I)):
                         current = fmt
         sn = s.get("slide_number")
         if sn is not None:
@@ -536,6 +534,9 @@ def annotate_questions(
             q["question_text"] = cleaned
         lang_default = deck.language if deck and deck.language else None
         round_fmt = fmt_by_slide.get(int(sn), "QA") if sn else "QA"
+        # Buzzer / Potpourri: the round the question was played in, kept apart from its format.
+        q["round_type"] = (round_type_from_name(ing.get("round_name")) if ing is not None
+                           else normalize_round_type(round_fmt) or round_type_from_name(q.get("subtopic")))
         if ing is not None:
             final_fmt = ing["question_format"]
             q["question_type"] = final_fmt
@@ -559,7 +560,7 @@ def annotate_questions(
         except _IngestDecided:
             pass
         except Exception:
-            final_fmt = round_fmt
+            final_fmt = format_from_media(q) if normalize_round_type(round_fmt) else round_fmt
 
         q["_meta"] = {
             "question_number": idx,

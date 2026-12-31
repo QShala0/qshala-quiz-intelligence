@@ -1,7 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { Search, Filter, Tag, ArrowUpDown } from 'lucide-react';
 import { TopicItem, DocumentItem, SourceCatalog } from '../../lib/types';
-import { FORMAT_FILTER_OPTIONS } from '../../lib/formatPayloads';
+import { FORMAT_FILTER_OPTIONS, ROUND_OPTIONS } from '../../lib/formatPayloads';
 import SourceMultiPicker, { formatDeckDisplayName } from '../SourceMultiPicker';
 import VoiceInputButton from '../VoiceInputButton';
 import { buildVocabulary } from '../../lib/voiceVocabulary';
@@ -26,6 +26,8 @@ export interface VaultFiltersProps {
   setDifficulty: (v: string) => void;
   formatFilter: string;
   setFormatFilter: (v: string) => void;
+  roundFilter: string;
+  setRoundFilter: (v: string) => void;
   slotFilter: string;
   setSlotFilter: (v: string) => void;
   selectedDeckIds: string[];
@@ -49,6 +51,7 @@ export default function VaultFilters({
   tagFilter, setTagFilter,
   difficulty, setDifficulty,
   formatFilter, setFormatFilter,
+  roundFilter, setRoundFilter,
   slotFilter, setSlotFilter,
   selectedDeckIds, setSelectedDeckIds,
   gradeMin, setGradeMin,
@@ -84,6 +87,7 @@ export default function VaultFilters({
     tagFilter,
     difficulty,
     formatFilter,
+    roundFilter,
     slotFilter,
     gradeMin,
     selectedDeckIds.length > 0 ? 'decks' : '',
@@ -261,10 +265,19 @@ export default function VaultFilters({
           {FORMAT_FILTER_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>{o.label}</option>
           ))}
-          <option value="BUZZER">Buzzer (Closing Bell)</option>
-          <option value="VISUAL_CLUE">Text + Image</option>
-          <option value="VIDEO_CLUE">Text + Video</option>
-          <option value="AUDIO_CLUE">Text + Audio</option>
+        </select>
+
+        {/* Round: buzzer or potpourri. A round is not a format, so it has its own box. */}
+        <select
+          value={roundFilter}
+          onChange={(e) => setRoundFilter(e.target.value)}
+          className={selectClass(Boolean(roundFilter))}
+          aria-label="Round"
+        >
+          <option value="">All Rounds</option>
+          {ROUND_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
         </select>
 
         {/* Slot: live questions, reserve spares, or the example slides */}
@@ -316,6 +329,7 @@ export default function VaultFilters({
               setTagFilter('');
               setDifficulty('');
               setFormatFilter('');
+              setRoundFilter('');
               setSlotFilter('');
               setGradeMin('');
               setSelectedDeckIds([]);

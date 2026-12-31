@@ -140,9 +140,9 @@ def test_stepped_payload_has_no_placeholder_and_legacy_extractor_uses_canonical_
     fmt, payload = detect_and_structure_format(
         question_text="First company to launch UPI auto-pay?",
         answer="Razorpay",
-        deck_round_format="STEPPED_CLUE",
+        deck_round_format="THREE_CLUE",
     )
-    assert fmt == "STEPPED_CLUE"
+    assert fmt == "THREE_CLUE"
     assert all("additional context clue" not in (c.get("text") or "").lower() for c in payload["clues"])
     assert payload["extraction"]["needs_review"] is True
 

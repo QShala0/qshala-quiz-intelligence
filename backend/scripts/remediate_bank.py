@@ -11,7 +11,7 @@ Steps performed:
      - Flag all leaked HIGH-anomaly rows currently in trusted state.
      - Clear `format_needs_review` on already-healed `route == 'accept'` rows that have 0 HIGH anomalies.
   2. Normalize formats & payloads in place (UUIDs preserved):
-     - Heal specialized CONNECT / STEPPED_CLUE rows (`heal_specialized_questions` + `fix_connect_payloads`).
+     - Heal specialized CONNECT / THREE_CLUE rows (`heal_specialized_questions` + `fix_connect_payloads`).
      - Canonicalize `QA` -> `STANDARD_QA`, `CONNECT_4` -> `CONNECT`, non-MCQ `[]` -> `None`.
      - Strip MCQ answer prefixes (`A. `, `B) `), strip overlapping `answer_images`, strip fake stepped filler clues,
        and strip embedded `Answer:` lines where recoverable.
@@ -420,7 +420,7 @@ async def run_remediation(
                     q.answer_images = filtered_ans_imgs
 
             # 6. Strip fake "Additional context clue" / "Direct giveaway clue" placeholders
-            if "STEPPED_PLACEHOLDER_CLUE" in codes and isinstance(q.format_payload, dict):
+            if "THREE_CLUE_PLACEHOLDER" in codes and isinstance(q.format_payload, dict):
                 fp = dict(q.format_payload)
                 clues = fp.get("clues") or []
                 real_clues = [
@@ -437,8 +437,8 @@ async def run_remediation(
                         ex["needs_review"] = True
                         ex["route"] = "review"
                         ex.setdefault("reasons", [])
-                        if "incomplete stepped clues" not in ex["reasons"]:
-                            ex["reasons"].append("incomplete stepped clues")
+                        if "incomplete 3 clue" not in ex["reasons"]:
+                            ex["reasons"].append("incomplete 3 clue")
                         fp["extraction"] = ex
                         q.format_payload = fp
                         q.format_needs_review = True

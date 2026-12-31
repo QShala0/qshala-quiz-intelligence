@@ -745,7 +745,7 @@ def test_repair_broken_deck_extractions_end_to_end_and_idempotent():
     q_broken_ir = Question(
         id="q-ir-old", content_hash="h-old1", document_id="doc-rep", slide_id="sl-4",
         question_text="Clue 1 (+20/-15): ...", answer="Answer!",
-        question_format="STEPPED_CLUE", question_type="STEPPED_CLUE",
+        question_format="THREE_CLUE", question_type="THREE_CLUE",
         topic="General Knowledge", subtopic="Image Reveal", topics=["General Knowledge"], tags=[],
     )
     q_leaked_back = Question(

@@ -1,4 +1,4 @@
-"""Idempotent healer and normalizer for CONNECT_4 and STEPPED_CLUE questions.
+"""Idempotent healer and normalizer for CONNECT_4 and THREE_CLUE questions.
 
 Transforms specialized quiz questions in the database into canonical,
 unambiguous representations so they are clean to store, search, and display.
@@ -16,7 +16,7 @@ from backend.app.services.connect_text import clean_text_hint
 logger = logging.getLogger(__name__)
 
 
-def parse_stepped_clues(q_text: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+def parse_three_clues(q_text: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
     """Extracts exactly 3 progressive tiers without off-by-one shifts or header bleed."""
     text = (q_text or "").replace('\r\n', '\n').strip()
     markers = [
@@ -52,8 +52,8 @@ def is_format_aware(q: Question) -> bool:
 
 
 def heal_specialized_questions(db: Session) -> Dict[str, int]:
-    """Scans and heals all CONNECT_4 and STEPPED_CLUE questions in the database."""
-    stats = {"stepped_healed": 0, "connect4_healed": 0, "reclassified_arrange": 0, "reclassified_visual": 0}
+    """Scans and heals all CONNECT_4 and THREE_CLUE questions in the database."""
+    stats = {"three_clue_healed": 0, "connect4_healed": 0, "reclassified_arrange": 0, "reclassified_visual": 0}
 
     # 1. Reclassify mislabeled questions
     # Question 1: Stages in startup fundraising -> ARRANGE_ORDER
@@ -99,9 +99,9 @@ def heal_specialized_questions(db: Session) -> Dict[str, int]:
             aq.format_data = payload
     db.commit()
 
-    # 2. Heal STEPPED_CLUE questions
-    stepped_qs = db.query(Question).filter(
-        Question.question_format.in_(["STEPPED_CLUE", "THREE_CLUE"])
+    # 2. Heal THREE_CLUE questions
+    three_clue_qs = db.query(Question).filter(
+        Question.question_format.in_(["THREE_CLUE", "STEPPED_CLUE"])
     ).all()
 
     points_config = [
@@ -110,10 +110,10 @@ def heal_specialized_questions(db: Session) -> Dict[str, int]:
         (3, 10, -5, "+10 / -5", "Giveaway Clue"),
     ]
 
-    for q in stepped_qs:
+    for q in three_clue_qs:
         if is_format_aware(q):
             continue
-        c1, c2, c3 = parse_stepped_clues(q.question_text)
+        c1, c2, c3 = parse_three_clues(q.question_text)
         if not (c1 and c2 and c3):
             continue
 
@@ -137,29 +137,29 @@ def heal_specialized_questions(db: Session) -> Dict[str, int]:
             })
 
         payload = {
-            "type": "STEPPED_CLUE",
-            "badge": "Portfolio Builder • Stepped Clues",
+            "type": "THREE_CLUE",
+            "badge": "Portfolio Builder • 3 Clue",
             "rules": "All on buzzer • 1 attempt per clue • Clue 1: +20/-15, Clue 2: +15/-10, Clue 3: +10/-5",
             "clues": clues,
             "scoring_ladder_ok": True,
             "answer": q.answer,
-            # scoring_ladder_ok + extraction are what make export_format_of() and the frontend isStepped()
-            # guard accept this as a real stepped-clue question and render the clues one at a time.
+            # scoring_ladder_ok + extraction are what make export_format_of() and the frontend isThreeClue()
+            # guard accept this as a real 3 Clue question and render the clues one at a time.
             "extraction": {"confidence": 0.9, "needs_review": False, "route": "accept",
                            "reasons": ["healed from merged clue text"]},
         }
 
         # Clean formatted question text for universal readability
         clean_text = (
-            "[Portfolio Builder · Stepped Clues]\n\n"
+            "[Portfolio Builder · 3 Clue]\n\n"
             f"• Clue 1 (+20 / -15):\n{c1}\n\n"
             f"• Clue 2 (+15 / -10):\n{c2}\n\n"
             f"• Clue 3 (+10 / -5):\n{c3}"
         )
 
         q.question_text = clean_text
-        q.question_format = "STEPPED_CLUE"
-        q.question_type = "STEPPED_CLUE"
+        q.question_format = "THREE_CLUE"
+        q.question_type = "THREE_CLUE"
         q.format_payload = payload
         q.format_data = payload
         try:
@@ -168,7 +168,7 @@ def heal_specialized_questions(db: Session) -> Dict[str, int]:
                 q.format_needs_review = False
         except Exception:
             pass
-        stats["stepped_healed"] += 1
+        stats["three_clue_healed"] += 1
 
     # 3. Heal CONNECT_4 questions
     reclassified_ids = {

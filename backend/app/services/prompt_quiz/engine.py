@@ -39,7 +39,7 @@ except Exception:  # pragma: no cover
 from backend.app.services.prompt_quiz.retrieval import Index, normalize_compound_typos, parse_prompt, tokenize, WORD_NUMS, SYNONYMS
 from backend.app.services.prompt_quiz.interpreter_llm import V6_THEMES
 from backend.app.services.prompt_quiz.audience import (
-    audience_score, canon_format, defaults_for_audience, difficulty_penalty, passes_hard
+    audience_score, canon_format, matches_kind, defaults_for_audience, difficulty_penalty, passes_hard
 )
 from backend.app.services.prompt_quiz.fulfillment import (
     blocked_counts, build_fulfillment, split_pools
@@ -58,7 +58,7 @@ class Brief:
     hard_bias: Optional[str] = None  # "easy" | "hard" | "medium" | None
     framing: Optional[str] = None    # LLM host framing, if the Interpreter produced one
     source: str = "regex"            # "gemini" | "regex" — which interpreter produced this brief
-    format_filter: Optional[str] = None # CONNECT_4 | STEPPED_CLUE | ARRANGE_ORDER | STANDARD_QA
+    format_filter: Optional[str] = None # CONNECT_4 | THREE_CLUE | ARRANGE_ORDER | STANDARD_QA
     locality: Optional[str] = None
     venue_type: Optional[str] = None
     tone: List[str] = field(default_factory=list)
@@ -79,7 +79,7 @@ class Brief:
     repeat_filter: Optional[str] = "all"
     source_year: Optional[int] = None
     source_deck: Optional[str] = None
-    # Per-format quotas, e.g. {'VISUAL_CLUE': 10, 'CONNECT': 10, 'STEPPED_CLUE': 10}; empty means no split was asked for.
+    # Per-format quotas, e.g. {'VISUAL_CLUE': 10, 'CONNECT': 10, 'THREE_CLUE': 10}; empty means no split was asked for.
     format_mix: Dict[str, int] = field(default_factory=dict)
 
     def public(self) -> Dict[str, Any]:
@@ -690,7 +690,7 @@ def slots_for(brief: "Brief") -> tuple:
     return tuple(slots)
 
 
-_FORMAT_ALIASES = {"CONNECT_4": "CONNECT", "THREE_CLUE": "STEPPED_CLUE", "3_CLUE": "STEPPED_CLUE", "3CLUE": "STEPPED_CLUE",
+_FORMAT_ALIASES = {"CONNECT_4": "CONNECT", "STEPPED_CLUE": "THREE_CLUE", "3_CLUE": "THREE_CLUE", "3CLUE": "THREE_CLUE",
                    "QA": "STANDARD_QA", "SLIDE_QA": "STANDARD_QA", "MULTIPLE_CHOICE": "MCQ"}
 
 
@@ -932,6 +932,7 @@ def _load_bank_uncached(db: Session, slots: tuple = LIVE_ONLY) -> List[Dict[str,
             "format_payload": getattr(q, 'format_payload', None) or getattr(q, 'format_data', None),
             "slot": getattr(q, 'slot', None) or "LIVE",
             "play_mode": getattr(q, 'play_mode', None),
+            "round_type": getattr(q, 'round_type', None),
             "topic_label": getattr(q, 'topic_label', None),
             "city_name": (getattr(t, 'city_name', None) if t else None) or (getattr(m, 'city_name', None) if m else None),
             "geo_region": (getattr(t, 'geo_region', None) if t else None) or (getattr(m, 'geo_region', None) if m else None),
@@ -958,7 +959,7 @@ def librarian(bank: List[Dict[str, Any]], brief: Brief, pool: int = 80) -> List[
     if brief.format_filter:
         from backend.app.services.prompt_quiz.audience import canon_format
         want = canon_format(brief.format_filter)
-        bank = [q for q in bank if canon_format(q.get("question_format")) == want]
+        bank = [q for q in bank if matches_kind(q, want)]
     idx = Index(bank)
 
     # Gemini search_terms broaden retrieval without changing the Brief the user sees
@@ -1218,7 +1219,7 @@ def pick_with_mix(cands: List[Dict[str, Any]], adjacent: List[Dict[str, Any]], b
         for c in pool:
             if c["id"] in used_ids:
                 continue
-            if fmt and canon_format(c.get("question_format")) != fmt:
+            if fmt and not matches_kind(c, fmt):
                 continue
             ent = _normalize_answer_entity(c.get("answer") or "")
             if ent and ent not in common_geo and ent in used_ents:
@@ -1271,7 +1272,7 @@ def _view(c: Dict[str, Any]) -> Dict[str, Any]:
     return {k: c.get(k) for k in ("id", "question_text", "answer", "topic_l1", "subtopic_l2", "difficulty_score",
                                   "difficulty", "image_dependent", "shelf_life", "tagged", "score", "document_id",
                                   "document_title", "question_images", "answer_images", "image_refs",
-                                  "question_format", "format_payload", "slot", "play_mode", "topic_label",
+                                  "question_format", "format_payload", "slot", "play_mode", "round_type", "topic_label",
                                   "occurrence_count", "repeat_count", "is_varsity", "round_stage", "star_marked",
                                   "source_year", "curiosity_score", "has_audio", "has_video")}
 

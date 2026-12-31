@@ -116,11 +116,11 @@ def test_canonical_payloads_accepted_by_format_slides():
         "Clue 1 (+20/-15): Capital city. Clue 2 (+15/-10): Seine river. Clue 3 (+10/-5): Eiffel Tower.",
         "Paris",
         "",
-        deck_round_format="STEPPED_CLUE",
+        deck_round_format="THREE_CLUE",
     )
-    assert fmt == "STEPPED_CLUE"
+    assert fmt == "THREE_CLUE"
     assert "scoring_ladder_ok" in p
-    assert export_format_of(p) == "STEPPED_CLUE"
+    assert export_format_of(p) == "THREE_CLUE"
 
     qe = QuestionExtractor.__new__(QuestionExtractor)
     li_fmt, li_p = qe._infer_qtype_and_payload(
