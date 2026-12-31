@@ -15,7 +15,7 @@ from typing import List, Dict, Any, Optional, Set, Tuple
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from backend.app.config import settings
-from backend.app.services.ingestion.pptx_structure import extract_slide_structure, classify_overlay_pixels
+from backend.app.services.ingestion.pptx_structure import extract_slide_structure, classify_overlay_pixels, picture_crop
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,7 @@ _INLINE_TRACKING_RE = re.compile(r"(?:&utm_[^/\s]+|\?fbclid=[^/\s]+)", re.IGNORE
 _ICON_CHECK_MAX_BYTES = 512 * 1024
 # Media identity (shape.media_md5) is a real MD5 up to this size; bigger entries use size + CRC instead.
 _MD5_MAX_BYTES = 512 * 1024
+_CROP_MAX_PIXELS = 40_000_000        # a bigger picture would take too much memory to cut; it is stored whole
 
 # Parts the "lite" copy of the deck keeps byte-for-byte. Everything else (pictures, audio, video,
 # embedded workbooks, fonts...) is replaced by a 1-byte placeholder -- python-pptx only needs the
@@ -271,7 +272,28 @@ class PPTXParser:
         self._used_filenames.add(name)
         return name
 
-    def _store_media(self, zip_name: str, wanted_filename: str) -> Tuple[str, str, Optional[Path]]:
+    def _crop_file(self, path: Path, crop: Tuple[float, float, float, float]) -> bool:
+        """Cut a stored picture to the part the slide shows. False (file untouched) when it cannot be cut safely."""
+        try:
+            from PIL import Image
+            with Image.open(path) as im:
+                w, h = im.size
+                if im.format not in ("JPEG", "PNG") or w * h > _CROP_MAX_PIXELS or im.getexif().get(274, 1) != 1:
+                    return False                          # 274 = EXIF orientation: the cut would hit the wrong side
+                left, top, right, bottom = crop
+                part = im.crop((round(w * left), round(h * top), round(w * (1 - right)), round(h * (1 - bottom))))
+                part.load()
+                fmt = im.format
+            if part.size[0] < 80 or part.size[1] < 80:
+                return False
+            part.save(path, format=fmt, **({"quality": 92} if fmt == "JPEG" else {}))
+            return True
+        except Exception as e:
+            logger.debug("Could not crop %s: %s", path.name, e)
+            return False
+
+    def _store_media(self, zip_name: str, wanted_filename: str,
+                     crop: Optional[Tuple[float, float, float, float]] = None) -> Tuple[str, str, Optional[Path]]:
         """
         Saves one media file from the deck and returns (filename, servable_url, local_path).
 
@@ -286,7 +308,15 @@ class PPTXParser:
         info = self._entry_info(zip_name)
         if info is None:
             raise KeyError(zip_name)
-        content_key = (info.file_size, info.CRC)
+        # The slide often shows only part of a picture (a caption with the answer is cut off). That part is what is stored,
+        # under a name of its own, so the same file can appear cut on the question and whole on the answer.
+        if crop and Path(wanted_filename).suffix.lower() not in (".jpg", ".jpeg", ".png"):
+            crop = None
+        content_key = (info.file_size, info.CRC, *(crop or ()))
+        if crop:
+            stem = Path(wanted_filename)
+            tag = hashlib.md5(repr(crop).encode()).hexdigest()[:6]
+            wanted_filename = f"{stem.stem}_cut{tag}{stem.suffix}"
         existing = self._by_content.get(content_key)
         if existing is not None:
             self._stats["reused"] += 1
@@ -317,6 +347,8 @@ class PPTXParser:
 
         if stage_path is not None:
             self._stream_entry_to(zip_name, stage_path)
+            if crop:
+                self._crop_file(stage_path, crop)
             if convert_to_png:
                 try:
                     from PIL import Image
@@ -513,17 +545,10 @@ class PPTXParser:
 
     def _resolve_shape_media(self, slides_data: List[Dict[str, Any]]) -> None:
         """Give every picture/video shape a servable URL (`media_url`), including GIFs and videos the per-slide
-        pass skips. Deck furniture (the same file on 3+ slides: timer video, round music, divider art) and timer
+        pass skips. Deck furniture (the same file in 3+ questions: timer video, round music, divider art) and timer
         shapes are left without one -- they are not clue media. Content that was already stored is reused."""
-        use_count: Dict[str, set] = {}
-        from backend.app.services.ingestion.lvc import round_key_of_slides
-        in_lvc = round_key_of_slides(slides_data)        # an LVC round repeats its clue pictures: one round = one use
-        for sd in slides_data:
-            for sh in sd.get("shapes", []):
-                if sh.get("media_md5") and not (sh.get("name") or "").startswith("QSHALA "):   # QShala's own exports repeat pictures on purpose
-                    n = sd["slide_number"]
-                    use_count.setdefault(sh["media_md5"], set()).add(("lvc", in_lvc[n]) if n in in_lvc else n)
-        furniture = {k for k, v in use_count.items() if len(v) >= 3}
+        from backend.app.services.ingestion.slide_roles import is_timer_shape, noise_media
+        furniture = noise_media(slides_data)             # the one rule for "decoration, not a clue"
         for sd in slides_data:
             for sh in sd.get("shapes", []):
                 if sh.get("media_url"):
@@ -534,7 +559,7 @@ class PPTXParser:
                 zip_name = sh.get("zip_name")
                 if not zip_name:
                     continue
-                if (sh.get("media_md5") in furniture and not (sh.get("name") or "").startswith("QSHALA ")) or (sh.get("name") or "").strip().lower().startswith("timer"):
+                if (sh.get("media_md5") in furniture and not (sh.get("name") or "").startswith("QSHALA ")) or is_timer_shape(sh):
                     continue
                 ext = Path(zip_name).suffix.lower()
                 if ext not in IMAGE_EXTS and ext not in VIDEO_EXTS and ext not in AUDIO_EXTS:
@@ -550,7 +575,7 @@ class PPTXParser:
                 if self._is_video_icon(zip_name, info.file_size) or self._is_blank_solid_image(zip_name):
                     continue
                 try:
-                    _name, url, _path = self._store_media(zip_name, Path(zip_name).name)
+                    _name, url, _path = self._store_media(zip_name, Path(zip_name).name, sh.get("crop"))
                     sh["media_url"] = url
                 except Exception as e:
                     logger.warning(f"Could not store {zip_name} for slide {sd['slide_number']}: {e}")
@@ -810,6 +835,7 @@ class PPTXParser:
                         if not self._is_valid_quiz_image(zip_name, ext, dims):
                             continue
 
+                        crop = picture_crop(shape)
                         content_key = (info.file_size, info.CRC)
                         if content_key in seen_img_keys:
                             continue
@@ -817,7 +843,7 @@ class PPTXParser:
 
                         part_name = Path(zip_name).name
                         wanted = part_name if Path(part_name).suffix.lower() in IMAGE_EXTS else f"{Path(part_name).stem}{ext}"
-                        img_filename, rel_path, img_path = self._store_media(zip_name, wanted)
+                        img_filename, rel_path, img_path = self._store_media(zip_name, wanted, crop)
 
                         image_paths.append(rel_path)
                         seen_media_names.add(part_name)
@@ -832,6 +858,10 @@ class PPTXParser:
                             logger.debug(f"Poster graphic shape on slide {slide_idx}: {e}")
                         else:
                             logger.warning(f"Could not extract picture shape from slide {slide_idx}: {e}")
+
+            for sh in structure["shapes"]:            # words inside SmartArt are not in any text frame
+                if sh.get("diagram") and sh.get("text"):
+                    slide_text_chunks.append(sh["text"])
 
             poster_zips = self._poster_zip_names(slide)
 
