@@ -3,7 +3,7 @@ import { diffFormat, formatImages, summarizeFormat } from '../formatDiff';
 
 const ex = { confidence: 1, needs_review: false, route: 'accept', reasons: [] };
 const stepped = (texts: string[], correct = [3, 2, 1]) => ({
-  type: 'STEPPED_CLUE', extraction: ex, scoring_ladder_ok: true, answer: 'x',
+  type: 'THREE_CLUE', extraction: ex, scoring_ladder_ok: true, answer: 'x',
   clues: texts.map((t, i) => ({ step: i + 1, text: t, correct: correct[i], wrong: 0, images: [] as string[] })),
 });
 const changed = <T extends { status: string }>(rows: T[]) => rows.filter((r) => r.status !== 'same');
@@ -12,12 +12,12 @@ describe('summarizeFormat', () => {
   it('returns nothing for MCQ, plain and old payloads', () => {
     expect(summarizeFormat(null)).toBeNull();
     expect(summarizeFormat({ type: 'MCQ', options: [] })).toBeNull();
-    expect(summarizeFormat({ type: 'STEPPED_CLUE', clues: [{ step: 1 }] })).toBeNull(); // old shape: no scoring_ladder_ok
+    expect(summarizeFormat({ type: 'THREE_CLUE', clues: [{ step: 1 }] })).toBeNull(); // old shape: no scoring_ladder_ok
   });
 
   it('3 clue: one row per clue with its points', () => {
     const s = summarizeFormat(stepped(['It is big', 'It is red', 'It is Mars']))!;
-    expect(s.kind).toBe('STEPPED_CLUE');
+    expect(s.kind).toBe('THREE_CLUE');
     expect(s.rows.map((r) => r.label)).toEqual(['Clue 1', 'Clue 2', 'Clue 3']);
     expect(s.rows[0].note).toBe('+3 / 0');
   });

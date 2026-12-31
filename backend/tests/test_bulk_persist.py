@@ -50,7 +50,7 @@ def test_bulk_metadata_and_paths_match_the_one_by_one_helpers():
         doc = _doc(db, tag)
         slow = _questions(db, doc, 3, f"{tag}s")
         fast = _questions(db, doc, 3, f"{tag}f")
-        qmetas = [{"question_number": i + 1, "round_number": 2, "question_format": "STEPPED_CLUE", "star_marked": i == 0}
+        qmetas = [{"question_number": i + 1, "round_number": 2, "question_format": "THREE_CLUE", "star_marked": i == 0}
                   for i in range(3)]
         deck = qms.upsert_deck_metadata(db, doc)
 

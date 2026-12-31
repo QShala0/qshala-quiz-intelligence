@@ -13,7 +13,7 @@ P0 sections (apply after the owner approves the dry-run counts):
                 -> STANDARD_QA; legacy LIST_IT payloads rebuilt from stored slide text and answer notes
 
 P1 sections (report only):
-  stepped       rebuild of short / legacy STEPPED_CLUE rows from stored Slide rows
+  stepped       rebuild of short / legacy THREE_CLUE rows from stored Slide rows
   dup_rescore   POSSIBLE_DUPLICATE pairs re-scored on the stored gemini-embedding-001 vectors
   slide_links   unmapped QUESTION slides whose text sits in a question of the same deck
   collateral    held demo / workshop / pitch / sign-off rows proposed for trash
@@ -249,7 +249,7 @@ def plan_stepped(q: Any, deck: Dict[int, Any], slide_no: Dict[str, int]) -> Tupl
     built = [{"step": i + 1, "text": t, "correct": ladder[i][0] if i < len(ladder) else None,
               "wrong": -ladder[i][1] if i < len(ladder) else None, "images": _strs(s.image_paths)}
              for i, (s, t) in enumerate(zip(clues, texts))]
-    payload = {"type": "STEPPED_CLUE", "clues": built, "scoring_ladder_ok": len(built) == 3, "answer": answer,
+    payload = {"type": "THREE_CLUE", "clues": built, "scoring_ladder_ok": len(built) == 3, "answer": answer,
                "extraction": {"confidence": 0.85, "needs_review": len(built) != 3, "route": "accept" if len(built) == 3 else "review",
                               "reasons": ["wave 9: rebuilt from stored slides (clue slides had been read as answers)"]}}
     return "rebuildable", {
@@ -408,7 +408,7 @@ def run(db: Any, sections: List[str], apply: bool, out_dir: Path,
         out = defaultdict(list)
         for q in questions:
             p = q.format_payload if isinstance(q.format_payload, dict) else None
-            if q.question_format != "STEPPED_CLUE" or p is None:
+            if q.question_format != "THREE_CLUE" or p is None:
                 continue
             clues = p.get("clues") if isinstance(p.get("clues"), list) else []
             if len(clues) >= 2 and isinstance(p.get("extraction"), dict):

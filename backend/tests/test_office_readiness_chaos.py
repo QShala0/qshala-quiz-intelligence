@@ -197,7 +197,7 @@ def test_export_with_all_structured_formats():
             {
                 "id": "f_stepped",
                 "question_text": "Identify the personality from clues",
-                "question_format": "STEPPED_CLUE",
+                "question_format": "THREE_CLUE",
                 "format_payload": {
                     "clues": ["Clue 1: Born in 1879", "Clue 2: Nobel laureate 1921", "Clue 3: E=mc^2"]
                 },

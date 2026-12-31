@@ -71,7 +71,7 @@ def test_synthetic_dsu_formats():
 
 def test_synthetic_reserve_formats():
     three = by_slide(extract(fx("three_clues_reserve")))
-    assert three[3]["question_format"] == "STEPPED_CLUE" and three[3]["format_payload"]["scoring_ladder_ok"] is True
+    assert three[3]["question_format"] == "THREE_CLUE" and three[3]["format_payload"]["scoring_ladder_ok"] is True
     assert three[13]["format_payload"]["scoring_ladder_ok"] is False
     assert three[313]["slot"] == "RESERVE"
     arr = by_slide(extract(fx("arrange_reserve")))
@@ -294,7 +294,7 @@ def test_real_list_it_reserve():
 def test_real_three_clues_reserve():
     _, _, qs = real("ZVQ - Three Clues - Reserve.pptx")
     p = qs[3]["format_payload"]
-    assert qs[3]["question_format"] == "STEPPED_CLUE" and qs[3]["answer"] == "T. Nagar" and qs[3]["answer_slide_number"] == 7
+    assert qs[3]["question_format"] == "THREE_CLUE" and qs[3]["answer"] == "T. Nagar" and qs[3]["answer_slide_number"] == 7
     assert [(c["correct"], c["wrong"]) for c in p["clues"]] == [(20, -15), (15, -10), (10, -5)] and p["scoring_ladder_ok"] is True
     assert qs[13]["format_payload"]["scoring_ladder_ok"] is False and qs[13]["answer"] == "Cashew"
     q = qs[313]

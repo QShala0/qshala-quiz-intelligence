@@ -2,7 +2,7 @@
 
 Handles specialized quiz formats:
 1. CONNECT_4 / CONNECT: Multi-image or multi-clue common link questions.
-2. STEPPED_CLUE / PORTFOLIO_BUILDER: 3-step progressive clues with decreasing buzzer points.
+2. THREE_CLUE / PORTFOLIO_BUILDER: 3-step progressive clues with decreasing buzzer points.
 3. ARRANGE_ORDER / TICKER_TANGLE: 4 items to sort with graduated scoring.
 4. VISUAL_CLUE, AUDIO_CLUE, VIDEO_CLUE, and STANDARD_QA.
 """
@@ -11,17 +11,17 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.app.services.ingestion.round_types import normalize_round_type
+
 
 # Format Constants
 FMT_QA = "QA"
 FMT_CONNECT_4 = "CONNECT_4"
-FMT_STEPPED_CLUE = "STEPPED_CLUE"
+FMT_THREE_CLUE = "THREE_CLUE"
 FMT_ARRANGE_ORDER = "ARRANGE_ORDER"
-FMT_BUZZER = "BUZZER"
 FMT_VISUAL_CLUE = "VISUAL_CLUE"
 FMT_AUDIO_CLUE = "AUDIO_CLUE"
 FMT_VIDEO_CLUE = "VIDEO_CLUE"
-FMT_POTPOURRI = "POTPOURRI"
 FMT_IMAGE_REVEAL = "IMAGE_REVEAL"
 FMT_LIST_IT = "LIST_IT"
 FMT_STANDARD_QA = "STANDARD_QA"
@@ -33,14 +33,11 @@ FORMAT_LABELS: Dict[str, str] = {
     FMT_QA: "Question and Answer (Direct)",
     FMT_CONNECT_4: "Connect 4",
     "CONNECT": "Connect 4",
-    FMT_STEPPED_CLUE: "3 Clue",
-    "THREE_CLUE": "3 Clue",
+    FMT_THREE_CLUE: "3 Clue",
     FMT_ARRANGE_ORDER: "Arrange the Order (Ticker Tangle)",
-    FMT_BUZZER: "Buzzer (Closing Bell / Rapid Fire)",
     FMT_VISUAL_CLUE: "Text + Image",
     FMT_AUDIO_CLUE: "Text + Audio",
     FMT_VIDEO_CLUE: "Text + Video",
-    FMT_POTPOURRI: "Potpourri",
     FMT_IMAGE_REVEAL: "Image Reveal",
     FMT_LIST_IT: "List It",
     FMT_STANDARD_QA: "Question and Answer",
@@ -50,7 +47,7 @@ FORMAT_LABELS: Dict[str, str] = {
 
 
 # Regex detectors
-_STEPPED_RE = re.compile(
+_THREE_CLUE_RE = re.compile(
     r"(?:clue\s*1\s*:\s*\+?20\s*/\s*-?15|clue\s*2\s*:\s*\+?15\s*/\s*-?10|clue\s*3\s*:\s*\+?10\s*/\s*-?5|"
     r"portfolio\s*builder|3\s*parts/clues?\s*to\s*each\s*question)",
     re.IGNORECASE
@@ -95,12 +92,12 @@ def detect_and_structure_format(
     auds = audio_refs or []
     opts = options or []
 
-    # 1. Stepped Clue (Portfolio Builder / 3 Clues buzzer round)
-    if _STEPPED_RE.search(combined) or deck_round_format in ("STEPPED_CLUE", "THREE_CLUE", "PORTFOLIO_BUILDER") or (deck_round_format == "BUZZER" and ("clue 1" in q_text.lower() or "+20/-15" in combined.lower())):
+    # 1. 3 Clue (Portfolio Builder / 3 Clues buzzer round)
+    if _THREE_CLUE_RE.search(combined) or deck_round_format in ("THREE_CLUE", "STEPPED_CLUE", "PORTFOLIO_BUILDER") or (deck_round_format == "BUZZER" and ("clue 1" in q_text.lower() or "+20/-15" in combined.lower())):
         clues: List[Dict[str, Any]] = []
         try:
-            from backend.app.services.ingestion.heal_specialized import parse_stepped_clues
-            c1, c2, c3 = parse_stepped_clues(q_text)
+            from backend.app.services.ingestion.heal_specialized import parse_three_clues
+            c1, c2, c3 = parse_three_clues(q_text)
             if c1 and c2 and c3:
                 clues = [
                     {"step": 1, "points": "+20/-15", "text": c1, "correct": 20, "wrong": -15, "images": [imgs[0]] if len(imgs) > 0 else []},
@@ -110,27 +107,27 @@ def detect_and_structure_format(
         except Exception:
             pass
 
-        incomplete_stepped = False
+        incomplete_three_clue = False
         if not clues:
-            incomplete_stepped = True
+            incomplete_three_clue = True
             clues = [
                 {"step": 1, "points": "+20/-15", "text": q_text, "correct": 20, "wrong": -15, "images": [imgs[0]] if imgs else []},
             ]
         payload = {
-            "type": FMT_STEPPED_CLUE,
-            "badge": "Portfolio Builder • Stepped Clues",
+            "type": FMT_THREE_CLUE,
+            "badge": "Portfolio Builder • 3 Clue",
             "clues": clues,
-            "scoring_ladder_ok": not incomplete_stepped,
+            "scoring_ladder_ok": not incomplete_three_clue,
             "rules": "All on buzzer • 1 attempt per clue • Clue 1: +20/-15, Clue 2: +15/-10, Clue 3: +10/-5",
             "answer": answer,
             "extraction": {
-                "confidence": 0.55 if incomplete_stepped else 0.88,
-                "needs_review": incomplete_stepped,
-                "route": "review" if incomplete_stepped else "accept",
-                "reasons": ["incomplete stepped clues"] if incomplete_stepped else ["parsed stepped clues"],
+                "confidence": 0.55 if incomplete_three_clue else 0.88,
+                "needs_review": incomplete_three_clue,
+                "route": "review" if incomplete_three_clue else "accept",
+                "reasons": ["incomplete 3 clue"] if incomplete_three_clue else ["parsed 3 clue"],
             },
         }
-        return FMT_STEPPED_CLUE, payload
+        return FMT_THREE_CLUE, payload
 
     # 2. Arrange Order (Ticker Tangle / Chronology)
     if _ARRANGE_RE.search(combined) or deck_round_format in ("ARRANGE_ORDER", "TICKER_TANGLE"):
@@ -225,13 +222,11 @@ def detect_and_structure_format(
                 "reasons": ["IMAGE_FORMAT_NO_IMAGES"] if needs_rev else ["legacy fallback image-reveal"],
             },
         }
-    if deck_round_format in ("BUZZER", "CLOSING_BELL", "RAPID_FIRE") and not _CONNECT_RE.search(q_text):
-        return FMT_BUZZER, {"type": FMT_BUZZER, "badge": "Buzzer / Rapid Fire"}
-    if deck_round_format == "POTPOURRI" and not _CONNECT_RE.search(q_text):
-        return FMT_POTPOURRI, {"type": FMT_POTPOURRI, "badge": "Potpourri"}
 
-    # 3. Connect (canonical type CONNECT)
-    if _CONNECT_RE.search(combined) or deck_round_format in ("CONNECT_4", "CONNECT", "MARKET_INDICATORS") or (imgs and len(imgs) >= 4 and not opts and deck_round_format not in ("IMAGE_REVEAL", "LIST_IT", "BUZZER", "POTPOURRI")):
+    # 3. Connect (canonical type CONNECT). Buzzer and Potpourri are rounds, not formats (see round_types.py): there only
+    # the question's own words can make it a Connect, never the round heading or the number of pictures.
+    in_mixed_round = normalize_round_type(deck_round_format) is not None
+    if _CONNECT_RE.search(q_text if in_mixed_round else combined) or deck_round_format in ("CONNECT_4", "CONNECT", "MARKET_INDICATORS") or (imgs and len(imgs) >= 4 and not opts and deck_round_format not in ("IMAGE_REVEAL", "LIST_IT") and not in_mixed_round):
         items = [{"order": i + 1, "image": img} for i, img in enumerate(imgs)]
         needs_rev = len(items) < 2
         payload = {
@@ -252,10 +247,6 @@ def detect_and_structure_format(
         return FMT_CONNECT, payload
 
     # 4. Specific deck round formats
-    if deck_round_format in ("BUZZER", "CLOSING_BELL", "RAPID_FIRE"):
-        return FMT_BUZZER, {"type": FMT_BUZZER, "badge": "Buzzer / Rapid Fire"}
-    if deck_round_format == "POTPOURRI":
-        return FMT_POTPOURRI, {"type": FMT_POTPOURRI, "badge": "Potpourri"}
     if deck_round_format == "IMAGE_REVEAL":
         return FMT_IMAGE_REVEAL, {"type": FMT_IMAGE_REVEAL, "badge": "Image Reveal"}
     if deck_round_format == "LIST_IT":

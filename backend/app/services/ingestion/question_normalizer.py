@@ -25,7 +25,7 @@ CANONICAL_FORMATS: Set[str] = {
     "CONNECT",
     "LIST_IT",
     "IMAGE_REVEAL",
-    "STEPPED_CLUE",
+    "THREE_CLUE",
     "ARRANGE_ORDER",
     "MCQ",
     "LVC",
@@ -33,14 +33,12 @@ CANONICAL_FORMATS: Set[str] = {
     "VISUAL_CLUE",
     "VIDEO_CLUE",
     "AUDIO",
-    "BUZZER",
-    "POTPOURRI",
 }
 
 # Alias remaps: OLD → canonical
 FORMAT_ALIASES: Dict[str, str] = {
     "QA": "STANDARD_QA",
-    "THREE_CLUE": "STEPPED_CLUE",
+    "STEPPED_CLUE": "THREE_CLUE",      # the old name of the 3 Clue format
     "AUDIO_CLUE": "AUDIO",
     "CONNECT_4": "CONNECT",
 }

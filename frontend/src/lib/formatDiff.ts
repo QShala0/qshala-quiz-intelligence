@@ -3,7 +3,7 @@
 // flat options list, which the dialog already compares. Kept apart from React so it can be tested.
 import { diffText, optionKey, type DiffSegment } from './textDiff';
 import {
-  isArrange, isConnect, isImageReveal, isListIt, isStepped, ladderText,
+  isArrange, isConnect, isImageReveal, isListIt, isThreeClue, ladderText,
 } from './formatPayloads';
 
 export interface FormatRow {
@@ -29,9 +29,9 @@ export interface FormatSummary {
 const pics = (...urls: (string | null | undefined)[]): string[] => urls.filter((u): u is string => Boolean(u));
 
 export function summarizeFormat(payload: unknown): FormatSummary | null {
-  if (isStepped(payload)) {
+  if (isThreeClue(payload)) {
     return {
-      kind: 'STEPPED_CLUE', title: '3 Clue', matchByText: false,
+      kind: 'THREE_CLUE', title: '3 Clue', matchByText: false,
       rows: payload.clues.map((c) => ({
         key: `clue-${c.step}`, label: `Clue ${c.step}`, text: c.text || '', note: ladderText(c.correct, c.wrong) || undefined,
         images: pics(...(c.images || [])),

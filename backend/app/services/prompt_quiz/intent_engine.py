@@ -112,21 +112,21 @@ INTENT_SCHEMA: Dict[str, Any] = {
         },
         "format_filter": {
             "type": "STRING",
-            "enum": ["CONNECT_4", "STEPPED_CLUE", "ARRANGE_ORDER"],
+            "enum": ["CONNECT_4", "THREE_CLUE", "ARRANGE_ORDER"],
             "nullable": True,
-            "description": "ONLY set if the user explicitly requested a specialized format: 'CONNECT_4' for connect 4; 'STEPPED_CLUE' for 3-clues; 'ARRANGE_ORDER' for ordering. MUST BE NULL/NONE for normal prompts so all formats can be included."
+            "description": "ONLY set if the user explicitly requested a specialized format: 'CONNECT_4' for connect 4; 'THREE_CLUE' for 3-clues; 'ARRANGE_ORDER' for ordering. MUST BE NULL/NONE for normal prompts so all formats can be included."
         },
         "format_mix": {
             "type": "ARRAY",
             "items": {
                 "type": "OBJECT",
                 "properties": {
-                    "format": {"type": "STRING", "enum": ["CONNECT_4", "STEPPED_CLUE", "VISUAL_CLUE", "ARRANGE_ORDER", "BUZZER", "STANDARD_QA"]},
+                    "format": {"type": "STRING", "enum": ["CONNECT_4", "THREE_CLUE", "VISUAL_CLUE", "ARRANGE_ORDER", "BUZZER", "STANDARD_QA"]},
                     "count": {"type": "INTEGER"},
                 },
                 "required": ["format", "count"],
             },
-            "description": "ONLY when the user asks for a number of questions per format, e.g. '10 picture, 10 connect, 10 stepped clue' -> [{VISUAL_CLUE,10},{CONNECT_4,10},{STEPPED_CLUE,10}]. 'Picture/image round' = VISUAL_CLUE. Leave [] otherwise."
+            "description": "ONLY when the user asks for a number of questions per format, e.g. '10 picture, 10 connect, 10 3 clue' -> [{VISUAL_CLUE,10},{CONNECT_4,10},{THREE_CLUE,10}]. 'Picture/image round' = VISUAL_CLUE. Leave [] otherwise."
         },
         "hard_bias": {
             "type": "STRING",
@@ -540,7 +540,7 @@ def deconstruct_prompt(
         if fmt_filter in ("STANDARD_QA", "STANDARD", "", "NONE", None):
             fmt_filter = (previous_brief or {}).get("format_filter") if is_constraint_refinement else None
 
-        # Per-format quotas ("10 picture, 10 connect, 10 stepped clue"). The prompt's own words win over Gemini's reading.
+        # Per-format quotas ("10 picture, 10 connect, 10 3 clue"). The prompt's own words win over Gemini's reading.
         from backend.app.services.prompt_quiz.format_mix import resolve_mix, parse_format_mix
         format_mix = resolve_mix(prompt or "", parsed.get("format_mix"), final_count)
         if not format_mix and is_constraint_refinement and previous_brief:

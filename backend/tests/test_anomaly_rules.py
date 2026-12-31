@@ -58,12 +58,12 @@ def test_text_classes():
 def test_format_and_payload_classes():
     assert anomaly_codes(row(question_format="CONNECT_4", format_payload=GOOD_EXTRACTION, question_images=["u"]))["LEGACY_CONNECT_4"] == HIGH
     assert anomaly_codes(row(question_format="QA"))["NONCANONICAL_FORMAT"] == HIGH
-    for display in ("VISUAL_CLUE", "BUZZER", "POTPOURRI", "VIDEO_CLUE", "AUDIO"):
+    for display in ("VISUAL_CLUE", "THREE_CLUE", "VIDEO_CLUE", "AUDIO"):
         assert "NONCANONICAL_FORMAT" not in anomaly_codes(row(question_format=display))
     assert anomaly_codes(row(question_format="LIST_IT"))["PAYLOAD_NO_EXTRACTION"] == HIGH
     assert "PAYLOAD_NO_EXTRACTION" not in anomaly_codes(row(question_format="LIST_IT", format_payload=GOOD_EXTRACTION))
     stepped = {**GOOD_EXTRACTION, "clues": [{"step": 1, "text": "Additional context clue"}]}
-    assert anomaly_codes(row(question_format="STEPPED_CLUE", format_payload=stepped))["STEPPED_PLACEHOLDER_CLUE"] == HIGH
+    assert anomaly_codes(row(question_format="THREE_CLUE", format_payload=stepped))["THREE_CLUE_PLACEHOLDER"] == HIGH
     assert anomaly_codes(row(options=[]))["OPTIONS_EMPTY_NON_MCQ"] == LOW
     assert anomaly_codes(row(question_format="MCQ", options=[]))["MCQ_NO_OPTIONS"] == HIGH
 
@@ -139,7 +139,7 @@ def test_instruction_slides_flagged_but_real_questions_not():
 def test_ingest_guard_flags_high_records_codes_and_never_raises():
     from backend.app.services.ingestion.anomaly_rules import apply_ingest_guard
 
-    q = {"question_format": "STEPPED_CLUE", "question_text": "Which company is this clue about, long enough?",
+    q = {"question_format": "THREE_CLUE", "question_text": "Which company is this clue about, long enough?",
          "answer": "Slide 12", "format_payload": {"extraction": {"confidence": 0.9}}}
     found = apply_ingest_guard(q, topic="Business", subtopic="Startups", has_embedding=False)
     assert found and q["_ingest"]["needs_review"] is True
@@ -171,7 +171,7 @@ def test_promo_and_contact_text_is_held_but_an_address_inside_an_answer_is_not()
 def test_many_slides_means_merged_except_for_formats_that_run_long():
     assert "SLIDES_MERGED" in anomaly_codes(row(source_slide_range="Slide 25-50"))
     assert "SLIDES_MERGED" not in anomaly_codes(row(source_slide_range="Slide 10-14"))
-    assert "SLIDES_MERGED" not in anomaly_codes(row(source_slide_range="Slide 6-20", question_format="STEPPED_CLUE"))
+    assert "SLIDES_MERGED" not in anomaly_codes(row(source_slide_range="Slide 6-20", question_format="THREE_CLUE"))
     assert "SLIDES_MERGED" not in anomaly_codes(row(source_slide_range="Slide 6-20", question_format="CONNECT"))
     assert "SLIDES_MERGED" in anomaly_codes(row(source_slide_range="Slide 6-20", question_format="CONNECT", question_text="x " * 400))
 

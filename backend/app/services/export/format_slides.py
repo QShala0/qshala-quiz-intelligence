@@ -3,7 +3,7 @@
     IMAGE_REVEAL   1 animated slide (4 click-triggered fade-exit covers in mainSeq) + ANSWER + answer slide
     LIST_IT        question slide (9 options) + ANSWER + answer slide with ticks and crosses
     CONNECT        grid slide (up to 9 pictures, hint) + ANSWER + answer slide
-    STEPPED_CLUE   one slide per clue + ANSWER + answer slide
+    THREE_CLUE     one slide per clue + ANSWER + answer slide
     ARRANGE_ORDER  items with labels (grouped) + ANSWER + answer slide with the values and the order
     MCQ            stem and options + ANSWER + answer slide
     LVC            title (rules), per set a header + one slide per clue, WHAT'S THE THEME? + ANSWER + theme answer,
@@ -28,7 +28,7 @@ from backend.app.services.connect_text import SEPARATOR, split_clue_parts
 logger = logging.getLogger(__name__)
 
 MARKER = "QSHALA-FORMAT v1"
-EXPORT_FORMATS = ("LIST_IT", "IMAGE_REVEAL", "CONNECT", "STEPPED_CLUE", "ARRANGE_ORDER", "MCQ", "LVC")
+EXPORT_FORMATS = ("LIST_IT", "IMAGE_REVEAL", "CONNECT", "THREE_CLUE", "ARRANGE_ORDER", "MCQ", "LVC")
 _IMG_KEYS = {"image", "images", "cover", "full_image", "answer_images"}
 MINUS = "−"           # typed minus, so exported ladders are never mistaken for rules text on re-ingestion
 
@@ -586,7 +586,7 @@ def _connect_grid(prs, blank, d, P, blob, idx, paths):
 
 
 
-def _stepped_slides(prs, blank, d, P, resolve, blob, idx):
+def _three_clue_slides(prs, blank, d, P, resolve, blob, idx):
     bg = d.get("question_bg")
     for i, c in enumerate(P["clues"]):
         s = prs.slides.add_slide(blank)
@@ -762,11 +762,11 @@ def _lvc_slides(prs, blank, d, P, resolve, blob, idx):
 
 _BUILDERS = {
     "IMAGE_REVEAL": _reveal_slides, "LIST_IT": _list_it_slides, "CONNECT": _connect_slides,
-    "STEPPED_CLUE": _stepped_slides, "ARRANGE_ORDER": _arrange_slides, "MCQ": _mcq_slides, "LVC": _lvc_slides,
+    "THREE_CLUE": _three_clue_slides, "ARRANGE_ORDER": _arrange_slides, "MCQ": _mcq_slides, "LVC": _lvc_slides,
 }
 
 _REQUIRED = {
-    "IMAGE_REVEAL": ("reveal_steps",), "LIST_IT": ("options",), "CONNECT": ("items",), "STEPPED_CLUE": ("clues",),
+    "IMAGE_REVEAL": ("reveal_steps",), "LIST_IT": ("options",), "CONNECT": ("items",), "THREE_CLUE": ("clues",),
     "ARRANGE_ORDER": ("items",), "MCQ": ("options",), "LVC": ("sets",),
 }
 
@@ -777,7 +777,7 @@ def export_format_of(payload: Any) -> Optional[str]:
     """The format name when this payload was written by format-aware ingestion and has a static expansion, else None."""
     if not isinstance(payload, dict) or not isinstance(payload.get("extraction"), dict):
         return None
-    fmt = payload.get("type")
+    fmt = "THREE_CLUE" if payload.get("type") == "STEPPED_CLUE" else payload.get("type")   # rows saved under the old name
     if fmt not in EXPORT_FORMATS:
         return None
     if not all(isinstance(payload.get(k), list) and payload.get(k) for k in _REQUIRED[fmt]):

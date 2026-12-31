@@ -1,10 +1,10 @@
 // Shapes of `format_payload` as written by format-aware ingestion (backend/app/services/ingestion/format_extractors.py),
 // plus small helpers the question views share. Rows ingested before that existed carry older payloads
-// (Connect "elements", Stepped "points", Arrange "key"); the guards below say whether a payload is the new shape,
+// (Connect "elements", 3 Clue "points", Arrange "key"); the guards below say whether a payload is the new shape,
 // so the old rendering stays as the fallback.
 
 export type FormatName =
-  | 'STANDARD_QA' | 'LIST_IT' | 'IMAGE_REVEAL' | 'CONNECT' | 'STEPPED_CLUE' | 'ARRANGE_ORDER' | 'MCQ' | 'LVC';
+  | 'STANDARD_QA' | 'LIST_IT' | 'IMAGE_REVEAL' | 'CONNECT' | 'THREE_CLUE' | 'ARRANGE_ORDER' | 'MCQ' | 'LVC';
 
 export interface ExtractionInfo {
   confidence: number;
@@ -51,15 +51,14 @@ export interface ConnectPayload extends PayloadBase {
   answer: string;
 }
 
-export interface SteppedCluePayload extends PayloadBase {
-  type: 'STEPPED_CLUE';
+export interface ThreeCluePayload extends PayloadBase {
+  type: 'THREE_CLUE';
   clues: { step: number; text: string; correct: number | null; wrong: number | null; images: string[] }[];
   scoring_ladder_ok: boolean;
   points_missing?: boolean;
   answer: string;
 }
 
-export type ThreeCluePayload = SteppedCluePayload;
 
 export interface ArrangeItem {
   label: number;
@@ -147,11 +146,10 @@ export const isImageReveal = (p: unknown): p is ImageRevealPayload =>
   Boolean(extractionOf(p)) && obj(p)?.type === 'IMAGE_REVEAL' && hasArr(p, 'reveal_steps');
 export const isConnect = (p: unknown): p is ConnectPayload =>
   Boolean(extractionOf(p)) && obj(p)?.type === 'CONNECT' && hasArr(p, 'items');
-export const isStepped = (p: unknown): p is SteppedCluePayload => {
+export const isThreeClue = (p: unknown): p is ThreeCluePayload => {
   const o = obj(p);
-  return Boolean(extractionOf(p)) && o?.type === 'STEPPED_CLUE' && hasArr(p, 'clues') && 'scoring_ladder_ok' in (o ?? {});
+  return Boolean(extractionOf(p)) && canonicalFormat(String(o?.type)) === 'THREE_CLUE' && hasArr(p, 'clues') && 'scoring_ladder_ok' in (o ?? {});
 };
-export const isThreeClue = isStepped;
 export const isArrange = (p: unknown): p is ArrangePayload => {
   const o = obj(p);
   return Boolean(extractionOf(p)) && o?.type === 'ARRANGE_ORDER' && hasArr(p, 'items') && 'correct_order' in (o ?? {});
@@ -187,7 +185,7 @@ export function mcqInferredNote(p: Pick<McqPayload, 'options' | 'letters_inferre
 
 /** Does this payload have a structured (format-aware) view? */
 export function hasStructuredView(payload: unknown): boolean {
-  return isListIt(payload) || isImageReveal(payload) || isConnect(payload) || isStepped(payload)
+  return isListIt(payload) || isImageReveal(payload) || isConnect(payload) || isThreeClue(payload)
     || isArrange(payload) || isMcq(payload) || isLvc(payload);
 }
 
@@ -203,37 +201,41 @@ const STYLES: Record<string, FormatStyle> = {
   IMAGE_REVEAL: { label: 'Image Reveal', chip: 'bg-sky-100 border-sky-200 text-sky-700' },
   CONNECT: { label: 'Connect', chip: 'bg-blue-100 border-blue-200 text-blue-700' },
   CONNECT_4: { label: 'Connect', chip: 'bg-blue-100 border-blue-200 text-blue-700' },
-  STEPPED_CLUE: { label: '3 Clue', chip: 'bg-amber-100 border-amber-200 text-amber-700' },
   THREE_CLUE: { label: '3 Clue', chip: 'bg-amber-100 border-amber-200 text-amber-700' },
   ARRANGE_ORDER: { label: 'Arrange', chip: 'bg-purple-100 border-purple-200 text-purple-700' },
   MCQ: { label: 'MCQ', chip: 'bg-teal-100 border-teal-200 text-teal-700' },
   LVC: { label: 'Long Visual Connect', chip: 'bg-indigo-100 border-indigo-200 text-indigo-700' },
-  BUZZER: { label: 'Buzzer', chip: 'bg-rose-50 border-rose-200 text-rose-700' },
-  POTPOURRI: { label: 'Potpourri', chip: 'bg-orange-50 border-orange-200 text-orange-700' },
   VIDEO_CLUE: { label: 'Text + Video', chip: 'bg-purple-50 border-purple-200 text-purple-700' },
   AUDIO: { label: 'Text + Audio', chip: 'bg-emerald-50 border-emerald-200 text-emerald-700' },
   AUDIO_CLUE: { label: 'Text + Audio', chip: 'bg-emerald-50 border-emerald-200 text-emerald-700' },
   VISUAL_CLUE: { label: 'Text + Image', chip: 'bg-slate-100 border-slate-200 text-slate-700' },
 };
 
+/** Rows saved before the rename still carry the old name of the 3 Clue format. */
+export const canonicalFormat = (fmt: string): string => (fmt === 'STEPPED_CLUE' ? 'THREE_CLUE' : fmt);
+
 export function formatStyle(fmt: string | null | undefined): FormatStyle {
-  return (fmt && STYLES[fmt]) || { label: 'Direct QA', chip: 'bg-slate-100 border-slate-200 text-slate-700' };
+  return (fmt && STYLES[canonicalFormat(fmt)]) || { label: 'Direct QA', chip: 'bg-slate-100 border-slate-200 text-slate-700' };
 }
 
 export const FORMAT_FILTER_OPTIONS: { value: string; label: string }[] = [
   { value: 'LIST_IT', label: 'List It' },
   { value: 'IMAGE_REVEAL', label: 'Image Reveal' },
   { value: 'CONNECT', label: 'Connect' },
-  { value: 'STEPPED_CLUE', label: '3 Clue' },
+  { value: 'THREE_CLUE', label: '3 Clue' },
   { value: 'ARRANGE_ORDER', label: 'Arrange the Order' },
   { value: 'MCQ', label: 'Multiple Choice' },
   { value: 'LVC', label: 'Long Visual Connect' },
   { value: 'VISUAL_CLUE', label: 'Text + Image' },
   { value: 'VIDEO_CLUE', label: 'Text + Video' },
   { value: 'AUDIO', label: 'Text + Audio' },
-  { value: 'BUZZER', label: 'Buzzer' },
-  { value: 'POTPOURRI', label: 'Potpourri' },
   { value: 'STANDARD_QA', label: 'Direct Question & Answer' },
+];
+
+// Rounds are not formats: a buzzer or potpourri question can be a picture, a 3 Clue, multiple choice and so on.
+export const ROUND_OPTIONS: { value: string; label: string; chip: string }[] = [
+  { value: 'BUZZER', label: 'Buzzer', chip: 'bg-rose-50 border-rose-200 text-rose-700' },
+  { value: 'POTPOURRI', label: 'Potpourri', chip: 'bg-orange-50 border-orange-200 text-orange-700' },
 ];
 
 const PLAY_MODES: Record<string, string> = {

@@ -327,6 +327,7 @@ export interface QuestionSearchParams {
     format?: string;
     slot?: string;
     play_mode?: string;
+    round_type?: string;
     match?: 'exact' | 'smart';
     held?: 'exclude';
     sort_by?: string;
@@ -353,6 +354,7 @@ function buildQuestionSearchQuery(params: QuestionSearchParams): string {
   if (params.duplicate_status) searchParams.append('duplicate_status', params.duplicate_status);
   if (params.question_format || params.format) searchParams.append('question_format', (params.question_format || params.format)!);
   if (params.slot) searchParams.append('slot', params.slot);
+  if (params.round_type) searchParams.append('round_type', params.round_type);
   if (params.play_mode) searchParams.append('play_mode', params.play_mode);
   if (params.match === 'smart') searchParams.append('match', 'smart');
   if (params.held) searchParams.append('held', params.held);
@@ -963,10 +965,11 @@ export const api = {
     limit = 100,
     kind?: 'all' | 'format' | 'tag',
     questionFormat?: string,
+    roundType?: string,
   ): Promise<HistoricalQuestion[]> => {
     const kindQs = kind && kind !== 'all' ? `&kind=${encodeURIComponent(kind)}` : '';
     const fmtQs = questionFormat ? `&question_format=${encodeURIComponent(questionFormat)}` : '';
-    const res = await fetch(`${getApiBase()}/questions/needs-review?limit=${limit}&offset=${offset}${kindQs}${fmtQs}`, { cache: 'no-store', signal });
+    const res = await fetch(`${getApiBase()}/questions/needs-review?limit=${limit}&offset=${offset}${kindQs}${fmtQs}${roundType ? `&round_type=${encodeURIComponent(roundType)}` : ''}`, { cache: 'no-store', signal });
     return handleResponse<HistoricalQuestion[]>(res);
   },
 
@@ -980,9 +983,12 @@ export const api = {
   getReviewCounts: async (
     questionFormat?: string,
     signal?: AbortSignal,
+    roundType?: string,
   ): Promise<{ count: number; format_count: number; tag_count: number }> => {
-    const fmtQs = questionFormat ? `?question_format=${encodeURIComponent(questionFormat)}` : '';
-    const res = await fetch(`${getApiBase()}/questions/needs-review/count${fmtQs}`, { cache: 'no-store', signal });
+    const qs = new URLSearchParams();
+    if (questionFormat) qs.append('question_format', questionFormat);
+    if (roundType) qs.append('round_type', roundType);
+    const res = await fetch(`${getApiBase()}/questions/needs-review/count${qs.size ? `?${qs}` : ''}`, { cache: 'no-store', signal });
     return handleResponse<{ count: number; format_count: number; tag_count: number }>(res);
   },
 

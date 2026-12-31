@@ -164,9 +164,6 @@ class QuestionExtractor:
                 },
             }
 
-        if any(k in sub_low for k in ["closing bell", "buzzer", "buzz", "rapid fire"]):
-            return "BUZZER", {"type": "BUZZER"}
-
         if options:
             return "MCQ", {"type": "STANDARD_QA"}
         return "STANDARD_QA", {"type": "STANDARD_QA"}
@@ -691,12 +688,12 @@ class QuestionExtractor:
             # TOURNAMENT FORMAT PATTERNS (ZVQ Finals & Multi-Round Decks)
             # -------------------------------------------------------------
 
-            # 1. Stepped Clue (Portfolio Builder / 3 Clues decreasing points):
+            # 1. 3 Clue (Portfolio Builder / 3 Clues decreasing points):
             # Bumper (i) -> Clue 1 (i+1) -> Clue 2 (i+2) -> Clue 3 (i+3) -> Answer Trans (i+4) -> Reveal (i+5)
-            is_stepped_round = any(k in (current_subtopic or "").lower() for k in ["portfolio builder", "stepped clue", "3 clues", "three clues", "3 parts"])
-            is_stepped_round = any(k in (current_subtopic or "").lower() for k in ["portfolio builder", "stepped clue", "3 clues", "three clues", "3 parts"]) and (i + 3 < n and slides[i+1].get("slide_type") != "ANSWER_TRANSITION" and slides[i+2].get("slide_type") != "ANSWER_TRANSITION")
-            is_stepped_round = is_stepped_round and i + 3 < n and slides[i+1].get("slide_type") != "ANSWER_TRANSITION" and slides[i+2].get("slide_type") != "ANSWER_TRANSITION"
-            if is_stepped_round and i + 5 < n and (
+            is_three_clue_round = any(k in (current_subtopic or "").lower() for k in ["portfolio builder", "stepped clue", "3 clues", "three clues", "3 parts"])
+            is_three_clue_round = any(k in (current_subtopic or "").lower() for k in ["portfolio builder", "stepped clue", "3 clues", "three clues", "3 parts"]) and (i + 3 < n and slides[i+1].get("slide_type") != "ANSWER_TRANSITION" and slides[i+2].get("slide_type") != "ANSWER_TRANSITION")
+            is_three_clue_round = is_three_clue_round and i + 3 < n and slides[i+1].get("slide_type") != "ANSWER_TRANSITION" and slides[i+2].get("slide_type") != "ANSWER_TRANSITION"
+            if is_three_clue_round and i + 5 < n and (
                 slides[i+4].get("slide_type") == "ANSWER_TRANSITION" or
                 re.match(r"^\s*(answer|answers|ans)\s*$", (slides[i+4].get("extracted_text") or "").strip(), re.I)
             ):
@@ -722,7 +719,7 @@ class QuestionExtractor:
                     q_full = f"Clue 1 (+20/-15): {c1_txt}\n\nClue 2 (+15/-10): {c2_txt}\n\nClue 3 (+10/-5): {c3_txt}"
 
                     format_payload = {
-                        "type": "STEPPED_CLUE",
+                        "type": "THREE_CLUE",
                         "clues": [
                             {"step": 1, "points": "+20/-15", "text": c1_txt, "image": q_imgs[0] if len(q_imgs) > 0 else None},
                             {"step": 2, "points": "+15/-10", "text": c2_txt, "image": q_imgs[1] if len(q_imgs) > 1 else None},
@@ -740,7 +737,7 @@ class QuestionExtractor:
                         "explanation": explanation or ans_slide.get("extracted_text", ""),
                         "subtopic": current_subtopic or "Portfolio Builder",
                         "round_number": current_round_num or 3,
-                        "question_type": "STEPPED_CLUE",
+                        "question_type": "THREE_CLUE",
                         "format_payload": format_payload,
                         "source_year": doc_year or 2026,
                         "slide_number": c1_slide.get("slide_number"),
@@ -919,9 +916,8 @@ class QuestionExtractor:
                     q_media = list(prompt_slide.get("all_media_items") or []) + list(ans_slide.get("all_media_items") or [])
                     raw_media_refs = list(dict.fromkeys([m["rel_url"] for m in q_media if m.get("rel_url")]))
 
-                    is_buzzer_sub = any(k in (current_subtopic or "").lower() for k in ["closing bell", "buzzer", "buzz", "rapid fire"])
-                    q_type = "BUZZER" if is_buzzer_sub else ("MULTIPLE_CHOICE" if options else "SLIDE_QA")
-                    fmt_payload = {"type": "BUZZER"} if is_buzzer_sub else {"type": "QA"}
+                    q_type = "MULTIPLE_CHOICE" if options else "SLIDE_QA"
+                    fmt_payload = {"type": "QA"}
 
                     _record_question({
                         "slide_id": prompt_slide.get("id"),

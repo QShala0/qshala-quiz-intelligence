@@ -5,7 +5,7 @@ End-to-End QA Engineer Test Suite for Tournament Ingestion & Question Formats:
 1. Verifies all 7 ZVQ tournament presentations are ingested with COMPLETED status.
 2. Verifies question format detection:
    - ARRANGE_ORDER (Ticker Tangle): prompt as question_text, clean choices, ordered answer, 60s timer flag.
-   - STEPPED_CLUE (Portfolio Builder): 3 progressive clues (+20/-15, +15/-10, +10/-5).
+   - THREE_CLUE (Portfolio Builder): 3 progressive clues (+20/-15, +15/-10, +10/-5).
    - CONNECT_4 (Connect 4): multi-clue connect format.
    - BUZZER (Closing Bell / Fin Quiz Buzzer).
 3. Verifies taxonomy & curation hygiene:
@@ -92,16 +92,16 @@ def test_qa_arrange_order_ticker_tangle(db_session):
         assert payload.get("timer_seconds") == 60, f"Question {q.id} expected timer_seconds == 60, got {payload.get('timer_seconds')}"
 
 
-def test_qa_stepped_clue_portfolio_builder(db_session):
+def test_qa_three_clue_portfolio_builder(db_session):
     """
-    Verify STEPPED_CLUE questions:
+    Verify THREE_CLUE questions:
     - In Round 3 (Portfolio Builder)
     - format_payload clues list contains 3 progressive clues (+20/-15, +15/-10, +10/-5)
     """
-    stepped_qs = db_session.query(Question).filter(Question.question_type == "STEPPED_CLUE").all()
-    assert len(stepped_qs) >= 12, f"Expected at least 12 STEPPED_CLUE questions, got {len(stepped_qs)}"
+    three_clue_qs = db_session.query(Question).filter(Question.question_type == "THREE_CLUE").all()
+    assert len(three_clue_qs) >= 12, f"Expected at least 12 THREE_CLUE questions, got {len(three_clue_qs)}"
 
-    for q in stepped_qs:
+    for q in three_clue_qs:
         assert q.round_number == 3, f"Portfolio Builder questions must be in Round 3, got Round {q.round_number}"
         payload = q.format_payload or {}
         clues = payload.get("clues", [])
@@ -121,10 +121,10 @@ def test_qa_connect_4_format(db_session):
 
 def test_qa_buzzer_format(db_session):
     """Verify BUZZER questions are properly assigned."""
-    buzzer_qs = db_session.query(Question).filter(Question.question_type == "BUZZER").all()
+    buzzer_qs = db_session.query(Question).filter(Question.round_type == "BUZZER").all()
     assert len(buzzer_qs) >= 18, f"Expected at least 18 BUZZER questions, got {len(buzzer_qs)}"
     for q in buzzer_qs:
-        assert q.question_type == "BUZZER"
+        assert q.question_format != "BUZZER"
         assert q.round_number == 5
 
 

@@ -1,7 +1,7 @@
 """Comprehensive Overhaul Script for QShala Tournament Decks, Taxonomy, and Formats.
 
 1. Ingests / updates all 7 ZVQ tournament presentations in quiz/
-2. Extracts complete questions with formats: CONNECT_4, ARRANGE_ORDER, STEPPED_CLUE, BUZZER, QA
+2. Extracts complete questions with formats: CONNECT_4, ARRANGE_ORDER, THREE_CLUE, BUZZER, QA
 3. Applies canonical pedagogical taxonomy (L1 Theme, L2 Subtopic, Keywords + Format tags)
 4. Eliminates 'Uncategorised' and raw round strings from questions.topic and questions.subtopic
 5. Populates question_topic_paths and qshala_question_metadata
@@ -133,7 +133,7 @@ def classify_taxonomy(q_text: str, ans_text: str, round_name: str, fmt: str) -> 
     # Add question format tag
     fmt_display = {
         "CONNECT_4": "Connect 4",
-        "STEPPED_CLUE": "3 Clue",
+        "THREE_CLUE": "3 Clue",
         "ARRANGE_ORDER": "Arrange the Order (Ticker Tangle)",
         "BUZZER": "Buzzer (Closing Bell)",
         "QA": "Direct QA",

@@ -319,7 +319,7 @@ class Index:
                     return False
             if filters.get("play_mode"):
                 target_mode = str(filters.get("play_mode")).upper().strip()
-                if target_mode and str(item.get("play_mode") or "").upper().strip() != target_mode:
+                if target_mode and target_mode not in (str(item.get("play_mode") or "").upper().strip(), str(item.get("round_type") or "").upper()):
                     return False
             if filters.get("star_marked") and not item.get("star_marked"):
                 return False
@@ -397,7 +397,7 @@ _FORMAT_PATTERNS = {
     "CONNECT_4": re.compile(
         r"\b(connect\s*[-–]?\s*(4|four)|common\s+link|connect\s+round)\b", re.I
     ),
-    "STEPPED_CLUE": re.compile(
+    "THREE_CLUE": re.compile(
         r"\b(stepped\s+clue|decreasing\s+value|portfolio\s+builder|3[- ]clue|three[- ]clue)\b", re.I
     ),
     "ARRANGE_ORDER": re.compile(

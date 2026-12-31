@@ -1,10 +1,10 @@
 import { HistoricalQuestion } from '../../lib/types';
-import { isArrange, isConnect, isImageReveal, isListIt, isLvc, isMcq, isStepped } from '../../lib/formatPayloads';
+import { isArrange, isConnect, isImageReveal, isListIt, isLvc, isMcq, isThreeClue } from '../../lib/formatPayloads';
 import { isPlaceholderIcon } from '../../lib/placeholderIcons';
 import ListItView from './ListItView';
 import ImageRevealView from './ImageRevealView';
 import ConnectGrid from './ConnectGrid';
-import SteppedClueView from './SteppedClueView';
+import ThreeClueView from './ThreeClueView';
 import ArrangeView from './ArrangeView';
 import McqView from './McqView';
 import LvcView from './LvcView';
@@ -39,7 +39,7 @@ export default function StructuredFormatBody({ q, getImageSrc, handleImgError, s
     const hasVideo = (q.question_videos || []).length > 0;
     return <ConnectGrid payload={p} hasVideo={hasVideo} getImageSrc={getImageSrc} handleImgError={handleImgError} setPreviewImage={setPreviewImage} />;
   }
-  if (isStepped(p)) return <SteppedClueView payload={p} getImageSrc={getImageSrc} handleImgError={handleImgError} setPreviewImage={setPreviewImage} />;
+  if (isThreeClue(p)) return <ThreeClueView payload={p} getImageSrc={getImageSrc} handleImgError={handleImgError} setPreviewImage={setPreviewImage} />;
   if (isArrange(p)) {
     const rawImgs = [...(q.question_images || []), ...(q.answer_images || []), ...(q.image_refs || [])];
     const availableImages = Array.from(new Set(rawImgs.filter((u) => Boolean(u) && !isPlaceholderIcon(u))));

@@ -1795,7 +1795,7 @@ class QuizExporter:
         # -------------------------------------------------------------
         from backend.app.services.export import format_slides
         for idx, q in enumerate(approved_questions, start=1):
-            # Format-aware questions (List It, Image Reveal, Connect, Stepped Clue, Arrange, MCQ) get a static expansion
+            # Format-aware questions (List It, Image Reveal, Connect, 3 Clue, Arrange, MCQ) get a static expansion
             # of their own; anything else, or a payload that cannot be expanded, takes the template path below.
             fp_q = _get_val(q, "format_payload")
             if format_slides.export_format_of(fp_q):

@@ -357,7 +357,7 @@ def repair_broken_deck_extractions(
 ) -> Dict[str, Any]:
     """Re-classify and re-extract any document whose persisted questions contain broken
     artifacts ('?????!', 'Answer!', 'data:image/...', bumpers like 'Ready for Q1.',
-    answer slides leaked as questions, merged STEPPED_CLUE in Image Reveal rounds,
+    answer slides leaked as questions, merged THREE_CLUE in Image Reveal rounds,
     mislabeled List-It as CONNECT_4, multi-slide Connect blobs >=10 images, or missing List-It/Connect).
     """
     summary = {
@@ -428,7 +428,7 @@ def repair_broken_deck_extractions(
             st["list_it"] += 1
         elif fmt_u in ("CONNECT_4", "CONNECT"):
             st["connect"] += 1
-        elif fmt_u == "STEPPED_CLUE":
+        elif fmt_u == "THREE_CLUE":
             st["stepped"] += 1
 
         if is_broken_answer_artifact(ans) or is_bumper_question_artifact(q_text):
@@ -442,7 +442,7 @@ def repair_broken_deck_extractions(
         ):
             broken_doc_ids.add(doc_id)
             continue
-        if fmt_u == "STEPPED_CLUE" and "image reveal" in sub_low:
+        if fmt_u == "THREE_CLUE" and "image reveal" in sub_low:
             broken_doc_ids.add(doc_id)
 
     all_doc_ids = list(doc_stats.keys())
@@ -634,7 +634,7 @@ def repair_broken_deck_extractions(
 
                 structured_fmt_data = (
                     item.get("format_payload")
-                    if q_fmt in ("CONNECT_4", "CONNECT", "STEPPED_CLUE", "ARRANGE_ORDER", "LIST_IT", "IMAGE_REVEAL")
+                    if q_fmt in ("CONNECT_4", "CONNECT", "THREE_CLUE", "ARRANGE_ORDER", "LIST_IT", "IMAGE_REVEAL")
                     else None
                 )
 
@@ -653,6 +653,7 @@ def repair_broken_deck_extractions(
                     target.question_format = q_fmt
                     target.format_payload = item.get("format_payload")
                     target.format_data = structured_fmt_data
+                    target.round_type = item.get("round_type") or getattr(target, "round_type", None)
                     target.play_mode = item.get("play_mode") or getattr(target, "play_mode", None)
                     target.slot = item.get("slot") or getattr(target, "slot", None) or "LIVE"
                     target.topic_label = item.get("topic_label") or getattr(target, "topic_label", None)
@@ -773,6 +774,7 @@ def repair_broken_deck_extractions(
                         format_payload=item.get("format_payload"),
                         format_data=structured_fmt_data,
                         play_mode=item.get("play_mode"),
+                        round_type=item.get("round_type"),
                         slot=item.get("slot") or "LIVE",
                         topic_label=item.get("topic_label"),
                         format_needs_review=False,

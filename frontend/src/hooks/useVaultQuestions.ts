@@ -85,6 +85,7 @@ export function useVaultQuestions(
   const [tagFilter, setTagFilter] = useState('');
   const [difficulty, setDifficulty] = useState('');
   const [formatFilter, setFormatFilter] = useState('');
+  const [roundFilter, setRoundFilter] = useState('');
   const [slotFilter, setSlotFilter] = useState('');
   const [selectedDeckIds, setSelectedDeckIds] = useState<string[]>(() => (initialDeckId ? [initialDeckId] : []));
   const [gradeMin, setGradeMin] = useState<number | ''>('');
@@ -193,6 +194,7 @@ export function useVaultQuestions(
     tag: tagFilter.trim() || undefined,
     difficulty: difficulty || undefined,
     question_format: formatFilter || undefined,
+    round_type: roundFilter || undefined,
     slot: slotFilter || undefined,
     document_ids: selectedDeckIds.length > 0 ? selectedDeckIds : undefined,
     grade_min: gradeMin !== '' ? Number(gradeMin) : undefined,
@@ -218,7 +220,7 @@ export function useVaultQuestions(
     try {
       // `total` already holds the review total for the active bucket and format filter (set by fetchQuestions).
       const { items, total: matches } = activeTab === 'review'
-        ? { items: await api.getReviewCandidates(controller.signal, questions.length, PAGE_SIZE, reviewKind, formatFilter || undefined), total }
+        ? { items: await api.getReviewCandidates(controller.signal, questions.length, PAGE_SIZE, reviewKind, formatFilter || undefined, roundFilter || undefined), total }
         : await api.searchQuestionsPage(searchParams(questions.length, controller.signal));
       if (inFlightRequest.current !== controller) return;
       const seen = new Set(questions.map((q) => q.id));
@@ -263,10 +265,11 @@ export function useVaultQuestions(
     try {
       if (activeTab === 'review') {
         const fmt = formatFilter || undefined;
+        const rnd = roundFilter || undefined;
         const [data, counts, filtered] = await Promise.all([
-          api.getReviewCandidates(controller.signal, 0, PAGE_SIZE, reviewKind, fmt),
+          api.getReviewCandidates(controller.signal, 0, PAGE_SIZE, reviewKind, fmt, rnd),
           api.getReviewCounts(undefined, controller.signal),
-          fmt ? api.getReviewCounts(fmt, controller.signal) : Promise.resolve(null),
+          fmt || rnd ? api.getReviewCounts(fmt, controller.signal, rnd) : Promise.resolve(null),
         ]);
         if (inFlightRequest.current !== controller) return;
         setQuestions(data);
@@ -319,7 +322,7 @@ export function useVaultQuestions(
     // state on an unmounted component.
     return () => inFlightRequest.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, reviewKind, topic, subtopic, tagFilter, difficulty, formatFilter, slotFilter, selectedDeckIds, gradeMin, sortBy, sortOrder, matchMode]);
+  }, [activeTab, reviewKind, topic, subtopic, tagFilter, difficulty, formatFilter, roundFilter, slotFilter, selectedDeckIds, gradeMin, sortBy, sortOrder, matchMode]);
 
   useEffect(() => {
     if (prevQueryRef.current !== '' && query === '') {
@@ -434,6 +437,7 @@ export function useVaultQuestions(
     tagFilter, setTagFilter,
     difficulty, setDifficulty,
     formatFilter, setFormatFilter,
+    roundFilter, setRoundFilter,
     slotFilter, setSlotFilter,
     selectedDeckIds, setSelectedDeckIds,
     gradeMin, setGradeMin,

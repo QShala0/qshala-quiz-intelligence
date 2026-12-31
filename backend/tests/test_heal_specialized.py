@@ -1,4 +1,4 @@
-"""Tests for heal_specialized.py ensuring Connect 4 and Stepped Clue questions
+"""Tests for heal_specialized.py ensuring Connect 4 and 3 Clue questions
 are normalized into clean, canonical data structures with zero off-by-one shifts.
 """
 import pytest
@@ -9,18 +9,18 @@ from backend.app.database import Base
 from backend.app.models.document import Document
 from backend.app.models.question import Question
 from backend.app.services.ingestion.heal_specialized import (
-    parse_stepped_clues,
+    parse_three_clues,
     heal_specialized_questions,
 )
 
 
-def test_parse_stepped_clues_standard():
+def test_parse_three_clues_standard():
     text = (
         "Clue 1: +20/-15 Founded in 1992, it introduced screen-based electronic trading to India.\n"
         "Clue 2: +15/-10 Its benchmark index was launched in 1996 and tracks 50 blue-chip stocks.\n"
         "Clue 3: +10/-5 It operates the NIFTY 50 index and is located in BKC, Mumbai."
     )
-    c1, c2, c3 = parse_stepped_clues(text)
+    c1, c2, c3 = parse_three_clues(text)
     assert c1 is not None and c2 is not None and c3 is not None
     assert "Founded in 1992" in c1
     assert "benchmark index was launched in 1996" in c2
@@ -30,22 +30,22 @@ def test_parse_stepped_clues_standard():
     assert "+10/-5" not in c3
 
 
-def test_parse_stepped_clues_with_ocr_noise():
+def test_parse_three_clues_with_ocr_noise():
     text = (
         "(+20/-15): 3. Clue 1: +20/-15 Founded by Jon and Mark in 2011 to split bills with friends.\n"
         "(+15/-10): 2. Clue 2: +15/-10 Used globally by roommates to track shared expenses.\n"
         "(+10/-5): 1. Clue 3: +10/-5 Famous for its 'Simplify Debts' feature."
     )
-    c1, c2, c3 = parse_stepped_clues(text)
+    c1, c2, c3 = parse_three_clues(text)
     assert c1 is not None
     assert c1 == "Founded by Jon and Mark in 2011 to split bills with friends."
     assert c2 == "Used globally by roommates to track shared expenses."
     assert c3 == "Famous for its 'Simplify Debts' feature."
 
 
-def test_parse_stepped_clues_incomplete():
+def test_parse_three_clues_incomplete():
     text = "Only one clue here without other markers."
-    c1, c2, c3 = parse_stepped_clues(text)
+    c1, c2, c3 = parse_three_clues(text)
     assert c1 is None
     assert c2 is None
     assert c3 is None
@@ -72,7 +72,7 @@ def in_memory_db():
     session.close()
 
 
-def test_heal_specialized_stepped_clue(in_memory_db):
+def test_heal_specialized_three_clue(in_memory_db):
     q = Question(
         id="test-stepped-1",
         document_id="test-doc-1",
@@ -83,20 +83,20 @@ def test_heal_specialized_stepped_clue(in_memory_db):
             "Clue 3: (+10/-5) Third hint."
         ),
         answer="National Stock Exchange",
-        question_format="STEPPED_CLUE",
-        question_type="STEPPED_CLUE",
+        question_format="THREE_CLUE",
+        question_type="THREE_CLUE",
         question_images=["http://img1.png", "http://img2.png", "http://img3.png"],
     )
     in_memory_db.add(q)
     in_memory_db.commit()
 
     stats = heal_specialized_questions(in_memory_db)
-    assert stats["stepped_healed"] == 1
+    assert stats["three_clue_healed"] == 1
 
     healed_q = in_memory_db.query(Question).filter(Question.id == "test-stepped-1").first()
-    assert healed_q.question_format == "STEPPED_CLUE"
+    assert healed_q.question_format == "THREE_CLUE"
     payload = healed_q.format_payload
-    assert payload["type"] == "STEPPED_CLUE"
+    assert payload["type"] == "THREE_CLUE"
     assert len(payload["clues"]) == 3
 
     # Canonical clue shape read by the presenter, quiz UI and PPT export: {step, text, correct, wrong, images}
@@ -124,11 +124,11 @@ def test_heal_specialized_stepped_clue(in_memory_db):
     assert payload["scoring_ladder_ok"] is True
     assert isinstance(payload["extraction"], dict)
     from backend.app.services.export import format_slides
-    assert format_slides.export_format_of(payload) == "STEPPED_CLUE"
+    assert format_slides.export_format_of(payload) == "THREE_CLUE"
 
     # Verify clean question_text in markdown
     assert "Portfolio Builder" in healed_q.question_text
-    assert "Stepped Clues" in healed_q.question_text
+    assert "3 Clue" in healed_q.question_text
     assert "Clue 1 (+20 / -15):" in healed_q.question_text
     assert "First hint." in healed_q.question_text
 

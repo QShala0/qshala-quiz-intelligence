@@ -79,7 +79,7 @@ export default function QuestionFormatDisplay({
     );
   }
 
-  if (fmt === 'STEPPED_CLUE' || fmt === 'THREE_CLUE') {
+  if (fmt === 'THREE_CLUE' || fmt === 'STEPPED_CLUE') {
     const clues = payload?.clues;
     return (
       <div className="space-y-1.5 mt-1">

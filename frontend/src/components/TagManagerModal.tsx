@@ -8,6 +8,7 @@ import {
   HistoricalQuestion, QuestionDetail, TaxonomyV6, TopicPath, RepeatEntry, EditHistoryItem,
 } from '../lib/types';
 import { api, resolveMediaUrl } from '../lib/api';
+import { ROUND_OPTIONS } from '../lib/formatPayloads';
 
 const getImageSrc = (u: string) => (u ? resolveMediaUrl(u) : '');
 
@@ -38,15 +39,12 @@ const FORMAT_LABELS: Record<string, string> = {
   QA: 'Question and Answer (Direct)',
   CONNECT: 'Connect',
   CONNECT_4: 'Connect',
-  STEPPED_CLUE: '3 Clue',
   THREE_CLUE: '3 Clue',
   ARRANGE_ORDER: 'Arrange the Order (Ticker Tangle)',
-  BUZZER: 'Buzzer (Closing Bell / Rapid Fire)',
   VISUAL_CLUE: 'Text + Image',
   AUDIO: 'Text + Audio',
   AUDIO_CLUE: 'Text + Audio',
   VIDEO_CLUE: 'Text + Video',
-  POTPOURRI: 'Potpourri',
   IMAGE_REVEAL: 'Image Reveal',
   LIST_IT: 'List It',
   MCQ: 'MCQ',
@@ -56,13 +54,11 @@ const FORMAT_LABELS: Record<string, string> = {
 const CANONICAL_FORMAT_OPTIONS = [
   'STANDARD_QA',
   'CONNECT',
-  'STEPPED_CLUE',
+  'THREE_CLUE',
   'ARRANGE_ORDER',
-  'BUZZER',
   'VISUAL_CLUE',
   'AUDIO',
   'VIDEO_CLUE',
-  'POTPOURRI',
   'IMAGE_REVEAL',
   'LIST_IT',
   'MCQ',
@@ -292,7 +288,7 @@ export default function TagManagerModal({ isOpen, onClose, question, onSaved, on
     { meta: 'is_varsity', deck: 'is_varsity' },
   ];
   const QUESTION_FIELDS = [
-    'question_number', 'round_number', 'question_in_round', 'question_format', 'star_marked', 'answer_type',
+    'question_number', 'round_number', 'question_in_round', 'question_format', 'round_type', 'star_marked', 'answer_type',
     'secondary_audience', 'relevant_year', 'geo_region', 'india_international',
   ];
   const INT_KEYS = new Set(['deck_year', 'question_number', 'round_number', 'question_in_round', 'relevant_year']);
@@ -654,17 +650,17 @@ export default function TagManagerModal({ isOpen, onClose, question, onSaved, on
                 <div className="space-y-5">
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <Field label="Question number"><input type="number" className={inputCls} value={meta.question_number ?? ''} onChange={(e) => setMetaField('question_number', e.target.value)} /></Field>
-                    <Field label="Round"><input type="number" className={inputCls} value={meta.round_number ?? ''} onChange={(e) => setMetaField('round_number', e.target.value)} /></Field>
+                    <Field label="Round number"><input type="number" className={inputCls} value={meta.round_number ?? ''} onChange={(e) => setMetaField('round_number', e.target.value)} /></Field>
                     <Field label="Number in the round"><input type="number" className={inputCls} value={meta.question_in_round ?? ''} onChange={(e) => setMetaField('question_in_round', e.target.value)} /></Field>
                     <Field label="Question format">
                       <select
                         className={inputCls}
                         value={
-                          meta.question_format === 'CONNECT'
-                            ? 'CONNECT_4'
-                            : meta.question_format === 'THREE_CLUE'
-                            ? 'STEPPED_CLUE'
-                            : meta.question_format ?? 'QA'
+                          meta.question_format === 'CONNECT_4' ? 'CONNECT'
+                            : meta.question_format === 'STEPPED_CLUE' ? 'THREE_CLUE'
+                            : meta.question_format === 'AUDIO_CLUE' ? 'AUDIO'
+                            : !meta.question_format || meta.question_format === 'QA' ? 'STANDARD_QA'
+                            : meta.question_format
                         }
                         onChange={(e) => setMetaField('question_format', e.target.value)}
                       >
@@ -673,6 +669,12 @@ export default function TagManagerModal({ isOpen, onClose, question, onSaved, on
                             {FORMAT_LABELS[f] || f}
                           </option>
                         ))}
+                      </select>
+                    </Field>
+                    <Field label="Round">
+                      <select className={inputCls} value={meta.round_type ?? ''} onChange={(e) => setMetaField('round_type', e.target.value)}>
+                        <option value="">Not a buzzer or potpourri question</option>
+                        {ROUND_OPTIONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
                       </select>
                     </Field>
                     <Field label="Answer type">
@@ -768,7 +770,7 @@ export default function TagManagerModal({ isOpen, onClose, question, onSaved, on
                           <div className="space-y-2.5">
                             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
                               <div className="sm:col-span-4"><Field label="Quiz"><input className={inputCls} value={repeatDraft.quiz_name ?? ''} onChange={(e) => setRepeatDraft({ ...repeatDraft, quiz_name: e.target.value })} /></Field></div>
-                              <Field label="Round"><input type="number" className={inputCls} value={repeatDraft.round_number ?? ''} onChange={(e) => setRepeatDraft({ ...repeatDraft, round_number: e.target.value })} /></Field>
+                              <Field label="Round number"><input type="number" className={inputCls} value={repeatDraft.round_number ?? ''} onChange={(e) => setRepeatDraft({ ...repeatDraft, round_number: e.target.value })} /></Field>
                               <Field label="Q in round"><input type="number" className={inputCls} value={repeatDraft.question_in_round ?? ''} onChange={(e) => setRepeatDraft({ ...repeatDraft, question_in_round: e.target.value })} /></Field>
                               <Field label="Q number"><input type="number" className={inputCls} value={repeatDraft.question_number ?? ''} onChange={(e) => setRepeatDraft({ ...repeatDraft, question_number: e.target.value })} /></Field>
                             </div>
@@ -879,6 +881,7 @@ function mergeIntoQuestion(q: HistoricalQuestion, d: QuestionDetail): Historical
     question_number: d.meta.question_number ?? null,
     question_label: d.meta.question_label || null,
     question_format: d.meta.question_format || q.question_format,
+    round_type: d.meta.round_type ?? null,
     star_marked: d.meta.star_marked,
   };
 }

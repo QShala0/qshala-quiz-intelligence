@@ -195,7 +195,7 @@
    {
     "q": 3,
     "a": 7,
-    "format": "STEPPED_CLUE",
+    "format": "THREE_CLUE",
     "ladder": [
      [
       20,
@@ -216,14 +216,14 @@
    {
     "q": 13,
     "a": 17,
-    "format": "STEPPED_CLUE",
+    "format": "THREE_CLUE",
     "scoring_ladder_ok": false,
     "answer": "Cashew"
    },
    {
     "q": 313,
     "a": 317,
-    "format": "STEPPED_CLUE",
+    "format": "THREE_CLUE",
     "slot": "RESERVE",
     "points_missing": true,
     "answer": "Punjab National Bank (PNB)"

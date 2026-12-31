@@ -47,13 +47,13 @@ def test_canonical_gate_reconciles_format_and_payload_type():
     assert q_ans_only["format_payload"]["type"] == "STANDARD_QA"
 
     q_step = _row(
-        question_format="STEPPED_CLUE",
+        question_format="THREE_CLUE",
         question_text="Clue 3 only",
         format_payload={"type": "VISUAL_CLUE"},
     )
     canonicalize_question_record(q_step, topic="Business", has_embedding=True)
-    assert q_step["question_format"] == "STEPPED_CLUE"
-    assert q_step["format_payload"]["type"] == "STEPPED_CLUE"
+    assert q_step["question_format"] == "THREE_CLUE"
+    assert q_step["format_payload"]["type"] == "THREE_CLUE"
     assert "PAYLOAD_NO_EXTRACTION" in q_step["_ingest"]["anomalies"]
 
 
@@ -125,9 +125,9 @@ def test_new_non_visual_high_anomalies():
         format_payload={"type": "STANDARD_QA", "extraction": {"needs_review": True, "reasons": ["low confidence"]}},
     ))["EXTRACTION_NEEDS_REVIEW"] == HIGH
     assert anomaly_codes(_row(
-        question_format="STEPPED_CLUE",
-        format_payload={"type": "STEPPED_CLUE", "clues": [{"step": 1, "text": "Only one clue"}], "extraction": {"confidence": 0.9}},
-    ))["STEPPED_INCOMPLETE_CLUES"] == HIGH
+        question_format="THREE_CLUE",
+        format_payload={"type": "THREE_CLUE", "clues": [{"step": 1, "text": "Only one clue"}], "extraction": {"confidence": 0.9}},
+    ))["THREE_CLUE_INCOMPLETE"] == HIGH
     assert anomaly_codes(_row(
         question_format="MCQ",
         question_text="Which cap stock?",

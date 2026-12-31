@@ -137,6 +137,8 @@ export interface HistoricalQuestion {
   format_payload?: any;
   // format-aware ingestion: how the question is played, whether it is part of the live quiz, the deck's own topic label
   play_mode?: string | null;
+  /** BUZZER | POTPOURRI: the round the question is from. Never a format. */
+  round_type?: string | null;
   slot?: 'LIVE' | 'RESERVE' | 'EXAMPLE' | string;
   topic_label?: string | null;
   format_needs_review?: boolean;
@@ -180,6 +182,7 @@ export interface QuestionMeta {
   question_in_round?: number | null;
   question_label?: string;
   question_format?: string | null;
+  round_type?: string | null;
   star_marked: boolean;
   answer_type?: string | null;
   media_type?: string | null;

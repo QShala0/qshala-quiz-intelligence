@@ -30,6 +30,7 @@ from backend.app.models.question_meta import (
 )
 from backend.app.services import backfill_v6, question_meta_service as svc
 from backend.app.services.ingestion.deck_metadata import QUESTION_FORMATS
+from backend.app.services.ingestion.round_types import ROUND_LABELS, ROUND_TYPES
 from backend.app.services.tagging import topic_paths
 
 router = APIRouter(tags=["Question Tags (v6)"])
@@ -108,7 +109,7 @@ def build_detail(db: Session, q: Question) -> Dict[str, Any]:
         "question_images": q.question_images or [],
         "answer_images": q.answer_images or [],
         "visual_clues": q.visual_clues,
-        "meta": svc.meta_to_dict(meta),
+        "meta": {**svc.meta_to_dict(meta), "round_type": q.round_type},
         "deck": svc.deck_to_dict(deck, doc),
         "topic_paths": paths,
         "hashtags": split_tags(q, paths),
@@ -298,18 +299,18 @@ def get_taxonomy(db: Session = Depends(get_db)):
         "formats": [
             "STANDARD_QA",
             "CONNECT",
-            "STEPPED_CLUE",
+            "THREE_CLUE",
             "ARRANGE_ORDER",
-            "BUZZER",
             "VISUAL_CLUE",
             "AUDIO",
             "VIDEO_CLUE",
-            "POTPOURRI",
             "IMAGE_REVEAL",
             "LIST_IT",
             "MCQ",
         ],
         "format_labels": getattr(svc, "FORMAT_LABELS", {}),
+        "round_types": list(ROUND_TYPES),
+        "round_labels": ROUND_LABELS,
         "answer_types": svc.ANSWER_TYPES,
         "geographies": svc.GEOGRAPHIES,
         "audiences": PRIMARY_AUDIENCES,

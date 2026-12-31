@@ -13,7 +13,7 @@ def main():
         stats = heal_specialized_questions(db)
         print("Heal completed successfully!")
         print(f"Results:")
-        print(f"  - Stepped Clue questions healed: {stats['stepped_healed']}")
+        print(f"  - 3 Clue questions healed: {stats['three_clue_healed']}")
         print(f"  - Connect 4 questions healed: {stats['connect4_healed']}")
         print(f"  - Reclassified to Arrange Order: {stats['reclassified_arrange']}")
         print(f"  - Reclassified to Visual Clue: {stats['reclassified_visual']}")

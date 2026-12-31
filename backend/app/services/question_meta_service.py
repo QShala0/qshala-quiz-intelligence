@@ -22,6 +22,7 @@ from backend.app.models.qshala_tag import QshalaQuestionMetadata
 from backend.app.models.question import Question
 from backend.app.models.question_meta import DeckMetadata, QuestionEditHistory, QuestionRepeat
 from backend.app.services.ingestion.deck_metadata import DeckInfo, parse_deck_filename, question_label
+from backend.app.services.ingestion.round_types import normalize_round_type
 
 # deck_metadata column -> qshala_question_metadata column
 DECK_TO_QUESTION_FIELD: Dict[str, str] = {
@@ -38,7 +39,7 @@ DECK_EDITABLE = set(DECK_TO_QUESTION_FIELD)
 
 # Fields a person may edit on a single question (everything except the repeated list and history).
 QUESTION_EDITABLE = {
-    "question_number", "round_number", "question_in_round", "question_format", "star_marked", "answer_type",
+    "question_number", "round_number", "question_in_round", "question_format", "round_type", "star_marked", "answer_type",
     "quiz_name", "college_institution", "city_name", "round_stage", "deck_year", "language",
     "primary_audience", "secondary_audience", "is_varsity", "relevant_year", "geo_region",
     "india_international", "source_presentation",
@@ -49,13 +50,11 @@ BOOL_FIELDS = {"star_marked", "is_varsity"}
 QUESTION_FORMATS = [
     "STANDARD_QA",
     "CONNECT",
-    "STEPPED_CLUE",
+    "THREE_CLUE",
     "ARRANGE_ORDER",
-    "BUZZER",
     "VISUAL_CLUE",
     "AUDIO",
     "VIDEO_CLUE",
-    "POTPOURRI",
     "IMAGE_REVEAL",
     "LIST_IT",
     "MCQ",
@@ -63,21 +62,18 @@ QUESTION_FORMATS = [
     "QA",
     "CONNECT_4",
     "AUDIO_CLUE",
-    "THREE_CLUE",
+    "STEPPED_CLUE",
 ]
 
 FORMAT_LABELS: Dict[str, str] = {
     "QA": "Question and Answer (Direct)",
     "CONNECT_4": "Connect 4",
     "CONNECT": "Connect 4",
-    "STEPPED_CLUE": "3 Clue",
     "THREE_CLUE": "3 Clue",
     "ARRANGE_ORDER": "Arrange the Order (Ticker Tangle)",
-    "BUZZER": "Buzzer (Closing Bell / Rapid Fire)",
     "VISUAL_CLUE": "Text + Image",
     "AUDIO_CLUE": "Text + Audio",
     "VIDEO_CLUE": "Text + Video",
-    "POTPOURRI": "Potpourri",
     "IMAGE_REVEAL": "Image Reveal",
     "LIST_IT": "List It",
 }
@@ -380,6 +376,15 @@ def update_question_metadata(db: Session, question_id: str, changes: Dict[str, A
     for field, raw in (changes or {}).items():
         if field not in QUESTION_EDITABLE:
             continue
+        if field == "round_type":                       # stored on the question itself, not on the metadata row
+            val = normalize_round_type(raw)
+            if raw not in (None, "") and val is None:
+                raise ValueError(f"Unknown round: {raw}")
+            if q.round_type != val:
+                log_edit(db, question_id, field, q.round_type, val, kind="EDIT", actor=actor)
+                q.round_type = val
+                manual.add(field)
+            continue
         val = _coerce(field, raw)
         if field == "question_format" and val is not None:
             val = str(val).upper().replace(" ", "_")
@@ -409,9 +414,8 @@ def update_question_metadata(db: Session, question_id: str, changes: Dict[str, A
                 q.question_type = canonical_fmt
                 short_tag = (
                     "Connect" if canonical_fmt == "CONNECT"
-                    else "3 Clue" if canonical_fmt == "STEPPED_CLUE"
+                    else "3 Clue" if canonical_fmt == "THREE_CLUE"
                     else "Arrange Order" if canonical_fmt == "ARRANGE_ORDER"
-                    else "Buzzer" if canonical_fmt == "BUZZER"
                     else "Direct QA" if canonical_fmt == "STANDARD_QA"
                     else FORMAT_LABELS.get(canonical_fmt, canonical_fmt)
                 )
@@ -431,10 +435,10 @@ def update_question_metadata(db: Session, question_id: str, changes: Dict[str, A
                         "clues": q.question_images or [],
                         "connection_reveal": q.answer
                     }
-                elif canonical_fmt == "STEPPED_CLUE" and not q.format_data and not q.format_payload:
+                elif canonical_fmt == "THREE_CLUE" and not q.format_data and not q.format_payload:
                     q.format_data = {
-                        "type": "STEPPED_CLUE",
-                        "badge": "Portfolio Builder • Stepped Clues",
+                        "type": "THREE_CLUE",
+                        "badge": "Portfolio Builder • 3 Clue",
                         "clues": [{"step": 1, "points": "+20/-15", "text": q.question_text, "image": None}],
                         "answer": q.answer
                     }
@@ -446,12 +450,6 @@ def update_question_metadata(db: Session, question_id: str, changes: Dict[str, A
                         "raw_answer": q.answer,
                         "has_timer": True,
                         "timer_seconds": 60
-                    }
-                elif canonical_fmt == "BUZZER" and not q.format_data and not q.format_payload:
-                    q.format_data = {
-                        "type": "BUZZER",
-                        "badge": "Closing Bell • Buzzer Round",
-                        "scoring": {"correct": "+20", "wrong": "-10"}
                     }
             manual.add(field)
     meta.manual_fields = sorted(manual)

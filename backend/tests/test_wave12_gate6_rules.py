@@ -11,28 +11,28 @@ def _codes(row):
 
 
 def _stepped(n):
-    return {"question_format": "STEPPED_CLUE", "question_text": "Identify the person from the clues given",
+    return {"question_format": "THREE_CLUE", "question_text": "Identify the person from the clues given",
             "answer": "Somebody Famous",
-            "format_payload": {"type": "STEPPED_CLUE", "extraction": EX, "scoring_ladder_ok": True, "answer": "x",
+            "format_payload": {"type": "THREE_CLUE", "extraction": EX, "scoring_ladder_ok": True, "answer": "x",
                                "clues": [{"step": i + 1, "text": f"clue {i + 1}", "correct": 3, "wrong": 0, "images": []}
                                          for i in range(n)]}}
 
 
 @pytest.mark.parametrize("n", [4, 5, 8])
-def test_stepped_clue_with_more_than_three_clues_is_reported_medium(n):
-    a = _codes(_stepped(n)).get("STEPPED_TOO_MANY_CLUES")
+def test_three_clue_with_more_than_three_clues_is_reported_medium(n):
+    a = _codes(_stepped(n)).get("THREE_CLUE_TOO_MANY")
     assert a is not None and a.severity == MEDIUM and a.detail == f"{n} clues"
 
 
 @pytest.mark.parametrize("n", [2, 3])
-def test_stepped_clue_with_two_or_three_clues_is_fine(n):
-    assert "STEPPED_TOO_MANY_CLUES" not in _codes(_stepped(n))
+def test_three_clue_with_two_or_three_clues_is_fine(n):
+    assert "THREE_CLUE_TOO_MANY" not in _codes(_stepped(n))
 
 
-def test_reviewed_stepped_clue_is_not_reported():
+def test_reviewed_three_clue_is_not_reported():
     row = _stepped(5)
     row["format_payload"]["extraction"] = {**EX, "reviewed": True}
-    assert "STEPPED_TOO_MANY_CLUES" not in _codes(row)
+    assert "THREE_CLUE_TOO_MANY" not in _codes(row)
 
 
 @pytest.mark.parametrize("text", [

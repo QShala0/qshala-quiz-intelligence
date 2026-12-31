@@ -47,7 +47,9 @@ present them live, and export PPTX. Deep background: `QSHALA_HANDOFF.md`, `docs/
 ## Domain rules (learned the hard way)
 - **Question formats** carry a canonical `format_payload` with an `extraction` dict. A payload without it is ignored by
   every renderer and falls back to the merged question text. Canonical shapes:
-  - STEPPED_CLUE: `clues:[{step,text,correct,wrong,images}]` + `scoring_ladder_ok`; one clue per slide everywhere.
+  - Buzzer and Potpourri are **rounds, never formats**: they live in `questions.round_type` (`ingestion/round_types.py`) and the
+    format says what the question looks like. `STEPPED_CLUE` is only the old name of `THREE_CLUE`; it is read, never written.
+  - THREE_CLUE: `clues:[{step,text,correct,wrong,images}]` + `scoring_ladder_ok`; one clue per slide everywhere.
   - CONNECT (type is `"CONNECT"`, never `CONNECT_4`): `items:[{order,image}]`, `text_hint`, `answer`; timer media
     (name contains "timer") is never a clue. Export is a loop on one slide (pictures on a rounded-rectangle line, hint in a
     box on the line, "N. Connect" in the middle; geometry in `export/connect_layout.py`, per-template safe boxes and theme in

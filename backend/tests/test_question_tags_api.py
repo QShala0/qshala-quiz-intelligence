@@ -45,12 +45,12 @@ def test_detail_edit_history_and_deck_propagation():
 
         # edit traits: stored, normalised, remembered as manual, and written to history
         r = client.put(f"{API}/questions/{q1}/meta", json={"changes": {
-            "secondary_audience": "School", "relevant_year": 2016, "question_format": "buzzer",
+            "secondary_audience": "School", "relevant_year": 2016, "question_format": "mcq", "round_type": "buzzer",
             "star_marked": False, "india_international": "in", "geo_region": "Mumbai, India"}})
         assert r.status_code == 200, r.text
         m = r.json()["meta"]
         assert m["secondary_audience"] == "School" and m["relevant_year"] == 2016
-        assert m["question_format"] == "BUZZER" and m["star_marked"] is False
+        assert m["question_format"] == "MCQ" and m["round_type"] == "BUZZER" and m["star_marked"] is False
         assert m["india_international"] == "IN" and m["geo_region"] == "Mumbai, India"
         assert {"relevant_year", "question_format", "star_marked"} <= set(m["manual_fields"])
         hist = client.get(f"{API}/questions/{q1}/history").json()
@@ -100,7 +100,7 @@ def test_topic_paths_hierarchy_custom_subtopics_and_hashtags():
         tax = client.get(f"{API}/taxonomy").json()
         assert len(tax["themes"]) == 11 and sum(len(t["subtopics"]) for t in tax["themes"]) == 143
         assert {"l1": "Cooking", "l2": "Knife Skills", "count": 1} in tax["custom"]
-        assert "BUZZER" in tax["formats"] and "NA" in tax["geographies"]
+        assert "BUZZER" not in tax["formats"] and tax["round_types"] == ["BUZZER", "POTPOURRI"] and "NA" in tax["geographies"]
 
         # hashtags are kept apart from keywords and survive a topic edit
         h = client.put(f"{API}/questions/{q1}/hashtags", json={"hashtags": ["#Throwback", "Finals Special"]}).json()

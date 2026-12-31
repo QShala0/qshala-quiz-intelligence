@@ -21,7 +21,7 @@ from backend.app.models.question import Question
 from backend.app.services.tagging.format_classifier import classify_and_extract, STANDARD_QA
 
 def main():
-    counts = {"STANDARD_QA": 0, "CONNECT_4": 0, "STEPPED_CLUE": 0, "ARRANGE_ORDER": 0}
+    counts = {"STANDARD_QA": 0, "CONNECT_4": 0, "THREE_CLUE": 0, "ARRANGE_ORDER": 0}
 
     session = SessionLocal()
     try:
@@ -42,11 +42,11 @@ def main():
                 round_name=round_name,
             )
 
-            # Preserve pre-existing high-precision ARRANGE_ORDER / STEPPED_CLUE classifications
+            # Preserve pre-existing high-precision ARRANGE_ORDER / THREE_CLUE classifications
             if q.question_type == "ARRANGE_ORDER" and fmt == STANDARD_QA:
                 fmt = "ARRANGE_ORDER"
-            elif q.question_type == "STEPPED_CLUE" and fmt == STANDARD_QA:
-                fmt = "STEPPED_CLUE"
+            elif q.question_type == "THREE_CLUE" and fmt == STANDARD_QA:
+                fmt = "THREE_CLUE"
 
             q.question_format = fmt
             if fdata is not None:

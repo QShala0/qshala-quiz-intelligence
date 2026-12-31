@@ -16,6 +16,7 @@ from backend.app.models.document import Document, Slide
 from backend.app.schemas.question import QuestionResponse, QuestionUpdate, DuplicateResolveRequest, ArrangeOrderUpdate
 from backend.app.services.retrieval.hybrid_retriever import HybridRetriever, apply_question_scope_filters, apply_keyword_filter
 from backend.app.services import media_cleanup
+from backend.app.services.ingestion.round_types import normalize_round_type
 from backend.app.services.review_queue import trusted_question_clause
 
 logger = logging.getLogger(__name__)
@@ -221,6 +222,7 @@ def to_question_response(q: Question, doc: Optional[Document], slide: Optional[S
         format_data=getattr(q, "format_payload", None) or getattr(q, "format_data", None),
         format_payload=getattr(q, "format_payload", None) or getattr(q, "format_data", None),
         play_mode=getattr(q, "play_mode", None),
+        round_type=getattr(q, "round_type", None),
         slot=getattr(q, "slot", None) or "LIVE",
         topic_label=getattr(q, "topic_label", None),
         format_needs_review=bool(getattr(q, "format_needs_review", False)),
@@ -487,10 +489,11 @@ async def search_questions(
     document_id: Optional[str] = Query(None),
     document_ids: Optional[str] = Query(None, description="Comma-separated document IDs for multi-deck or series filtering"),
     document_title: Optional[str] = Query(None),
-    question_format: Optional[str] = Query(None, description="Filter by format: CONNECT_4, STEPPED_CLUE, ARRANGE_ORDER, BUZZER, QA, VISUAL_CLUE, AUDIO_CLUE, VIDEO_CLUE"),
+    question_format: Optional[str] = Query(None, description="Filter by format: CONNECT_4, THREE_CLUE, ARRANGE_ORDER, QA, VISUAL_CLUE, AUDIO_CLUE, VIDEO_CLUE"),
     format: Optional[str] = Query(None, description="Alias for question_format"),
     slot: Optional[str] = Query(None, description="LIVE | RESERVE | EXAMPLE"),
     play_mode: Optional[str] = Query(None, description="BUZZER | DIRECTED | PASS | AUDIENCE | TIEBREAK | ALL_ON_SCREEN | BUFFER"),
+    round_type: Optional[str] = Query(None, description="BUZZER | POTPOURRI"),
     match: Optional[str] = Query("exact", description="exact: every typed word must appear in the question (default). smart: semantic ranking with synonyms"),
     sort_by: Optional[str] = Query("created_at"),
     sort_order: Optional[str] = Query("desc"),
@@ -521,6 +524,7 @@ async def search_questions(
     fmt_str = fmt_raw.strip().upper() if isinstance(fmt_raw, str) and fmt_raw.strip() else None
     slot_str = slot.strip().upper() if isinstance(slot, str) and slot.strip() else None
     play_mode_str = play_mode.strip().upper() if isinstance(play_mode, str) and play_mode.strip() else None
+    round_type_str = normalize_round_type(round_type) if isinstance(round_type, str) else None
     grade_min_val = grade_min if isinstance(grade_min, int) else None
     grade_max_val = grade_max if isinstance(grade_max, int) else None
     _allowed_sort = {"created_at", "question_text", "topic", "subtopic", "difficulty",
@@ -563,6 +567,7 @@ async def search_questions(
             difficulty=diff_str,
             slot=slot_str,
             play_mode=play_mode_str,
+            round_type=round_type_str,
             question_format=fmt_str,
             include_untrusted=(not hide_held),
             only_trusted=hide_held,
@@ -653,7 +658,7 @@ async def search_questions(
         retriever = HybridRetriever(db)
         has_hard_scope = bool(
             effective_doc_ids or doc_title_str or dup_status_str or subtopic_str
-            or tag_str or diff_str or slot_str or play_mode_str or fmt_str
+            or tag_str or diff_str or slot_str or play_mode_str or round_type_str or fmt_str
         )
         results = await retriever.search(
             query=effective_query,
@@ -669,6 +674,7 @@ async def search_questions(
             duplicate_status=dup_status_str,
             slot=slot_str,
             play_mode=play_mode_str,
+            round_type=round_type_str,
             question_format=fmt_str,
             difficulty_strict=bool(diff_str),
             require_tag_match=bool(tag_str),
@@ -778,6 +784,7 @@ def _format_flagged_clause():
 def list_review_candidates(
     kind: Optional[str] = Query(None, description="Filter queue: all | format | tag"),
     question_format: Optional[str] = Query(None, description="Only this format (same aliases as bank search)"),
+    round_type: Optional[str] = Query(None, description="BUZZER | POTPOURRI"),
     limit: int = Query(100, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
@@ -794,6 +801,8 @@ def list_review_candidates(
         filter(needs_review_clause(kind))
     if isinstance(question_format, str) and question_format.strip():
         items = filter_by_question_format(items, question_format)
+    if isinstance(round_type, str) and round_type.strip():
+        items = items.filter(Question.round_type == normalize_round_type(round_type))
     items = items.\
         order_by(Question.format_needs_review.is_(True).desc(), desc(Question.created_at), asc(Question.id)).\
         offset(offset).limit(limit).all()
@@ -810,6 +819,7 @@ def anomalies_summary(document_id: Optional[str] = None, db: Session = Depends(g
 @router.get("/needs-review/count", response_model=Dict[str, int])
 def review_candidates_count(
     question_format: Optional[str] = Query(None, description="Only this format (same aliases as bank search)"),
+    round_type: Optional[str] = Query(None, description="BUZZER | POTPOURRI"),
     db: Session = Depends(get_db),
 ):
     from backend.app.services.review_queue import needs_review_clause
@@ -819,6 +829,8 @@ def review_candidates_count(
         q = db.query(func.count(func.distinct(Question.id))).filter(needs_review_clause(kind))
         if isinstance(question_format, str) and question_format.strip():
             q = filter_by_question_format(q, question_format)
+        if isinstance(round_type, str) and round_type.strip():
+            q = q.filter(Question.round_type == normalize_round_type(round_type))
         return q.scalar()
 
     total = _count()
@@ -988,6 +1000,7 @@ def resolve_question_duplicate(
                 original.tags = q.tags
             if q.question_format:
                 original.question_format = q.question_format
+            original.round_type = q.round_type or original.round_type
             original.format_payload = q.format_payload
             original.format_data = q.format_data
             if q.difficulty:

@@ -40,13 +40,13 @@ import { resolveMediaUrl as defaultResolveMediaUrl, getFallbackMediaUrl } from '
 import {
   formatStyle,
   ladderText,
-  isStepped,
+  isThreeClue,
   isConnect,
   isImageReveal,
   isArrange,
   isMcq,
   isListIt,
-  type SteppedCluePayload,
+  type ThreeCluePayload,
   type ConnectPayload,
   type ImageRevealPayload,
   type ArrangePayload,
@@ -86,7 +86,7 @@ export interface StagePresenterProps {
 }
 
 type StructuredPayload =
-  | SteppedCluePayload
+  | ThreeCluePayload
   | ConnectPayload
   | ImageRevealPayload
   | ArrangePayload
@@ -103,7 +103,7 @@ const ACCENT = '#5bb4de'; // softened sky blue accent
 
 function structuredPayload(q: PresenterQuestion): StructuredPayload | null {
   const p = q.format_payload ?? q.format_data;
-  if (isStepped(p)) return p;
+  if (isThreeClue(p)) return p;
   if (isConnect(p)) return p;
   if (isImageReveal(p)) return p;
   if (isArrange(p)) return p;
@@ -114,7 +114,7 @@ function structuredPayload(q: PresenterQuestion): StructuredPayload | null {
 
 /** Progressive reveals available before the answer is shown (0 = single reveal). */
 function progressiveSteps(p: StructuredPayload | null): number {
-  if (isStepped(p)) return p.clues.length;
+  if (isThreeClue(p)) return p.clues.length;
   if (isConnect(p)) return p.items.length;
   if (isImageReveal(p)) return p.reveal_steps.length;
   return 0;
@@ -122,7 +122,7 @@ function progressiveSteps(p: StructuredPayload | null): number {
 
 /** 3 clue questions start with the first clue already on screen; everything else starts covered. */
 function initialStep(p: StructuredPayload | null): number {
-  if (isStepped(p)) return Math.min(1, p.clues.length);
+  if (isThreeClue(p)) return Math.min(1, p.clues.length);
   return 0;
 }
 
@@ -265,7 +265,7 @@ interface EngineProps {
 const QUESTION_TEXT_STYLE: React.CSSProperties = { fontSize: 'clamp(1.75rem, 3.4vw, 3.75rem)' };
 const PROMPT_TEXT_STYLE: React.CSSProperties = { fontSize: 'clamp(1.4rem, 2.6vw, 2.6rem)' };
 
-function SteppedView({ payload, step, resolveMedia, onZoom }: { payload: SteppedCluePayload } & EngineProps) {
+function ThreeClueStageView({ payload, step, resolveMedia, onZoom }: { payload: ThreeCluePayload } & EngineProps) {
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
       {payload.clues.map((c, i) => {
@@ -608,7 +608,7 @@ function StandardView({ q, resolveMedia, onZoom }: EngineProps) {
 
 function EngineView(props: EngineProps) {
   const payload = structuredPayload(props.q);
-  if (isStepped(payload)) return <SteppedView {...props} payload={payload} />;
+  if (isThreeClue(payload)) return <ThreeClueStageView {...props} payload={payload} />;
   if (isImageReveal(payload)) return <ImageRevealView {...props} payload={payload} />;
   if (isConnect(payload)) return <ConnectView {...props} payload={payload} />;
   if (isArrange(payload)) return <ArrangeView {...props} payload={payload} />;

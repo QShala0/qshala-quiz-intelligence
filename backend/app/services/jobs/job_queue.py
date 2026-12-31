@@ -518,6 +518,7 @@ class JobQueueService:
                 question_format=q_data.get("question_format") or "STANDARD_QA",
                 format_payload=q_data.get("format_payload"),
                 play_mode=q_data.get("play_mode"),
+                round_type=q_data.get("round_type"),
                 slot=q_data.get("slot") or "LIVE",
                 topic_label=q_data.get("topic_label"),
                 format_needs_review=bool(ingest_meta.get("needs_review")),

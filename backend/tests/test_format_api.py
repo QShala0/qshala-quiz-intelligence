@@ -376,7 +376,7 @@ def test_startup_healer_leaves_format_aware_questions_alone():
     for name, sl in slides.items():
         qs.update({(name, q["slide_number"]): q for q in QuestionExtractor().extract_from_slides(sl, "t", 2026)})
     connect, stepped = qs[("dsu_mini", 140)], qs[("three_clues_reserve", 3)]
-    assert connect["question_format"] == "CONNECT" and stepped["question_format"] == "STEPPED_CLUE"
+    assert connect["question_format"] == "CONNECT" and stepped["question_format"] == "THREE_CLUE"
     d1, q1 = _store(connect)
     d2, q2 = _store(stepped)
     try:

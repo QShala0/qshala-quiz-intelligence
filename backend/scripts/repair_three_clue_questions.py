@@ -1,4 +1,4 @@
-"""Repair Three Clues (STEPPED_CLUE) questions that older ingestion stored with placeholder clues and a wrong topic.
+"""Repair Three Clues (THREE_CLUE) questions that older ingestion stored with placeholder clues and a wrong topic.
 
 What was wrong (ZVQ 24-25 Three Clues and similar decks): each clue is its own slide, but the old path read the whole
 question from one slide, so clues 2 and 3 were stored as the placeholders "Additional context clue" and "Direct
@@ -152,14 +152,14 @@ def main() -> int:
             slides, new, _ex = rmq.extract_deck(path, doc_id, {n: i for i, n in slide_rows})
             by_answer: dict = {}
             for q in new:
-                if q.get("question_format") == "STEPPED_CLUE":
+                if q.get("question_format") == "THREE_CLUE":
                     by_answer.setdefault(norm(q.get("answer")), []).append(q)
             rewrite = lambda o: rmq.rewrite_urls(o, doc_id, base)  # noqa: E731
             d = {"document_id": doc_id, "stored": len(stored), "extracted_stepped": sum(map(len, by_answer.values())),
                  "to_fix": 0, "already_ok": 0, "skipped_human_edited": 0, "unreachable_skipped": 0, "no_match": []}
             plans = []
             for st in stored:
-                if st.question_format != "STEPPED_CLUE" or not is_broken(st.format_payload) and not _bad_topic(st):
+                if st.question_format != "THREE_CLUE" or not is_broken(st.format_payload) and not _bad_topic(st):
                     d["already_ok"] += 1
                     continue
                 if st.id in edited:

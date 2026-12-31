@@ -18,16 +18,16 @@ def test_round_and_format_labels_are_not_topics():
 
 
 def test_format_name_is_not_added_as_a_tag():
-    _l1, _l2, keywords = classify_taxonomy("Which body regulates the securities market in India?", "SEBI", "THREE CLUES", "STEPPED_CLUE")
+    _l1, _l2, keywords = classify_taxonomy("Which body regulates the securities market in India?", "SEBI", "THREE CLUES", "THREE_CLUE")
     assert not any("stepped clue" in k.lower() for k in keywords)
 
 
 def test_legacy_stepped_payload_is_detected_as_broken():
-    legacy = {"type": "STEPPED_CLUE", "clues": [{"text": "Real clue"}, {"text": "Additional context clue"}]}
-    canonical = {"type": "STEPPED_CLUE", "extraction": {"route": "accept"}, "clues": [{"text": "a"}, {"text": "b"}, {"text": "c"}]}
+    legacy = {"type": "THREE_CLUE", "clues": [{"text": "Real clue"}, {"text": "Additional context clue"}]}
+    canonical = {"type": "THREE_CLUE", "extraction": {"route": "accept"}, "clues": [{"text": "a"}, {"text": "b"}, {"text": "c"}]}
     assert rep.is_broken(legacy) is True
     assert rep.is_broken(canonical) is False
-    assert rep.is_broken({"type": "STEPPED_CLUE", "extraction": {}, "clues": [{"text": "Direct giveaway clue"}]}) is True
+    assert rep.is_broken({"type": "THREE_CLUE", "extraction": {}, "clues": [{"text": "Direct giveaway clue"}]}) is True
 
 
 def test_stored_question_matches_by_answer_and_nearby_slide():

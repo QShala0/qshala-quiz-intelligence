@@ -84,7 +84,7 @@ def test_format_tracker_sections():
     f = dm.infer_formats(slides)
     assert f[3] == "QA"
     assert f[6] in ("CONNECT", "CONNECT_4")
-    assert f[8] in ("THREE_CLUE", "STEPPED_CLUE")
+    assert f[8] in ("THREE_CLUE", "THREE_CLUE")
     assert f[10] == "QA"           # a round marker with no format words resets to QA
     assert f[12] == "BUZZER"
 
@@ -101,7 +101,7 @@ def test_all_formats_detected():
     cases = {
         "Potpourri": "POTPOURRI", "Arrange the order": "ARRANGE_ORDER", "Image reveal": "IMAGE_REVEAL",
         "List it": "LIST_IT", "Buzzer round": "BUZZER", "Connect round": "CONNECT_4", "QA round": "QA",
-        "Three clue": "STEPPED_CLUE",
+        "Three clue": "THREE_CLUE",
     }
     for header, fmt in cases.items():
         assert dm.detect_format_in_text(header) == fmt, header

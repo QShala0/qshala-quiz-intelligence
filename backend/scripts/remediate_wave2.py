@@ -146,10 +146,10 @@ def main() -> int:
             fmt = q.question_format or ""
             p = q.format_payload
             needs_payload_fix = (
-                (fmt in ("CONNECT", "CONNECT_4", "STEPPED_CLUE", "LIST_IT", "IMAGE_REVEAL", "ARRANGE_ORDER")
+                (fmt in ("CONNECT", "CONNECT_4", "THREE_CLUE", "LIST_IT", "IMAGE_REVEAL", "ARRANGE_ORDER")
                  and not (isinstance(p, dict) and isinstance(p.get("extraction"), dict)))
                 or (fmt == "ARRANGE_ORDER" and isinstance(p, dict) and p.get("order_source") == "none")
-                or (fmt == "STEPPED_CLUE" and isinstance(p, dict) and len(p.get("clues") or []) < 2)
+                or (fmt == "THREE_CLUE" and isinstance(p, dict) and len(p.get("clues") or []) < 2)
                 or (fmt in ("CONNECT", "CONNECT_4") and isinstance(p, dict) and len(p.get("items") or []) < 2)
             )
             if needs_payload_fix and q.document_id:
@@ -207,7 +207,7 @@ def main() -> int:
                 needs_fix = (
                     not (isinstance(p, dict) and isinstance(p.get("extraction"), dict))
                     or (fmt == "ARRANGE_ORDER" and isinstance(p, dict) and p.get("order_source") == "none")
-                    or (fmt == "STEPPED_CLUE" and isinstance(p, dict) and len(p.get("clues") or []) < 2)
+                    or (fmt == "THREE_CLUE" and isinstance(p, dict) and len(p.get("clues") or []) < 2)
                     or (fmt == "CONNECT" and isinstance(p, dict) and len(p.get("items") or []) < 2)
                 )
                 if needs_fix:

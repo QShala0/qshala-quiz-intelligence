@@ -566,15 +566,12 @@ def classify_taxonomy(q_text: str, ans_text: str, round_name: str = "", fmt: str
     fmt_display = {
         "CONNECT_4": "Connect 4",
         "CONNECT": "Connect 4",
-        "STEPPED_CLUE": "3 Clue",
         "THREE_CLUE": "3 Clue",
         "ARRANGE_ORDER": "Arrange the Order (Ticker Tangle)",
-        "BUZZER": "Buzzer (Closing Bell)",
         "QA": "Direct QA",
         "VISUAL_CLUE": "Text + Image",
         "VIDEO_CLUE": "Text + Video",
         "AUDIO_CLUE": "Text + Audio",
-        "POTPOURRI": "Potpourri",
         "IMAGE_REVEAL": "Image Reveal",
         "LIST_IT": "List It",
     }.get(fmt, fmt)
