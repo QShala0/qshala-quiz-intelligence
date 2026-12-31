@@ -30,6 +30,19 @@ THEME_RE = re.compile(r"what['\u2019\ufffd]?\s*s\s+the\s+(?:overall\s+)?theme|^\
                       r"any\s+gues\w*\s+(?:on|at)\s+the\s+overall\s+(?:theme|connection)|^\W*and\s+the\s+theme\s+is|"
                       r"^\W*theme\s+answer\W*$", re.I)
 SET_RE = re.compile(r"^\W*(?:answer\s*\?\s*)?set\s*[-\u2013\u2014\ufffd:]?\s*(\d{1,2})\b(.*)$", re.I | re.S)
+SET_PREFIX_RE = re.compile(
+    r"^\W*(?:answer\s*\?\s*)?set\s*[-\u2013\u2014\ufffd:]?\s*\d{1,2}"
+    r"(?:\s*\+\s*\d+(?:\s*/\s*[-\u2013\u2212\ufffd]?\s*\d+)?)?(?=\s|$|[:.\-\u2013\u2014])[:.\-\u2013\u2014\s]*",
+    re.I,
+)
+
+
+def clean_clue_line(line: str) -> str:
+    """Normalize tab gaps to ' · ' and strip glitching leading/standalone 'SET <n>' headers from an LVC clue line."""
+    normalized = re.sub(r" {2,}", " ", re.sub(r"\t+", " \u00b7 ", line or "")).strip()
+    if not normalized:
+        return ""
+    return SET_PREFIX_RE.sub("", normalized).strip()
 POINTS_RE = re.compile(r"\+\s*(\d{1,3})(?:\s*/\s*[-\u2013\u2212\ufffd]?\s*(\d{1,3}))?")
 ANSWER_PROMPT_RE = re.compile(r"^\W*answer\s*\?", re.I)
 ANSWER_MARKER_RE = re.compile(r"^\W*(?:the\s+)?answers?\s*!*\W*$", re.I)

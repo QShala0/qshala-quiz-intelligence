@@ -1162,6 +1162,28 @@ def _slide_text_without_number(slide: Optional[Dict[str, Any]]) -> str:
     return " ".join(l for l in lines if l).strip()
 
 
+def _lvc_clue_text(slide: Optional[Dict[str, Any]]) -> str:
+    """Clue / reveal text for one LVC slide: strips 'N.' labels and glitching 'SET n' headers, tidies tabs, and keeps
+    separate text boxes separated by newlines so headings do not smash into body paragraphs."""
+    if not slide:
+        return ""
+    from backend.app.services.ingestion.lvc import clean_clue_line
+
+    shape_blocks: List[str] = []
+    for sh in _text_shapes(slide):
+        parts: List[str] = []
+        for line in _lines(sh["text"]):
+            if _NUMBER_BADGE_RE.match(line) or _PUNCT_BADGE_RE.match(line):
+                continue
+            without_num = re.sub(r"^\s*\d{1,2}\s*[.)]\s+", "", line).strip()
+            cleaned = clean_clue_line(without_num)
+            if cleaned:
+                parts.append(cleaned)
+        if parts:
+            shape_blocks.append(" ".join(parts))
+    return "\n".join(shape_blocks).strip()
+
+
 def extract_lvc(ctx: Ctx) -> Dict[str, Any]:
     """One row for the round: sets of numbered clues (pictures and/or text, each with its own reveal answer when the
     deck reveals them) and the theme answer. Clue count, set count and set sizes come from the slides."""
@@ -1181,8 +1203,8 @@ def extract_lvc(ctx: Ctx) -> Dict[str, Any]:
         s = by_no.get(c.slide)
         a = by_no.get(c.answer_slide) if c.answer_slide is not None else None
         clue = {"n": c.n, "images": [u for u in (_urls(_clue_media(s, ctx.noise, "image")) if s else []) if u not in round_art],
-                "text": _slide_text_without_number(s),
-                "answer": _slide_text_without_number(a),
+                "text": _lvc_clue_text(s),
+                "answer": _lvc_clue_text(a),
                 "answer_images": _urls(_clue_media(a, ctx.noise, "image")) if a else []}
         if a is not None and not clue["answer"]:
             # a picture-only reveal answer: keep its alt text (usually an image-search caption) as evidence for a
@@ -1211,7 +1233,7 @@ def extract_lvc(ctx: Ctx) -> Dict[str, Any]:
     rules_text = " ".join(t for t in (_slide_text_without_number(by_no.get(n)) for n in r.preamble_slides if by_no.get(n))
                           if t and not SET_RE.match(t)).strip()          # set headers are not rules
     n_clues = len(r.clues)
-    clue_texts = [c["text"] for st in sets_out for c in st["clues"] if c["text"]]
+    clue_texts = [c["text"].replace("\n", " ") for st in sets_out for c in st["clues"] if c["text"]]
     q_text = f"Long Visual Connect: what connects these {n_clues} clues?"
     if clue_texts:
         q_text += " " + " / ".join(clue_texts)
