@@ -123,6 +123,19 @@ def _reading_order(shapes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
+def _is_squeezed(shape: Dict[str, Any]) -> bool:
+    """A picture less than a tenth of an inch wide or high. Slides without real measurements are left alone."""
+    x, y, w, h = absolute_box(shape)
+    return bool(shape.get("w") and shape.get("h")) and min(w, h) < 0.1 * 914400 and x + y + w + h > 914400
+
+
+def _is_narration(shape: Dict[str, Any]) -> bool:
+    """The presenter's own voice, recorded slide by slide in PowerPoint: "Audio 12", a tiny icon in the corner."""
+    small = 0.7 * 914400
+    return bool(re.fullmatch(r"Audio \d+", (shape.get("name") or "").strip())) and 0 < shape.get("w", 0) < small \
+        and 0 < shape.get("h", 0) < small
+
+
 def _clue_media(slide: Dict[str, Any], noise: set, kind: str) -> List[Dict[str, Any]]:
     """Pictures (kind='image') or videos (kind='video') that belong to the question: servable, not deck furniture."""
     want = ("PICTURE",) if kind == "image" else ("MEDIA",)      # kind: image | video | audio
@@ -134,10 +147,12 @@ def _clue_media(slide: Dict[str, Any], noise: set, kind: str) -> List[Dict[str, 
             continue
         if kind == "video" and s.get("media_kind") != "video":
             continue
-        if kind == "audio" and s.get("media_kind") != "audio":
+        if kind == "audio" and (s.get("media_kind") != "audio" or _is_narration(s)):
             continue
         if s.get("media_md5") in noise and not is_export_shape(s):
             continue
+        if kind == "image" and _is_squeezed(s):
+            continue                                  # squeezed to nothing on the slide: nobody sees it
         out.append(s)
     return _reading_order(out)
 
@@ -1448,7 +1463,8 @@ def drop_headings(ctx: Ctx) -> None:
 
     Slides before the last one that only carry a short heading lose their text; when an earlier slide has real text of its
     own the question is held, because its words come from more than one slide. On the question slide itself, short boxes above
-    the main box and texts repeated all over the deck are left out. Pictures are never touched."""
+    the main box and texts repeated all over the deck are left out. A heading slide's picture goes too when the question
+    has media of its own."""
     written = [s for s in ctx.slides if _question_boxes(s)]
     blank: set = set()
     if len(written) > 1:
@@ -1462,10 +1478,15 @@ def drop_headings(ctx: Ctx) -> None:
                 else:
                     ctx.unit.needs_review = True
                     ctx.unit.review_reason = ctx.unit.review_reason or "the text comes from more than one slide"
+    # a heading slide's own picture is not the question's, as long as the question slides have media themselves
+    asked = [s for s in ctx.slides if id(s) not in blank]
+    own_media = any(_clue_media(s, ctx.noise, k) for s in asked for k in ("image", "video", "audio"))
     out = []
     for s in ctx.slides:
         boxes = _question_boxes(s)
         drop = {id(b) for b in boxes} if id(s) in blank else set()
+        if id(s) in blank and own_media:
+            drop |= {id(x) for x in s.get("shapes") or [] if x.get("type") in ("PICTURE", "MEDIA")}
         if not drop and len(boxes) > 1:
             big = max(boxes, key=lambda b: len(b["text"]))
             top = absolute_centre(big)[1]

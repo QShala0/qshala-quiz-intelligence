@@ -176,6 +176,38 @@ def read_interactive_animations(slide, id_to_name: Dict[int, str]) -> List[Dict[
     return out
 
 
+CROP_MIN = 0.04          # a cut of less than 4% on every side is a framing detail, not worth a second file
+
+
+def picture_crop(shape) -> Optional[Tuple[float, float, float, float]]:
+    """(left, top, right, bottom) shares of the picture the slide cuts off, or None when it shows (almost) all of it."""
+    try:
+        crop = tuple(round(max(0.0, float(v or 0)), 3) for v in
+                     (shape.crop_left, shape.crop_top, shape.crop_right, shape.crop_bottom))
+    except Exception:
+        return None
+    if max(crop) < CROP_MIN or crop[0] + crop[2] > 0.95 or crop[1] + crop[3] > 0.95:
+        return None
+    return crop
+
+
+def _diagram_text(slide, shape) -> str:
+    """The words of a SmartArt diagram, one line per element. They live in their own part of the file."""
+    ids = shape._element.xpath(".//*[local-name()='relIds']")
+    rid = ids[0].get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}dm") if ids else None
+    if not rid:
+        return ""
+    from lxml import etree
+    root = etree.fromstring(slide.part.related_part(rid).blob, etree.XMLParser(resolve_entities=False, no_network=True))
+    lines = []
+    for pt in root.iter("{http://schemas.openxmlformats.org/drawingml/2006/diagram}pt"):
+        paras = ["".join(t.text or "" for t in p.iter("{%s}t" % NS["a"])) for p in pt.iter("{%s}p" % NS["a"])]
+        text = _clean("\n".join(p for p in paras if p.strip()))
+        if text and pt.get("type") not in ("pres", "parTrans", "sibTrans"):
+            lines.append(text)
+    return "\n".join(lines)
+
+
 def _walk(slide, shapes, groups: List[Dict], path: List[str], out: List[Dict[str, Any]], md5_fn: Optional[MD5Fn],
           path_ids: Optional[List[int]] = None) -> None:
     path_ids = path_ids or []
@@ -221,12 +253,21 @@ def _walk(slide, shapes, groups: List[Dict], path: List[str], out: List[Dict[str
                 rec["external_url"] = ext_url
             if zip_name and md5_fn is not None:
                 rec["media_md5"] = md5_fn(zip_name)
+            if kind == "image":
+                rec["crop"] = picture_crop(s)
         elif getattr(s, "has_text_frame", False) and s.has_text_frame:
             rec["type"] = "TEXT_BOX"
             rec["text"] = _clean(s.text_frame.text)
         elif getattr(s, "has_table", False) and s.has_table:
             rec["type"] = "TABLE"
             rec["text"] = "\n".join(" | ".join(_clean(c.text) for c in row.cells) for row in s.table.rows)
+        elif s._element.tag.endswith("}graphicFrame"):
+            try:
+                rec["text"] = _diagram_text(slide, s)
+            except Exception as e:
+                logger.debug("diagram %s unreadable: %s", s.name, e)
+            if rec["text"]:
+                rec["type"], rec["diagram"] = "TEXT_BOX", True
         elif st == MSO_SHAPE_TYPE.AUTO_SHAPE:
             rec["type"] = "AUTO_SHAPE"
         out.append(rec)
