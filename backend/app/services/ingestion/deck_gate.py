@@ -56,6 +56,8 @@ _CRED_LABEL_RE = re.compile(
     r"(?:^|[\s;|,(])(?:username|user[\s\-]*id|login(?:\s*id)?|account(?:\s*id)?)\s*[:=\-]\s*\S+",
     re.IGNORECASE | re.MULTILINE,
 )
+_CREDENTIALS_HEADER_RE = re.compile(r"\bcredentials?\s*[:=\-]", re.IGNORECASE)
+_LOGIN_WORD_RE = re.compile(r"\b(?:login|sign[\s\-]*in)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -90,6 +92,8 @@ def slide_has_secret(slide: Dict[str, Any]) -> bool:
     if _PASSWORD_ASSIGN_RE.search(blob):
         return True
     if _EMAIL_RE.search(blob) and (_CRED_CONTEXT_RE.search(blob) or _CRED_LABEL_RE.search(blob)):
+        return True
+    if _CREDENTIALS_HEADER_RE.search(blob) and _LOGIN_WORD_RE.search(blob):
         return True
     return False
 

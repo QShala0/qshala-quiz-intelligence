@@ -247,6 +247,36 @@ def test_secret_in_deck_fires_on_single_hit_without_leaking_text():
     )
     assert "SECRET_IN_DECK" not in ev_benign.metrics["triggered_codes"]
 
+    # Credentials header + login keyword without explicit '@' email or 'password:'
+    cred_login_slides = _make_slides(question=8, answer=8)
+    cred_login_slides.append({
+        "slide_number": 9,
+        "slide_type": "CONTENT",
+        "title": "Demo Portal",
+        "extracted_text": "Portal Credentials :\nLogin with sample_team_01 and sample_code_99",
+        "speaker_notes": "",
+        "shapes": [],
+    })
+    ev_cred_login = evaluate_deck_gate(
+        filename="cred_login.pptx",
+        slides=cred_login_slides,
+        extracted_questions=_make_questions(8),
+    )
+    assert ev_cred_login.triggered is True
+    assert ev_cred_login.reason_code == "SECRET_IN_DECK"
+    assert "sample_team_01" not in ev_cred_login.reason_text
+    assert "sample_code_99" not in ev_cred_login.reason_text
+
+    # Speaker bio containing "Credentials:" without login context must NOT false-positive
+    bio_slides = _make_slides(question=10, answer=10)
+    bio_slides[0]["extracted_text"] = "Speaker Credentials: PhD in Astrophysics, Fellow of the Royal Society."
+    ev_bio = evaluate_deck_gate(
+        filename="speaker_bio.pptx",
+        slides=bio_slides,
+        extracted_questions=_make_questions(10),
+    )
+    assert "SECRET_IN_DECK" not in ev_bio.metrics["triggered_codes"]
+
 
 # ------------------------------------------------------------------ BULK_FAULT
 
