@@ -69,23 +69,27 @@ def get_review_counts(
 
 @router.get("", response_model=List[HeldDeckListItem])
 def list_held_decks(
-    status: Optional[str] = Query(None, description="Optional status filter"),
+    status: str = Query("held", description="Status filter (defaults to 'held'; pass 'shadow' explicitly for shadow runs)"),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     _user: AuthUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """List held decks newest first, optionally filtered by status."""
-    q = db.query(HeldDeck)
-    if status is not None:
-        clean_status = status.strip()
-        if clean_status not in HELD_DECK_STATUSES:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Invalid held deck status '{clean_status}'",
-            )
-        q = q.filter(HeldDeck.status == clean_status)
-    return q.order_by(HeldDeck.held_at.desc(), HeldDeck.id.desc()).offset(offset).limit(limit).all()
+    """List held decks newest first, filtered by status (defaulting to `'held'`)."""
+    clean_status = (status or "held").strip()
+    if clean_status not in HELD_DECK_STATUSES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid held deck status '{clean_status}'",
+        )
+    return (
+        db.query(HeldDeck)
+        .filter(HeldDeck.status == clean_status)
+        .order_by(HeldDeck.held_at.desc(), HeldDeck.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
 
 
 @router.get("/{deck_id}", response_model=HeldDeckDetailResponse)

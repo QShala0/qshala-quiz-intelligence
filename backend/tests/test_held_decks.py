@@ -310,13 +310,17 @@ def test_held_decks_auth_and_list_filter_order():
     member_cookies = _auth_cookies("member")
     member = TestClient(app, cookies=member_cookies)
 
-    res_all = member.get("/held-decks")
-    assert res_all.status_code == 200
-    assert [row["id"] for row in res_all.json()[:3]] == [id_shadow, id_new, id_old]
+    res_default = member.get("/held-decks")
+    assert res_default.status_code == 200
+    assert [row["id"] for row in res_default.json()] == [id_new, id_old]
 
     res_held = member.get("/held-decks?status=held")
     assert res_held.status_code == 200
     assert [r["id"] for r in res_held.json()] == [id_new, id_old]
+
+    res_shadow = member.get("/held-decks?status=shadow")
+    assert res_shadow.status_code == 200
+    assert [r["id"] for r in res_shadow.json()] == [id_shadow]
 
     res_counts = member.get("/held-decks/counts")
     assert res_counts.status_code == 200
@@ -680,3 +684,29 @@ def test_shadow_held_deck_blocks_rerun_salvage_and_delete_with_409():
         assert row.status == "shadow"
     finally:
         verify.close()
+
+
+def test_shadow_row_excluded_from_default_list_and_counts():
+    """Shadow rows are not holds: never appear in default GET /held-decks and never increment counts."""
+    member = TestClient(app, cookies=_auth_cookies("member"))
+    before_counts = member.get("/held-decks/counts")
+    assert before_counts.status_code == 200
+    base_count = before_counts.json()["held_decks_count"]
+
+    shadow_id, _, _ = _create_sample_held_deck(
+        filename="shadow_hidden.pptx",
+        sha256="9" * 64,
+        status="shadow",
+    )
+
+    default_list = member.get("/held-decks")
+    assert default_list.status_code == 200
+    assert shadow_id not in [r["id"] for r in default_list.json()]
+
+    shadow_list = member.get("/held-decks?status=shadow")
+    assert shadow_list.status_code == 200
+    assert shadow_id in [r["id"] for r in shadow_list.json()]
+
+    after_counts = member.get("/held-decks/counts")
+    assert after_counts.status_code == 200
+    assert after_counts.json()["held_decks_count"] == base_count
