@@ -124,6 +124,7 @@ class PPTXParser:
         # Media uploads to R2 run in a small thread pool (one slow network call per image used to be serial).
         self._executor: Optional[ThreadPoolExecutor] = None
         self._pending: List[Any] = []
+        self.failed_media: List[str] = []       # files that did not reach storage: their questions are held
         self._zip: Optional[zipfile.ZipFile] = None
         self._zip_lock = threading.Lock()
         # Per-deck media bookkeeping (see _store_media).
@@ -444,6 +445,7 @@ class PPTXParser:
                 fut.result()
             except Exception as e:
                 failed += 1
+                self.failed_media.append(name)
                 logger.warning(f"R2 upload failed for {name} after retries: {e}")
         self._pending = []
         if self._executor is not None:

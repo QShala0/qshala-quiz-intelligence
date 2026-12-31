@@ -23,6 +23,19 @@ interface Props {
   sections: UploadReportSection[];
 }
 
+function ReportList({ title, rows }: { title: string; rows: string[] }) {
+  return (
+    <details className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-3 py-2.5 text-[12.5px] text-slate-700">
+      <summary className="cursor-pointer font-medium text-slate-900">{title}</summary>
+      <ul className="mt-2 max-h-40 list-disc space-y-1 overflow-y-auto pl-4">
+        {rows.map((r, i) => (
+          <li key={i}>{r}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function SectionBody({ deckTitle, report }: { deckTitle: string; report: UploadDuplicateReport }) {
   const { reconciliation, already_in_library, repeated_in_this_deck, possible_duplicates_kept } = report;
 
@@ -46,6 +59,8 @@ function SectionBody({ deckTitle, report }: { deckTitle: string; report: UploadD
     [report.unused_slides],
   );
   const maybeQuestions = unusedSlides.filter((u) => u.looks_like_question).length;
+
+  const check = report.deck_check;
 
   const cleanDeckName = deckTitle.replace(/\.(?:pptx|ppt)$/i, '').trim() || deckTitle;
 
@@ -162,6 +177,46 @@ function SectionBody({ deckTitle, report }: { deckTitle: string; report: UploadD
           <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
           <span>No duplicates found — every question was brand new and saved!</span>
         </div>
+      )}
+
+      {/* Checks on the deck as a whole */}
+      {check && (
+        <div
+          className={`rounded-xl border px-3 py-2.5 text-[12.5px] ${
+            check.whole_deck_held
+              ? 'border-amber-200/80 bg-amber-50/60 text-amber-900'
+              : 'border-slate-200/80 bg-slate-50/60 text-slate-700'
+          }`}
+        >
+          <p className="font-medium text-slate-900">
+            {check.whole_deck_held
+              ? 'Most of this deck could not be read safely. Every question is waiting for review.'
+              : `${check.held} of ${check.questions} questions are waiting for review`}
+          </p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+            {check.answer_slides_without_question.length > 0 && (
+              <li>
+                &quot;Answer&quot; slides without a question: {check.answer_slides_without_question.slice(0, 20).join(', ')}
+              </li>
+            )}
+            {check.questions_without_answer > 0 && <li>Questions without an answer: {check.questions_without_answer}</li>}
+            {check.copies_dropped > 0 && <li>Second copies left out: {check.copies_dropped} ({check.copy_slides.slice(0, 12).join(', ')})</li>}
+          </ul>
+        </div>
+      )}
+
+      {(report.missing_media?.length ?? 0) > 0 && (
+        <ReportList
+          title={`${report.missing_media!.length} question${report.missing_media!.length > 1 ? 's' : ''} with a picture or clip that could not be saved`}
+          rows={report.missing_media!.map((m) => m.question_text)}
+        />
+      )}
+
+      {(report.weak_topics?.length ?? 0) > 0 && (
+        <ReportList
+          title={`${report.weak_topics!.length} question${report.weak_topics!.length > 1 ? 's' : ''} without a sure topic (not in the main list yet)`}
+          rows={report.weak_topics!.map((w) => w.question_text)}
+        />
       )}
 
       {/* Slides that became neither a question nor an answer: nothing is left out silently */}
