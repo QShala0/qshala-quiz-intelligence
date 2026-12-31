@@ -65,6 +65,7 @@ class SlideView:
     text: str
     has_picture: bool = False
     hidden: bool = False
+    media: frozenset = frozenset()        # picture identities, when the caller has them (parser slides)
 
     @property
     def lines(self) -> List[str]:
@@ -116,6 +117,7 @@ class LvcRound:
         return [n for n in self.all_slides if n <= last]
 
     all_slides: List[int] = field(default_factory=list)
+    needs_review: bool = False            # the round is found, but its theme is a guess
 
 
 # ------------------------------------------------------------------------------------------------ slide views
@@ -131,7 +133,8 @@ def view_of_parser_slide(s: Dict[str, Any]) -> SlideView:
         if t == "PICTURE":
             pic = True
     text = "\n".join(parts) if parts else (s.get("extracted_text") or s.get("title") or "")
-    return SlideView(int(s["slide_number"]), text, pic, bool(s.get("hidden")))
+    media = frozenset(sh["media_md5"] for sh in s.get("shapes") or [] if sh.get("type") == "PICTURE" and sh.get("media_md5"))
+    return SlideView(int(s["slide_number"]), text, pic, bool(s.get("hidden")), media)
 
 
 def view_of_stored_slide(n: int, title: Optional[str], extracted_text: Optional[str], has_images: Optional[bool]) -> SlideView:
@@ -531,6 +534,129 @@ def _parse_sets_from(views: List[SlideView], k1: int) -> Optional[LvcRound]:
                     reasons=reasons, all_slides=all_slides)
 
 
+# ------------------------------------------------------------------------------------------------ rounds without numbers
+
+LOOSE_TITLE_RE = re.compile(r"(?:long|short)\s+visual[\s\-\u2013]+connect|\bLVC\b|^\W*what\s+connects\s+all\s+(?:of\s+)?these\W*$",
+                            re.I)
+POINTS_LINE_RE = re.compile(r"^\W*\+?\s*(\d{1,3})\s*/\s*[-\u2013\u2212]?\s*(\d{1,3})\W*$")
+LOOSE_PROMPT_RE = re.compile(r"^\W*(?:(?:overall\s+)?(?:theme|answer)\s*\??|any\s+gues\w*.{0,20}|gues\w*\s*\??|ready\s*\??|questions?)\W*$", re.I)
+MAX_ROUND = 70          # slides from the title to the end of the reveal
+
+
+def _words(v: SlideView) -> str:
+    return _norm(" ".join(ln for ln in v.lines if not POINTS_LINE_RE.match(ln) and not re.fullmatch(r"\W*\d{1,2}\W*", ln)))
+
+
+def _same_slide(a: SlideView, b: SlideView) -> bool:
+    """b shows a again: the same pictures, or the same words when there are no pictures."""
+    if a.media or b.media:
+        return bool(a.media and b.media) and len(a.media & b.media) * 2 >= max(len(a.media), len(b.media))
+    return len(_words(a)) > 12 and _words(a) == _words(b)
+
+
+def _is_furniture(v: SlideView) -> bool:
+    """A slide that is neither a clue nor an answer: set header, points, prompt, marker, instructions."""
+    if v.media or v.has_picture:
+        return False
+    flat = " ".join(v.lines)
+    return (not flat or bool(POINTS_LINE_RE.match(flat)) or _set_header(v) is not None or _is_theme_prompt(v)
+            or bool(LOOSE_PROMPT_RE.match(flat)) or bool(ANSWER_MARKER_RE.match(flat)))
+
+
+def _parse_repeats_from(views: List[SlideView], t: int) -> Optional[LvcRound]:
+    """A titled round whose clues are not numbered in order: the clue slides, the theme, then the same clue slides again,
+    each followed by its answer. The repeat itself shows which slides are clues."""
+    last = min(len(views), t + MAX_ROUND)
+    first = again = None
+    for i in range(t + 1, last):
+        if _is_furniture(views[i]):
+            continue
+        j = next((j for j in range(i + 3, last) if _same_slide(views[i], views[j])), None)
+        if j is not None:
+            first, again = i, j
+            break
+        if i - t > LOOKBACK:
+            return None
+    if first is None:
+        return None
+
+    clue_at: List[int] = []
+    shown_again: List[int] = []
+    j = again
+    for i in range(first, again):
+        if _is_furniture(views[i]):
+            continue
+        hit = next((k for k in range(j, last) if _same_slide(views[i], views[k])), None)
+        if hit is not None:
+            clue_at.append(i)
+            shown_again.append(hit)
+            j = hit + 1
+    if len(clue_at) < 3 or sum("?" in views[i].text for i in clue_at) > 0.3 * len(clue_at):
+        return None
+
+    usable = lambda v: bool(v.lines) and not _is_furniture(v) and not BOUNDARY_RE.match(v.first)
+    repeats = set(shown_again)
+    sets: List[LvcSet] = []
+    clues: List[LvcClue] = []
+    end = again
+    for n, (i, k) in enumerate(zip(clue_at, shown_again), start=1):
+        start_of_gap = clue_at[n - 2] + 1 if n > 1 else t + 1
+        header = next((views[h] for h in range(i - 1, start_of_gap - 1, -1)
+                       if _is_furniture(views[h]) and (_set_header(views[h]) or POINTS_LINE_RE.match(" ".join(views[h].lines)))), None)
+        own = next((POINTS_LINE_RE.match(ln) for ln in views[i].lines if POINTS_LINE_RE.match(ln)), None)
+        pts = own or (header and POINTS_RE.search("+" + header.text.split()[-1].lstrip("+")))
+        if header is not None or own or not sets:
+            sets.append(LvcSet(len(sets) + 1, int(pts.group(1)) if pts else None,
+                               int(pts.group(2)) if pts and pts.group(2) else None, header.n if header else None))
+        a = k + 1 if k + 1 < len(views) and k + 1 not in repeats and k + 1 <= last else None
+        if a is not None and (_is_furniture(views[a]) or BOUNDARY_RE.match(views[a].first)):
+            a = None
+        clues.append(LvcClue(n, views[i].n, sets[-1].set_no, " ".join(views[i].lines)[:400], views[a].n if a is not None else None))
+        end = max(end, a if a is not None else k)
+    paired = sum(c.answer_slide is not None for c in clues)
+    if paired * 2 < len(clues):
+        return None
+
+    late = False
+    theme = next((k for k in range(again - 1, clue_at[-1], -1) if usable(views[k]) or (views[k].media and not views[k].lines)), None)
+    if theme is None and end + 1 < len(views) and usable(views[end + 1]) and len(views[end + 1].lines) <= 3 \
+            and len(" ".join(views[end + 1].lines)) <= 60:
+        theme = end + 1                                 # the theme is shown last, after every clue's answer
+        end = theme
+        late = True
+    reasons = [] if theme is not None else ["theme answer slide not found"]
+    if late:
+        reasons.append("theme taken from the slide after the last answer: please check")
+    if theme is not None and not views[theme].lines:
+        reasons.append("the theme answer is only a picture")
+    prompt = next((k for k in range(clue_at[-1] + 1, again) if k != theme), None)
+    return LvcRound(start=views[t].n, end=views[end].n, clue_slides=[views[i].n for i in clue_at], sets=sets, clues=clues,
+                    preamble_slides=[views[k].n for k in range(t, first)],
+                    theme_prompt_slide=views[prompt].n if prompt is not None and (theme is None or prompt < theme) else None,
+                    theme_answer_slide=views[theme].n if theme is not None else None,
+                    reveal_slides=[views[k].n for k in range(again, end + 1) if k != theme],
+                    signals=["TITLE", "REPEATED_CLUES"], reasons=reasons,
+                    all_slides=[views[k].n for k in range(t, end + 1)], needs_review=late)
+
+
+def _add_repeat_rounds(vs: List[SlideView], out: List[LvcRound]) -> List[LvcRound]:
+    """Rounds the numbered reading missed, or read with a clue as the theme."""
+    at = {v.n: k for k, v in enumerate(vs)}
+    wrong = [r for r in out if r.theme_answer_slide is None or (
+        r.clues and _same_slide(vs[at[r.clues[0].slide]], vs[at[r.theme_answer_slide]]))]
+    kept = [r for r in out if r not in wrong]
+    for k, v in enumerate(vs):
+        if not LOOSE_TITLE_RE.search(" ".join(v.lines)) or any(r.start <= v.n <= r.end for r in kept):
+            continue
+        r = _parse_repeats_from(vs, k)
+        if r is not None and not any(r.start <= o.end and o.start <= r.end for o in kept):
+            kept.append(r)
+    for r in wrong:                                     # nothing better found: keep the first reading
+        if not any(r.start <= o.end and o.start <= r.end for o in kept):
+            kept.append(r)
+    return sorted(kept, key=lambda r: r.start)
+
+
 def find_lvc_rounds(views: Iterable[SlideView]) -> List[LvcRound]:
     """Every LVC round in a deck, in slide order, never overlapping."""
     vs = sorted(views, key=lambda v: v.n)
@@ -553,7 +679,7 @@ def find_lvc_rounds(views: Iterable[SlideView]) -> List[LvcRound]:
                 k = next(i for i, v in enumerate(vs) if v.n == r.end) + 1
                 continue
         k += 1
-    return out
+    return _add_repeat_rounds(vs, out)
 
 
 def lvc_rounds_of_parser_slides(slides: List[Dict[str, Any]]) -> List[LvcRound]:
