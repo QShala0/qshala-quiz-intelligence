@@ -7,7 +7,7 @@ import { HistoricalQuestion } from '../../lib/types';
 import { isPlaceholderIcon } from '../../lib/placeholderIcons';
 import QuestionFormatDisplay from './QuestionFormatDisplay';
 import FormatReviewBar from '../formats/FormatReviewBar';
-import { formatStyle, playModeLabel, ROUND_OPTIONS } from '../../lib/formatPayloads';
+import { formatStyle, isLvc, playModeLabel, ROUND_OPTIONS } from '../../lib/formatPayloads';
 import { api } from '../../lib/api';
 import { useConfirm, useToast } from '../ui';
 
@@ -264,8 +264,8 @@ function QuestionRow({
           </div>
         )}
 
-        {/* Clue and Answer Images Thumbnails (excluding placeholder camera icons) */}
-        {(cleanQImgs.length > 0 || cleanAnsImgs.length > 0) && (
+        {/* Clue and Answer Images Thumbnails (LvcView already shows every clue & answer picture inline) */}
+        {!isLvc(q.format_payload) && (cleanQImgs.length > 0 || cleanAnsImgs.length > 0) && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {cleanQImgs.slice(0, 3).map((imgUrl, i) => (
               <button

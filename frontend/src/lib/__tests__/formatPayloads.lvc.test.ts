@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { formatStyle, hasStructuredView, isConnect, isLvc, lvcClueAnswers, LvcPayload } from '../formatPayloads';
+import {
+  cleanLvcClueText, formatLvcClueParts, formatStyle, hasStructuredView, isConnect, isLvc, lvcClueAnswers, LvcPayload,
+} from '../formatPayloads';
 
 const extraction = { confidence: 0.9, needs_review: false, route: 'accept', reasons: [] };
 
@@ -40,5 +42,33 @@ describe('lvcClueAnswers (kept in step with backend lvc.per_clue_answers)', () =
   });
   it('prefers the value stored at ingestion', () => {
     expect(lvcClueAnswers(round(['a', 'b'], 'NONE'))).toBe('NONE');
+  });
+});
+
+describe('cleanLvcClueText and formatLvcClueParts', () => {
+  it('strips glitching SET headers while keeping normal English words starting with set', () => {
+    expect(cleanLvcClueText('SET 1')).toBe('');
+    expect(cleanLvcClueText('Set - 2 +30/-15')).toBe('');
+    expect(cleanLvcClueText('ANSWER? SET 1 +30')).toBe('');
+    expect(cleanLvcClueText('SET 3 According to Hindu mythology, the father of')).toBe(
+      'According to Hindu mythology, the father of',
+    );
+    expect(cleanLvcClueText('SET 3\nAccording to Hindu mythology, the father of')).toBe(
+      'According to Hindu mythology, the father of',
+    );
+    expect(cleanLvcClueText('Set of three monuments')).toBe('Set of three monuments');
+    expect(cleanLvcClueText('Sunset over the sea')).toBe('Sunset over the sea');
+  });
+
+  it('normalizes tabs and organizes multi-part clues cleanly', () => {
+    expect(cleanLvcClueText('Himalayas\t\tParliament House')).toBe('Himalayas \u00b7 Parliament House');
+    expect(formatLvcClueParts('Bye Bye / Famous book of Megasthanes / 10-9')).toEqual({
+      kind: 'bullets',
+      items: ['Bye Bye', 'Famous book of Megasthanes', '10-9'],
+    });
+    expect(formatLvcClueParts('Electrical Grids by Regen Energy\nA problem with complex grids.')).toEqual({
+      kind: 'lines',
+      items: ['Electrical Grids by Regen Energy', 'A problem with complex grids.'],
+    });
   });
 });

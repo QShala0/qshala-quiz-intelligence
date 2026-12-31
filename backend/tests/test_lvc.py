@@ -480,3 +480,30 @@ def test_long_table_clue_and_set_by_set_reveal():
     by_no = {x["slide_number"]: x for x in s}
     assert [by_no[x.answer_slide]["extracted_text"] for x in r.clues] == [f"Answer {i}" for i in range(1, 10)]
     assert r.end == n - 2                                              # stops before "Team Presentations"
+
+
+def test_clue_text_strips_set_headers_normalizes_tabs_and_keeps_shape_breaks():
+    s = [
+        _slide(1, "Long Visual Connect"),
+        _slide(2, "Set 1 +30/-15"),
+        _slide(3, "1.", "SET 1", pics=1),
+        _slide(4, "2.", "SET 2\nHimalayas\t\tParliament House", pics=2),
+        _slide(5, "3.", "Electrical Grids by Regen Energy", "A problem with complex grids.", pics=1),
+        _slide(6, "4.", "Set of three elements in nature", pics=1),
+        _slide(7, "What\u2019s the theme?"),
+        _slide(8, "The Theme"),
+        _slide(9, "1.", pics=1), _slide(10, "Answer 1"),
+        _slide(11, "2.", pics=2), _slide(12, "SET 2 Answer 2"),
+        _slide(13, "3.", pics=1), _slide(14, "Answer 3"),
+        _slide(15, "4.", pics=1), _slide(16, "Answer 4"),
+    ]
+    qs = _upload_extract(s)
+    lvc_rows = [q for q in qs if q.get("question_format") == "LVC"]
+    assert len(lvc_rows) == 1
+    clues = {c["n"]: c for st in lvc_rows[0]["format_payload"]["sets"] for c in st["clues"]}
+    assert clues[1]["text"] == ""
+    assert clues[2]["text"] == "Himalayas \u00b7 Parliament House"
+    assert clues[2]["answer"] == "Answer 2"
+    assert clues[3]["text"] == "Electrical Grids by Regen Energy\nA problem with complex grids."
+    assert clues[4]["text"] == "Set of three elements in nature"
+    assert "\n" not in lvc_rows[0]["question_text"]

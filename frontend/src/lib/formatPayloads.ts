@@ -131,6 +131,44 @@ export function lvcClueAnswers(p: LvcPayload): LvcClueAnswers | null {
   return 'NONE';
 }
 
+const LVC_SET_PREFIX_RE =
+  /^\W*(?:answer\s*\?\s*)?set\s*[-\u2013\u2014:]?\s*\d{1,2}(?:\s*\+\s*\d+(?:\s*\/\s*[-\u2013\u2212]?\s*\d+)?)?(?=\s|$|[:.\-\u2013\u2014])[:.\-\u2013\u2014\s]*/i;
+
+/** Remove glitching "SET 1" / "Set - 2 +30/-15" header text from an LVC clue and tidy tab spacing. Display only. */
+export function cleanLvcClueText(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const cleanedLines: string[] = [];
+  for (const rawLine of raw.replace(/\r\n?/g, '\n').split('\n')) {
+    const line = rawLine.replace(/\t+/g, ' \u00b7 ').replace(/ {2,}/g, ' ').trim();
+    if (!line) continue;
+    const stripped = line.replace(LVC_SET_PREFIX_RE, '').trim();
+    if (stripped) cleanedLines.push(stripped);
+  }
+  return cleanedLines.join('\n');
+}
+
+export interface LvcClueParts {
+  kind: 'lines' | 'bullets';
+  items: string[];
+}
+
+/** Organize cleaned LVC clue text into scannable lines or bullets (splitting multi-part "/" or long ";" lists). */
+export function formatLvcClueParts(raw: string | null | undefined): LvcClueParts {
+  const cleaned = cleanLvcClueText(raw);
+  if (!cleaned) return { kind: 'lines', items: [] };
+  const lines = cleaned.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (lines.length === 1) {
+    const single = lines[0];
+    const slashParts = single.split(/\s+\/\s+/).map((p) => p.trim()).filter(Boolean);
+    if (slashParts.length >= 3) return { kind: 'bullets', items: slashParts };
+    if (single.length > 140) {
+      const semiParts = single.split(/;\s+/).map((p) => p.trim()).filter(Boolean);
+      if (semiParts.length >= 3) return { kind: 'bullets', items: semiParts };
+    }
+  }
+  return { kind: 'lines', items: lines };
+}
+
 function obj(p: unknown): Record<string, unknown> | null {
   return p && typeof p === 'object' && !Array.isArray(p) ? (p as Record<string, unknown>) : null;
 }
