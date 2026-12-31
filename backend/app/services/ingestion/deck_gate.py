@@ -25,9 +25,8 @@ logger = logging.getLogger(__name__)
 
 GATE_VERSION = "shadow-v1"
 
-PPTX_EXTENSIONS = {".pptx", ".ppt"}
-NOT_A_QUIZ_THRESHOLD = 0.15
-NO_YIELD_MIN_SLIDES = 12
+NEAR_ZERO_YIELD_MAX_QUESTIONS = 2
+NEAR_ZERO_YIELD_MIN_SLIDES = 12
 YIELD_GAP_MIN_Q_SLIDES = 10
 YIELD_GAP_LOW_RATIO = 0.6
 YIELD_GAP_HIGH_RATIO = 1.5
@@ -35,8 +34,7 @@ YIELD_GAP_HIGH_RATIO = 1.5
 # Priority order when multiple rules trigger on the same deck.
 RULE_PRIORITY = (
     "SECRET_IN_DECK",
-    "NOT_A_QUIZ",
-    "NO_YIELD",
+    "NEAR_ZERO_YIELD",
     "BULK_FAULT",
     "YIELD_GAP",
 )
@@ -98,41 +96,6 @@ def slide_has_secret(slide: Dict[str, Any]) -> bool:
     return False
 
 
-def _count_round_headers(slides: Sequence[Dict[str, Any]], analysis: Any = None) -> int:
-    roles = getattr(analysis, "roles", None) if analysis is not None else None
-    count = 0
-    for slide in slides:
-        stype = (slide.get("slide_type") or "").strip().upper()
-        sn = slide.get("slide_number")
-        role_name = None
-        if roles is not None and sn is not None:
-            try:
-                role_obj = roles.get(int(sn))
-                role_name = getattr(role_obj, "role", None)
-            except (TypeError, ValueError):
-                role_name = None
-        if role_name == "ROUND_HEADER" or stype == "ROUND_HEADER":
-            count += 1
-        elif roles is None and stype == "SECTION_MARKER":
-            count += 1
-    return count
-
-
-def compute_quiz_score(slides: Sequence[Dict[str, Any]], analysis: Any = None) -> float:
-    """Compute 0.5*(QUESTION/total) + 0.3*(ANSWER/total) + 0.2*(1 if ROUND_HEADER >= 2 else 0)."""
-    total = len(slides)
-    if total == 0:
-        return 0.0
-    q_slides = sum(1 for s in slides if (s.get("slide_type") or "").strip().upper() == "QUESTION")
-    a_slides = sum(1 for s in slides if (s.get("slide_type") or "").strip().upper() == "ANSWER")
-    round_headers = _count_round_headers(slides, analysis=analysis)
-    return (
-        0.5 * (q_slides / total)
-        + 0.3 * (a_slides / total)
-        + (0.2 if round_headers >= 2 else 0.0)
-    )
-
-
 def evaluate_deck_gate(
     *,
     filename: str,
@@ -145,21 +108,17 @@ def evaluate_deck_gate(
 
     Rules evaluated:
       - SECRET_IN_DECK: credential pattern hit on any slide (1 hit enough).
-      - NOT_A_QUIZ: PPTX only; quiz_score < 0.15.
-      - NO_YIELD: extracted == 0 and slide_count >= 12.
+      - NEAR_ZERO_YIELD: extracted <= 2 and slide_count >= 12.
       - BULK_FAULT: adopted directly from PR #114 `deck_check["whole_deck_held"]`.
       - YIELD_GAP: (extracted / QUESTION slides) <= 0.6 or >= 1.5 when QUESTION slides >= 10.
 
-    NO_ANSWER_LAYER is intentionally excluded: it overlaps with PR #114's per-question
-    `deck_check` (both can fire on the same deck) and PR #114 takes precedence.
+    NO_ANSWER_LAYER is intentionally excluded (overlaps PR #114's per-question `deck_check`),
+    and NOT_A_QUIZ (`quiz_score`) was dropped because its scores interleaved pitch decks and quizzes.
     """
-    ext = os.path.splitext(filename or "")[1].lower()
     slide_count = len(slides)
     extracted_count = len(extracted_questions)
     q_slides = sum(1 for s in slides if (s.get("slide_type") or "").strip().upper() == "QUESTION")
     a_slides = sum(1 for s in slides if (s.get("slide_type") or "").strip().upper() == "ANSWER")
-    round_headers = _count_round_headers(slides, analysis=analysis)
-    quiz_score = compute_quiz_score(slides, analysis=analysis)
 
     by_code: Dict[str, str] = {}
 
@@ -174,15 +133,10 @@ def evaluate_deck_gate(
             f"Credential pattern detected on slide(s): {', '.join(secret_slides[:10])}"
         )
 
-    if ext in PPTX_EXTENSIONS and quiz_score < NOT_A_QUIZ_THRESHOLD:
-        by_code["NOT_A_QUIZ"] = (
-            f"Low quiz score {quiz_score:.3f} < {NOT_A_QUIZ_THRESHOLD:.2f} "
-            f"(questions={q_slides}, answers={a_slides}, round_headers={round_headers}, slides={slide_count})"
-        )
-
-    if extracted_count == 0 and slide_count >= NO_YIELD_MIN_SLIDES:
-        by_code["NO_YIELD"] = (
-            f"Zero questions extracted across {slide_count} slides (>= {NO_YIELD_MIN_SLIDES})"
+    if extracted_count <= NEAR_ZERO_YIELD_MAX_QUESTIONS and slide_count >= NEAR_ZERO_YIELD_MIN_SLIDES:
+        q_word = "question" if extracted_count == 1 else "questions"
+        by_code["NEAR_ZERO_YIELD"] = (
+            f"{extracted_count} {q_word} extracted from {slide_count} slides"
         )
 
     if isinstance(deck_check, dict) and deck_check.get("whole_deck_held"):
@@ -210,8 +164,6 @@ def evaluate_deck_gate(
         "extracted_count": extracted_count,
         "question_slides": q_slides,
         "answer_slides": a_slides,
-        "round_header_slides": round_headers,
-        "quiz_score": round(quiz_score, 4),
         "yield_ratio": round(yield_ratio, 4) if yield_ratio is not None else None,
         "triggered_codes": [code for code, _ in ordered],
     }

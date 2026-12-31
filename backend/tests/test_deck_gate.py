@@ -17,7 +17,6 @@ from backend.app.models.question import Question, generate_uuid
 from backend.app.services.ingestion.deck_check import DECK_REASON
 from backend.app.services.ingestion.deck_gate import (
     GATE_VERSION,
-    compute_quiz_score,
     evaluate_deck_gate,
     run_shadow_gate,
 )
@@ -90,78 +89,49 @@ def _make_questions(n: int) -> List[Dict[str, Any]]:
     ]
 
 
-# ------------------------------------------------------------------ NOT_A_QUIZ
+# ------------------------------------------------------------------ NEAR_ZERO_YIELD
 
-def test_not_a_quiz_fires_below_threshold_on_pptx_only():
-    # 20 slides: 1 QUESTION, 0 ANSWER, 0 ROUND_HEADER => 0.5*(1/20) = 0.025 < 0.15
-    slides = _make_slides(question=1, other=19)
-    ev = evaluate_deck_gate(
-        filename="company_all_hands.pptx",
-        slides=slides,
+def test_near_zero_yield_threshold_and_slide_count_floor():
+    # slide_count == 11 (below floor 12): NEAR_ZERO_YIELD must NOT fire even with 0..2 extracted
+    slides_11 = _make_slides(question=6, answer=5)
+    for count in (0, 1, 2):
+        ev_11 = evaluate_deck_gate(
+            filename="small_deck.pptx",
+            slides=slides_11,
+            extracted_questions=_make_questions(count),
+        )
+        assert "NEAR_ZERO_YIELD" not in ev_11.metrics["triggered_codes"]
+
+    # slide_count == 15 with 1 extracted (pitch-like deck): fires NEAR_ZERO_YIELD with singular wording
+    slides_15 = _make_slides(question=5, other=10)
+    ev_15_one = evaluate_deck_gate(
+        filename="pitch_one.pptx",
+        slides=slides_15,
         extracted_questions=_make_questions(1),
     )
-    assert ev.triggered is True
-    assert "NOT_A_QUIZ" in ev.metrics["triggered_codes"]
-    assert ev.metrics["quiz_score"] < 0.15
+    assert ev_15_one.triggered is True
+    assert ev_15_one.reason_code == "NEAR_ZERO_YIELD"
+    assert ev_15_one.reason_text == "1 question extracted from 15 slides"
 
-    # Exactly 0.15 does NOT fire: 10 slides with 3 QUESTION => 0.5*(3/10) = 0.15
-    borderline = _make_slides(question=3, other=7)
-    ev_border = evaluate_deck_gate(
-        filename="borderline.pptx",
-        slides=borderline,
+    # slide_count == 12 with 0 or 2 extracted: fires NEAR_ZERO_YIELD with plural wording
+    slides_12 = _make_slides(question=6, answer=6)
+    for count in (0, 2):
+        ev_12 = evaluate_deck_gate(
+            filename="low_extract.pptx",
+            slides=slides_12,
+            extracted_questions=_make_questions(count),
+        )
+        assert ev_12.triggered is True
+        assert "NEAR_ZERO_YIELD" in ev_12.metrics["triggered_codes"]
+        assert ev_12.reason_text == f"{count} questions extracted from 12 slides"
+
+    # slide_count == 12 with 3 extracted: NEAR_ZERO_YIELD must NOT fire
+    ev_12_three = evaluate_deck_gate(
+        filename="three_extract.pptx",
+        slides=slides_12,
         extracted_questions=_make_questions(3),
     )
-    assert ev_border.metrics["quiz_score"] == pytest.approx(0.15)
-    assert "NOT_A_QUIZ" not in ev_border.metrics["triggered_codes"]
-
-    # Round headers threshold: >= 2 adds +0.2 -> clears 0.15; 1 does not
-    two_rounds = _make_slides(round_header=2, other=18)
-    assert compute_quiz_score(two_rounds) == pytest.approx(0.2)
-    ev_two = evaluate_deck_gate(
-        filename="two_rounds.pptx",
-        slides=two_rounds,
-        extracted_questions=[],
-    )
-    assert "NOT_A_QUIZ" not in ev_two.metrics["triggered_codes"]
-
-    # PDF is left to PR #114 is_non_quiz_pdf: NOT_A_QUIZ must not fire on .pdf
-    ev_pdf = evaluate_deck_gate(
-        filename="handout.pdf",
-        slides=_make_slides(other=5),
-        extracted_questions=_make_questions(1),
-    )
-    assert "NOT_A_QUIZ" not in ev_pdf.metrics["triggered_codes"]
-
-
-# ------------------------------------------------------------------ NO_YIELD
-
-def test_no_yield_threshold_and_slide_count_floor():
-    # slide_count == 11 (below floor 12): NO_YIELD must NOT fire
-    slides_11 = _make_slides(question=6, answer=5)
-    ev_11 = evaluate_deck_gate(
-        filename="small_zero.pptx",
-        slides=slides_11,
-        extracted_questions=[],
-    )
-    assert "NO_YIELD" not in ev_11.metrics["triggered_codes"]
-
-    # slide_count == 12 with 0 extracted: fires NO_YIELD
-    slides_12 = _make_slides(question=6, answer=6)
-    ev_12 = evaluate_deck_gate(
-        filename="empty_extract.pptx",
-        slides=slides_12,
-        extracted_questions=[],
-    )
-    assert ev_12.triggered is True
-    assert "NO_YIELD" in ev_12.metrics["triggered_codes"]
-
-    # slide_count == 12 with 1 extracted: NO_YIELD must NOT fire
-    ev_12_one = evaluate_deck_gate(
-        filename="one_extract.pptx",
-        slides=slides_12,
-        extracted_questions=_make_questions(1),
-    )
-    assert "NO_YIELD" not in ev_12_one.metrics["triggered_codes"]
+    assert "NEAR_ZERO_YIELD" not in ev_12_three.metrics["triggered_codes"]
 
 
 # ------------------------------------------------------------------ YIELD_GAP
@@ -358,7 +328,7 @@ def test_no_answer_layer_overlaps_pr114_so_pr114_wins():
 # ------------------------------------------------------------------ Shadow persistence + non-interference
 
 def test_shadow_gate_writes_shadow_row_without_modifying_pipeline(monkeypatch):
-    """Run IngestionPipeline on a deck that triggers NOT_A_QUIZ/NO_YIELD shadow holds and verify
+    """Run IngestionPipeline on a deck that triggers NEAR_ZERO_YIELD shadow hold and verify
     Questions ingest normally while HeldDeck is recorded cleanly as status='shadow'."""
     from backend.app.services.ingestion.pipeline import IngestionPipeline
 
@@ -411,7 +381,7 @@ def test_shadow_gate_writes_shadow_row_without_modifying_pipeline(monkeypatch):
             assert len(shadow_rows) == 1
             row = shadow_rows[0]
             assert row.gate_version == GATE_VERSION
-            assert row.reason_code in ("NOT_A_QUIZ", "NO_YIELD")
+            assert row.reason_code == "NEAR_ZERO_YIELD"
             assert row.slide_count == 14
             assert verify.query(Question).filter(Question.document_id == doc_id).count() == 0
         finally:

@@ -27,8 +27,6 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from backend.app.services.ingestion.deck_gate import (  # noqa: E402
-    NO_YIELD_MIN_SLIDES,
-    NOT_A_QUIZ_THRESHOLD,
     YIELD_GAP_HIGH_RATIO,
     YIELD_GAP_LOW_RATIO,
     evaluate_deck_gate,
@@ -40,8 +38,6 @@ from backend.app.services.ingestion.slide_classifier import SlideClassifier  # n
 
 def _format_rule_line(code: str, m: Dict[str, object], deck_check: dict | None) -> str:
     q_slides = int(m.get("question_slides") or 0)
-    a_slides = int(m.get("answer_slides") or 0)
-    r_slides = int(m.get("round_header_slides") or 0)
     total = int(m.get("slide_count") or 0)
     extracted = int(m.get("extracted_count") or 0)
 
@@ -51,14 +47,9 @@ def _format_rule_line(code: str, m: Dict[str, object], deck_check: dict | None) 
             f"YIELD_GAP: {extracted} questions from {q_slides} question slides "
             f"({ratio:.2f}, range {YIELD_GAP_LOW_RATIO:.1f}-{YIELD_GAP_HIGH_RATIO:.1f})"
         )
-    if code == "NOT_A_QUIZ":
-        score = float(m.get("quiz_score") or 0.0)
-        return (
-            f"NOT_A_QUIZ: quiz_score {score:.2f} (threshold {NOT_A_QUIZ_THRESHOLD:.2f}; "
-            f"{q_slides} QUESTION, {a_slides} ANSWER, {r_slides} round headers)"
-        )
-    if code == "NO_YIELD":
-        return f"NO_YIELD: 0 questions extracted from {total} slides (floor {NO_YIELD_MIN_SLIDES})"
+    if code == "NEAR_ZERO_YIELD":
+        q_word = "question" if extracted == 1 else "questions"
+        return f"NEAR_ZERO_YIELD: {extracted} {q_word} extracted from {total} slides"
     if code == "SECRET_IN_DECK":
         return "SECRET_IN_DECK: credential pattern detected (slide text redacted)"
     if code == "BULK_FAULT":
@@ -98,10 +89,9 @@ def check_one_deck(path: Path) -> int:
     for code in m["triggered_codes"]:
         print(f"  {_format_rule_line(code, m, extractor.deck_check)}", flush=True)
     if not ev.triggered:
-        score = float(m.get("quiz_score") or 0.0)
         ratio = m.get("yield_ratio")
         ratio_str = f"{ratio:.2f}" if isinstance(ratio, float) else "n/a"
-        print(f"  checks clear: quiz_score {score:.2f}, yield_ratio {ratio_str}", flush=True)
+        print(f"  checks clear: yield_ratio {ratio_str}", flush=True)
     return 1 if ev.triggered else 0
 
 
