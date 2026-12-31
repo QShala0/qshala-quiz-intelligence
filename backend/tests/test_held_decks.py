@@ -554,10 +554,66 @@ def test_rerun_held_deck_downloads_quarantine_and_returns_diff(monkeypatch):
     data = res.json()
     assert data["held_deck_id"] == deck_id
     assert data["now_clean"] >= 1
-    assert data["now_clean"] + data["still_failing"] >= 2
+    assert data["now_clean"] + data["still_failing"] + data["changed_unmatched"] >= 2
 
     q_after = SessionLocal()
     try:
         assert q_after.query(Question).count() == count_before
     finally:
         q_after.close()
+
+
+def test_rerun_unmatched_text_and_slide_range_goes_to_changed_unmatched_bucket(monkeypatch):
+    """Condition 2: candidate whose text and slide_range both fail to match lands in changed_unmatched."""
+    fake_r2 = _FakeR2Service()
+    pptx_bytes = _make_synthetic_pptx_bytes()
+    sha = hashlib.sha256(pptx_bytes).hexdigest()
+    key = fake_r2.pin_quarantine_source(sha, "changed_layout.pptx", data=pptx_bytes)
+    monkeypatch.setattr("backend.app.services.held_decks_service.get_r2_service", lambda: fake_r2)
+
+    db = SessionLocal()
+    try:
+        hd = HeldDeck(
+            id=str(uuid.uuid4()),
+            filename="changed_layout.pptx",
+            source_sha256=sha,
+            quarantine_r2_key=key,
+            parser_version="2026-12.1",
+            gate_version="gate-v1",
+            reason_code="BULK_FAULT",
+            reason_text="Held before parser fix.",
+            slide_count=4,
+            candidate_count=1,
+            status="held",
+            held_at=datetime.now(timezone.utc),
+        )
+        db.add(hd)
+        db.flush()
+        # Neither stem/answer nor slide_range ("Slide 99-100") matches anything in _make_synthetic_pptx_bytes()
+        cand = HeldDeckCandidate(
+            id=str(uuid.uuid4()),
+            held_deck_id=hd.id,
+            position=0,
+            slide_range="Slide 99-100",
+            question_text="Legacy garbled text before splitter fix",
+            answer_text="Legacy garbled answer",
+            payload={"question_format": "STANDARD_QA"},
+            fault_codes=["LOW_CONFIDENCE_FORMAT"],
+            salvageable=True,
+        )
+        db.add(cand)
+        db.commit()
+        deck_id = hd.id
+        cand_id = cand.id
+    finally:
+        db.close()
+
+    admin = TestClient(app, cookies=_auth_cookies("admin"))
+    res = admin.post(f"/held-decks/{deck_id}/rerun", headers={"Origin": "http://testserver"})
+    assert res.status_code == 200
+    data = res.json()
+    assert data["changed_unmatched"] == 1
+    assert data["still_failing"] == 0
+    matched_items = [it for it in data["items"] if it["candidate_id"] == cand_id]
+    assert len(matched_items) == 1
+    assert matched_items[0]["bucket"] == "changed_unmatched"

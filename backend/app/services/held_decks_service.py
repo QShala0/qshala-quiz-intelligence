@@ -141,6 +141,7 @@ def rerun_held_deck(
     now_clean = 0
     still_failing = 0
     newly_held = 0
+    changed_unmatched = 0
 
     for cand in held_deck.candidates:
         old_codes = list(cand.fault_codes or [])
@@ -156,15 +157,15 @@ def rerun_held_deck(
                 break
 
         if match is None:
-            still_failing += 1
+            changed_unmatched += 1
             items.append({
-                "bucket": "still_failing",
+                "bucket": "changed_unmatched",
                 "candidate_id": cand.id,
                 "slide_range": cand.slide_range,
                 "question_text": cand.question_text,
                 "answer_text": cand.answer_text,
                 "old_fault_codes": old_codes,
-                "new_fault_codes": old_codes or ["EXTRACTION_MISSING"],
+                "new_fault_codes": [],
                 "salvageable": bool(cand.salvageable),
             })
             continue
@@ -217,6 +218,7 @@ def rerun_held_deck(
         "now_clean": now_clean,
         "still_failing": still_failing,
         "newly_held": newly_held,
+        "changed_unmatched": changed_unmatched,
         "items": items,
     }
 

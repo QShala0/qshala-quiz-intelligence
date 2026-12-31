@@ -70,7 +70,7 @@ class HeldDeckSalvageResponse(BaseModel):
 
 
 class HeldDeckRerunDiffItem(BaseModel):
-    bucket: Literal["now_clean", "still_failing", "newly_held"]
+    bucket: Literal["now_clean", "still_failing", "newly_held", "changed_unmatched"]
     candidate_id: Optional[str] = None
     slide_range: Optional[str] = None
     question_text: str = ""
@@ -87,6 +87,7 @@ class HeldDeckRerunResponse(BaseModel):
     now_clean: int
     still_failing: int
     newly_held: int
+    changed_unmatched: int = 0
     items: List[HeldDeckRerunDiffItem] = []
 
 
