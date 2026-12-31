@@ -73,7 +73,7 @@ _ROUND_ANYWHERE_RE = re.compile(r"\bround\s*(\d+)\b", re.I)
 _TOPIC_BOARD_RE = re.compile(r"^\W*topics?\b", re.I)
 
 _LADDER_PAIR_RE = re.compile(r"([+\-–]?\s*\d+)\s*/\s*([+\-–]?\s*\d+)")
-_CLUE_LABEL_RE = re.compile(r"(?:Q\d+\.\s*)?Clue\s*[–—:-]?\s*\d", re.I)
+_CLUE_LABEL_RE = re.compile(r"(?:Q?\s*\.?\s*\d+\s*\.?\s*)?\bClue\s*[–—:#-]*\s*(\d)\b", re.I)
 # "Ready for the 2nd question?", "Let's get started!", "Any guesses?": said between questions, never a question.
 _BUMPER_RE = re.compile(
     r"^\W*(?:(?:are\s+(?:you|we)\s+)?ready\b.*|(?:any|your)\s+guesses|let.?s\s+(?:begin|get\s+started|start|go|get\s+into)\b.*|"
@@ -530,6 +530,8 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
             u.extra_answer_slides = [x for x in r.reveal_slides if x in pos]
             if ans_idx is None:
                 u.needs_review, u.review_reason = True, "LVC round: theme answer slide not found"
+            elif r.needs_review:
+                u.needs_review, u.review_reason = True, r.reasons[-1]
             units.append(u)
             claimed.update(r.all_slides)
             end_idx = pos[r.end]
@@ -694,6 +696,18 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
             i += 1
             continue
 
+        if n not in claimed and _is_clue(s, 1) and i + 3 < len(nums) and _is_clue(by_no[nums[i + 1]], 2) \
+                and _is_clue(by_no[nums[i + 2]], 3) and roles[nums[i + 3]].role == CONTENT \
+                and not _is_clue(by_no[nums[i + 3]], None) and _norm(by_no[nums[i + 3]].get("extracted_text")):
+            # three labelled clues and then the answer, with no ANSWER slide in between
+            u = make_unit([i, i + 1, i + 2], None, i + 3, False)
+            units.append(u)
+            claimed.update({*u.content_slides, nums[i + 3]})
+            last_boundary_idx = i + 3
+            rules_open = False
+            i += 4
+            continue
+
         followed_by_marker = i + 1 < len(nums) and roles[nums[i + 1]].role == ANSWER_MARKER
         is_explicit_instr = bool(re.match(r"^\s*(?:instructions?|introduction|scoring|varieties\s+of\s+questions|marking\s+scheme)\b", _norm(s.get("extracted_text")), re.I))
         if (not followed_by_marker or is_explicit_instr) and looks_like_rules(s, 1 if (is_explicit_instr or (rules_open and cur_round is not None)) else 2):
@@ -806,6 +820,12 @@ def _shown_run(run: List[int], nums: List[int], by_no: Dict[int, Dict[str, Any]]
             start -= 1
         return before[start:], tail
     return tail, []
+
+
+def _is_clue(slide: Dict[str, Any], number: Optional[int]) -> bool:
+    """The slide carries the label "Clue <number>" (any number when None)."""
+    m = next((m for t in _shape_text_list(slide) for m in [_CLUE_LABEL_RE.match(t.strip())] if m), None)
+    return bool(m) and (number is None or int(m.group(1)) == number)
 
 
 def _is_lead_in(slide: Dict[str, Any]) -> bool:

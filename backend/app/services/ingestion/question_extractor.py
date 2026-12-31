@@ -1432,7 +1432,9 @@ class QuestionExtractor:
                 continue
 
             # Check if this line is an option: (A), A., A), [A], 1., 1)
-            if re.match(r"^(\([A-D1-4]\)|\[[A-D1-4]\]|[A-D1-4][\.\)])\s+", norm_line, re.IGNORECASE):
+            # "A. On which wall is this? B. What do the marks show?" are two questions, not choices.
+            if (re.match(r"^(\([A-D1-4]\)|\[[A-D1-4]\]|[A-D1-4][\.\)])\s+", norm_line, re.IGNORECASE)
+                    and not norm_line.endswith("?")):
                 options.append(norm_line)
             else:
                 if not options:
