@@ -233,3 +233,29 @@ def test_duplicate_resolve_keep_candidate():
                 purge_document(db, d)
         db.close()
 
+
+
+def test_detail_shows_the_notes_under_the_questions_own_slides():
+    from backend.app.models.document import Slide
+    doc_id, qid = str(uuid.uuid4()), str(uuid.uuid4())
+    db = SessionLocal()
+    try:
+        db.add(Document(id=doc_id, filename="notes.pptx", title="notes", file_type="pptx", storage_path="notes.pptx"))
+        db.flush()
+        notes = {3: "Someone else's note", 4: "Source: https://example.com/a", 5: "  ", 6: "Why it is so.", 7: "Not ours"}
+        slides = {n: Slide(document_id=doc_id, slide_number=n, speaker_notes=t) for n, t in notes.items()}
+        db.add_all(slides.values())
+        db.flush()
+        db.add(Question(id=qid, document_id=doc_id, slide_id=slides[4].id, answer_slide_id=slides[6].id, question_text="Q?",
+                        answer="A", explanation="Because.", topic="Science", source_slide_range="Slide 4-6"))
+        db.commit()
+        d = client.get(f"{API}/questions/{qid}/detail").json()
+        assert d["explanation"] == "Because."
+        assert d["slide_notes"] == [{"slide_number": 4, "text": "Source: https://example.com/a"},
+                                    {"slide_number": 6, "text": "Why it is so."}]
+    finally:
+        db.query(Question).filter(Question.id == qid).delete()
+        db.query(Slide).filter(Slide.document_id == doc_id).delete()
+        db.query(Document).filter(Document.id == doc_id).delete()
+        db.commit()
+        db.close()

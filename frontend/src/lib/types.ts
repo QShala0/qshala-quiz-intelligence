@@ -228,6 +228,9 @@ export interface QuestionDetail {
   question_images: string[];
   answer_images: string[];
   visual_clues?: string | null;
+  explanation?: string | null;
+  /** Notes written under the question's slides (explanations, sources). Read only. */
+  slide_notes?: { slide_number: number; text: string }[];
   meta: QuestionMeta;
   deck: DeckMeta;
   topic_paths: TopicPath[];
