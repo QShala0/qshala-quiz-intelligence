@@ -63,6 +63,25 @@ KEEP = ("question_text", "answer", "question_format", "options", "format_payload
         "question_videos", "answer_videos", "question_audio", "answer_audio", "explanation", "source_slide_range")
 
 
+def normalize_proposal_format(proposal: Dict[str, Any], stored_round: Optional[str]) -> None:
+    """Bring a fresh extraction to the formats-and-rounds rules (PR 108), in place.
+
+    Extractions cached before PR 108 can carry BUZZER / POTPOURRI as the format, or STEPPED_CLUE: the round moves to
+    ``round_type``, the format becomes what the question looks like, STEPPED_CLUE is written as THREE_CLUE. A round the
+    stored row already has is never dropped by a re-extraction that does not name one."""
+    from backend.app.services.ingestion.question_normalizer import FORMAT_ALIASES
+    from backend.app.services.ingestion.round_types import normalize_round_type, split_round_from_format
+
+    split_round_from_format(proposal)
+    fmt = proposal.get("question_format") or "STANDARD_QA"
+    proposal["question_format"] = FORMAT_ALIASES.get(fmt, fmt)
+    payload = proposal.get("format_payload")
+    if isinstance(payload, dict) and payload.get("type") in FORMAT_ALIASES:
+        payload["type"] = FORMAT_ALIASES[payload["type"]]
+    if proposal.get("round_type") is None:
+        proposal["round_type"] = normalize_round_type(stored_round)
+
+
 def slide_span(rng: Optional[str], fallback: Optional[int] = None) -> Tuple[int, int]:
     m = _RANGE.search(rng or "")
     if not m:
@@ -151,7 +170,7 @@ def _media_keys(obj, doc_id: str) -> List[str]:
 
 
 STATE_COLS = ("question_text", "answer", "question_format", "question_type", "options", "format_payload",
-              "question_images", "answer_images", "format_needs_review", "source_slide_range", "anomalies_json")
+              "question_images", "answer_images", "format_needs_review", "source_slide_range", "anomalies_json", "round_type")
 ROLLBACK_COLS = tuple(dict.fromkeys(KEEP + STATE_COLS + ("content_hash", "guard_version", "image_refs", "explanation")))
 ACTOR = "script:remediate_wave12_replace"
 APPLY_GROUPS = ("REPLACE", "LVC", "RECLASSIFY", "TRASH", "SAME")     # SAME only when it releases a held row
@@ -267,11 +286,12 @@ class Planner:
         else:
             chosen = [max(cands, key=lambda c: (c[0], -abs(c[3][0] - span[0])))]
         lead = chosen[0][2]
-        fmt = lead.get("question_format") or "STANDARD_QA"
+        proposal = {k: copy.deepcopy(lead.get(k)) for k in KEEP}
+        proposal["question_format"] = lead.get("question_format") or "STANDARD_QA"
+        normalize_proposal_format(proposal, getattr(q, "round_type", None))
+        fmt = proposal["question_format"]
         if fmt == "LVC" and row.get("group") != "SPLIT":
             row["group"] = "LVC"
-        proposal = {k: copy.deepcopy(lead.get(k)) for k in KEEP}
-        proposal["question_format"] = fmt
         if fmt == "LVC" and isinstance(proposal.get("format_payload"), dict):
             from backend.app.services.ingestion.lvc import per_clue_answers
             proposal["format_payload"].setdefault("per_clue_answers", per_clue_answers(proposal["format_payload"]))
@@ -282,7 +302,7 @@ class Planner:
         keys = _media_keys(proposal, q.document_id)
         missing = [k for k in keys if not self.in_r2(k)]
         same = (norm(proposal.get("question_text")) == norm(q.question_text) and norm(proposal.get("answer")) == norm(q.answer)
-                and fmt == q.question_format)
+                and fmt == q.question_format and proposal.get("round_type") == getattr(q, "round_type", None))
         if missing:
             # the replacement names pictures that are not in R2 (the stored row's are): it would come back broken
             row["group"] = "MEDIA_MISSING"
@@ -452,7 +472,7 @@ def cmd_apply(args) -> int:
             before = {c: copy.deepcopy(getattr(q, c, None)) for c in EMBED_INPUTS}
             was_held = bool(q.format_needs_review)
             for c, val in prop.items():
-                if c in ("question_text", "answer", "question_format", "options"):
+                if c in ("question_text", "answer", "question_format", "options", "round_type"):
                     log_edit(db, q.id, c, getattr(q, c), val, kind="EDIT", actor=ACTOR)
                 setattr(q, c, val)
             db.flush()

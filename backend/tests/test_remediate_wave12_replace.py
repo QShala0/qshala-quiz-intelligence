@@ -74,3 +74,20 @@ def test_stored_codes_reads_plain_codes_and_dicts():
     class Q:
         anomalies_json = ["VISUAL_ANSWER_IN_IMAGE", {"code": "TOPIC_MISSING"}, 3]
     assert g8.stored_codes(Q()) == {"VISUAL_ANSWER_IN_IMAGE", "TOPIC_MISSING"}
+
+
+def test_proposal_formats_follow_formats_and_rounds():
+    # an extraction cached before PR 108: the round was the format
+    p = {"question_format": "POTPOURRI", "question_images": ["https://x/q.png"], "format_payload": {"type": "POTPOURRI"}}
+    g8.normalize_proposal_format(p, None)
+    assert p["round_type"] == "POTPOURRI" and p["question_format"] == "VISUAL_CLUE"
+    assert p["format_payload"]["type"] == "VISUAL_CLUE"
+    # STEPPED_CLUE is only ever read: written as THREE_CLUE
+    p = {"question_format": "STEPPED_CLUE", "format_payload": {"type": "STEPPED_CLUE", "clues": []}}
+    g8.normalize_proposal_format(p, None)
+    assert p["question_format"] == "THREE_CLUE" and p["format_payload"]["type"] == "THREE_CLUE"
+    # a re-extraction that names no round keeps the stored row's round
+    p = {"question_format": "STANDARD_QA", "format_payload": None}
+    g8.normalize_proposal_format(p, "BUZZER")
+    assert p["round_type"] == "BUZZER" and p["question_format"] == "STANDARD_QA"
+    assert "round_type" in g8.STATE_COLS
