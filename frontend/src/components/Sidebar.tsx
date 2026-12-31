@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -9,11 +9,14 @@ import {
   Sparkles,
   FileText,
   UploadCloud,
+  ShieldAlert,
   Settings,
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
 import { useSidebar } from '../context/SidebarContext';
+import { useAuth } from '../context/AuthContext';
+import { api } from '../lib/api';
 import { Logo, QT, useToast } from './ui';
 import Confetti from './ui/Confetti';
 
@@ -33,16 +36,44 @@ export const NAV_ITEMS = [
   { label: 'Create Quiz', href: '/generate', icon: Sparkles },
   { label: 'Generated Quizzes', href: '/quizzes', icon: FileText },
   { label: 'Import', href: '/uploads', icon: UploadCloud },
+  { label: 'Needs Review', href: '/review', icon: ShieldAlert },
   { label: 'Settings', href: '/settings', icon: Settings },
 ];
 
 export default function Sidebar() {
   const pathname = usePathname();
   const { isCollapsed, toggleSidebar } = useSidebar();
+  const { user } = useAuth();
   const toast = useToast();
   const quipIndex = useRef(0);
   const [clickCount, setClickCount] = useState(0);
   const [showConfetti, setShowConfetti] = useState(false);
+  const [heldDecksCount, setHeldDecksCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    const controller = new AbortController();
+    const refresh = () => {
+      api
+        .getNeedsReviewCounts(controller.signal)
+        .then((counts) => {
+          if (active) setHeldDecksCount(counts.held_decks_count || 0);
+        })
+        .catch(() => {
+          /* Best-effort nav badge */
+        });
+    };
+    refresh();
+    window.addEventListener('qshala:review-counts-changed', refresh);
+    return () => {
+      active = false;
+      controller.abort();
+      window.removeEventListener('qshala:review-counts-changed', refresh);
+    };
+  }, [user]);
+
+  const badgeCount = user ? heldDecksCount : 0;
 
   const handleLogoClick = (e: React.MouseEvent) => {
     const next = clickCount + 1;
@@ -123,7 +154,27 @@ export default function Sidebar() {
                   isActive ? 'text-slate-900' : 'text-slate-500 group-hover:text-slate-900'
                 }`}
               />
-              {!isCollapsed && <span className="truncate">{item.label}</span>}
+              {!isCollapsed && (
+                <>
+                  <span className="truncate">{item.label}</span>
+                  {item.href === '/review' && badgeCount > 0 && (
+                    <span
+                      className="ml-auto rounded-full bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold leading-none text-amber-950"
+                      data-testid="nav-held-decks-badge"
+                    >
+                      {badgeCount}
+                    </span>
+                  )}
+                </>
+              )}
+              {isCollapsed && item.href === '/review' && badgeCount > 0 && (
+                <span
+                  className="sr-only"
+                  data-testid="nav-held-decks-badge"
+                >
+                  {badgeCount}
+                </span>
+              )}
             </Link>
           );
         })}

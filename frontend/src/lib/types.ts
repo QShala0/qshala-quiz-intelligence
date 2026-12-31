@@ -1130,3 +1130,54 @@ export interface CostRefreshStatusResponse {
   price_notice?: string | null;
   status: string;
 }
+
+export interface NeedsReviewCounts {
+  questions_count: number;
+  held_decks_count: number;
+}
+
+export type HeldDeckStatus =
+  | 'held'
+  | 'shadow'
+  | 'resolved_rerun'
+  | 'resolved_fixed'
+  | 'resolved_salvaged'
+  | 'resolved_deleted'
+  | 'archived';
+
+export interface HeldDeckCandidate {
+  id: string;
+  held_deck_id: string;
+  position: number;
+  slide_range?: string | null;
+  question_text: string;
+  answer_text: string;
+  payload?: Record<string, unknown> | null;
+  fault_codes: string[];
+  salvageable: boolean;
+  salvaged_question_id?: string | null;
+}
+
+export interface HeldDeckItem {
+  id: string;
+  filename: string;
+  source_sha256: string;
+  quarantine_r2_key?: string | null;
+  parser_version: string;
+  gate_version: string;
+  reason_code: string;
+  reason_text: string;
+  slide_count: number;
+  candidate_count: number;
+  status: HeldDeckStatus | string;
+  document_id?: string | null;
+  held_at: string;
+  resolved_at?: string | null;
+  resolved_by?: string | null;
+  resolution?: string | null;
+}
+
+export interface HeldDeckDetail extends HeldDeckItem {
+  candidates: HeldDeckCandidate[];
+}
+

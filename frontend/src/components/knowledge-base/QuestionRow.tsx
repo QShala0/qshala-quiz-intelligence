@@ -8,6 +8,7 @@ import { isPlaceholderIcon } from '../../lib/placeholderIcons';
 import QuestionFormatDisplay from './QuestionFormatDisplay';
 import FormatReviewBar from '../formats/FormatReviewBar';
 import { formatStyle, isLvc, playModeLabel, ROUND_OPTIONS } from '../../lib/formatPayloads';
+import { deriveQuestionReviewReason } from '../../lib/reviewReasons';
 import { api } from '../../lib/api';
 import { useConfirm, useToast } from '../ui';
 
@@ -34,6 +35,7 @@ export interface QuestionRowProps {
   tagFilter: string;
   setTagFilter: (v: string) => void;
   highlight?: string;
+  showReasonColumn?: boolean;
 }
 
 function QuestionRow({
@@ -55,6 +57,7 @@ function QuestionRow({
   tagFilter,
   setTagFilter,
   highlight,
+  showReasonColumn = false,
 }: QuestionRowProps) {
   const confirm = useConfirm();
   const toast = useToast();
@@ -469,6 +472,14 @@ function QuestionRow({
         )}
       </div>
     </td>
+
+    {showReasonColumn && (
+      <td className="py-3.5 px-4 align-top">
+        <p className="text-[12.5px] leading-snug text-slate-700" data-testid="review-reason-cell">
+          {deriveQuestionReviewReason(q)}
+        </p>
+      </td>
+    )}
 
     <td className="py-3.5 px-4 text-right align-top">
       <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1.5">
