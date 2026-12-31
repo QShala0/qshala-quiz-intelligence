@@ -528,6 +528,8 @@ export interface UploadDuplicateReport {
   repeated_in_this_deck: number;
   possible_duplicates_kept: { question_text: string; similarity: number | null; matched_id: string | null }[];
   skipped_media_slides: number[];
+  /** Slides that became neither a question nor an answer. Missing on reports made before this was added. */
+  unused_slides?: { slide: number; text: string; looks_like_question: boolean }[];
   provenance_warnings: string[];
 }
 

@@ -20,7 +20,9 @@ LF = chr(10)
 
 from backend.app.services.connect_text import is_connect_clue_text
 from backend.app.services.ingestion.pptx_structure import absolute_box, absolute_centre
+from backend.app.services.ingestion.answer_finder import CLASS_WORDING_RE
 from backend.app.services.ingestion.slide_roles import (
+    _CLEAR_ASK_RE,
     DeckAnalysis, RoundInfo, Unit, SLOT_EXAMPLE, SECTION_MAIN, is_timer_shape, is_export_shape, parse_rules)
 
 ACCEPT_AT = 0.9
@@ -43,7 +45,7 @@ _CLUE_LABEL_RE = re.compile(r"^(?:Q?\d+\.\s*)?Clue\s*[–—-]?\s*(\d)\s*(?:[:\s
 _NUMBER_BADGE_RE = re.compile(r"^\W*(\d{1,3})[^\w*]*(\*?)\W*$")
 _PUNCT_BADGE_RE = re.compile(r"^\W*\d{1,3}[.*)]+\W*$")
 _CONNECT_TITLE_RE = re.compile(r"^(?:\d+\.\s*)?connect\b", re.I)
-_LARGER_IMAGE_RE = re.compile(r"^\W*\[?\s*larger image on next slide\s*\]?\W*$", re.I)
+_LARGER_IMAGE_RE = re.compile(r"^\W*\[?\s*(?:larger|bigger) image (?:on|in|coming)\b.{0,20}$", re.I)
 _TOPIC_LABEL_RE = re.compile(r"^([A-Z][A-Z &]*[A-Z])\s*-\s*(\d)$")
 _ANSWER_LETTER_RE = re.compile(r"^\s*([A-D])\s*[.)]\s*(.*)$", re.S)
 _OPTION_LETTER_RE = re.compile(r"^\s*\(?([A-D])[.)]\s+(.*)$")
@@ -228,6 +230,8 @@ class Ctx:
         self.ans = by_no.get(unit.answer_slide) if unit.answer_slide else None
         self.extras = [by_no[n] for n in unit.extra_answer_slides]
         self.noise = analysis.noise
+        self.furniture: set = getattr(analysis, "furniture", None) or set()
+        self.used_slides: set = {n for u in analysis.units for n in (*u.content_slides, u.answer_slide)}
         self.round: Optional[RoundInfo] = analysis.rounds[unit.round_key] if unit.round_key is not None else None
         self.round_name = unit.round_name or ""
         self.rules = self.round.rules if self.round else parse_rules("")
@@ -616,40 +620,37 @@ def extract_connect(ctx: Ctx) -> Dict[str, Any]:
         hint_parts.append(t)
     hint = " / ".join(h for h in hint_parts if h) or None
     answer, expl = ctx.answer()
-    if not answer:
-        ctx.reasons.append("no answer found")
-        conf = min(conf, 0.5)
     raw_notes_1 = ctx.first.get("speaker_notes") or ""
     if raw_notes_1 and hasattr(ctx.extractor, "_strip_data_uris"):
         raw_notes_1 = ctx.extractor._strip_data_uris(raw_notes_1)
-    ans_clean = re.sub(r"[^\w\s]", " ", (answer or "").lower()).strip()
-    ans_words_re = (
-        re.compile(r"(?<!\w)" + re.escape(answer.strip()) + r"(?!\w)", re.IGNORECASE)
-        if answer and len(answer.strip()) >= 4 else None
-    )
-    ans_label_re = re.compile(r"^(?:answer|ans|solution)\s*[:\-\u2013\u2014]", re.IGNORECASE)
-    labels: List[str] = []
-    leaked_notes: List[str] = []
-    for ln in _lines(raw_notes_1):
-        if re.match(r"^https?://", ln):
-            continue
-        is_leak = bool(ans_label_re.match(ln)) or (ans_words_re is not None and bool(ans_words_re.search(ln)))
-        if is_leak and ans_clean:
-            leaked_notes.append(ln)
-        else:
-            labels.append(ln)
-    if leaked_notes:
-        extra_expl = " | ".join(leaked_notes)
-        expl = f"{expl}\n{extra_expl}".strip() if expl else extra_expl
+    # The presenter's notes name the pictures, so they give the answer away: they belong to the explanation, never to the
+    # question or to `item_labels` (the stage shows those on the pictures).
+    known = re.sub(r"\W+", " ", expl or "").lower()
+    notes = [ln for ln in _lines(raw_notes_1) if re.sub(r"\W+", " ", ln).strip().lower() not in known]
+    if notes:
+        expl = "\n".join([expl, *notes] if expl else notes)
     conf = 0.95
+    if not answer:
+        ctx.reasons.append("no answer found")
+        conf = 0.5
     n = len(items)
-    if n > 9:
+    written = ""
+    if len(items) < 2 and not vids:      # a question asked in words inside a Connect round
+        long_text = [" ".join(_lines(s["text"])) for s in ctx.all_text_shapes()
+                     if len(s["text"]) > 25 and "?" in s["text"] and not re.search(r"\bconnects?\b", s["text"], re.I)]
+        written = ctx.extractor._parse_question_and_options(" ".join(long_text))[0] if long_text else ""
+    if written:
+        title = next((" ".join(_lines(s["text"])) for s in ctx.all_text_shapes()
+                      if _CONNECT_TITLE_RE.match(s["text"]) and len(s["text"].split()) > 2), "")
+        written = f"{title} {written}".strip() if title and title not in written else written
+        conf = min(conf, 0.9)
+    elif n > 9:
         ctx.reasons.append(f"{n} pictures found, more than 9")
-        conf = 0.7
+        conf = min(conf, 0.7)
     elif n < 4:
         if vids or n >= 2:
             # a Connect with two or three clues (or a clip) is legitimate; only a single or missing clue is suspicious
-            conf = 0.9
+            conf = min(conf, 0.9)
         else:
             ctx.reasons.append(f"only {n} picture and no video")
             conf = 0.5
@@ -660,8 +661,8 @@ def extract_connect(ctx: Ctx) -> Dict[str, Any]:
         scoring["correct"] = int(m.group(1))
     if w:
         scoring["wrong"] = -int(w.group(1))
-    payload = {"type": FMT_CONNECT, "items": items, "text_hint": hint, "item_labels": labels, "scoring": scoring, "answer": answer}
-    q_text = " ".join(x for x in [hint or "", ", ".join(labels)] if x).strip() or "What connects these?"
+    payload = {"type": FMT_CONNECT, "items": items, "text_hint": hint, "item_labels": [], "scoring": scoring, "answer": answer}
+    q_text = written or hint or "What connects these?"
     return _result(ctx, FMT_CONNECT, payload, conf, q_text, answer, expl)
 
 
@@ -1232,7 +1233,111 @@ def extract_lvc(ctx: Ctx) -> Dict[str, Any]:
 # ------------------------------------------------------------------------------------------------ STANDARD QA
 
 
+_LEAD_IN_RE = re.compile(
+    r"^\W*(?:ready\b|let.?s\b|are you ready|for example\W*$|example\b|audience question|"
+    r"(?:question )?for (?:our|the) audience|jump to|prelim|get set|here we go|next\b|trend \d+\W*$|set \d+|written quiz)", re.I)
+_CHOICE_START_RE = re.compile(r"^\W*[A-Fa-f1-6][.)]")
+
+
+def _question_boxes(slide: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [s for s in _text_shapes(slide) if not _NUMBER_BADGE_RE.match(s["text"].strip())]
+
+
+def drop_headings(ctx: Ctx) -> None:
+    """Take headings and lead-ins off a plain question ("Let's spin", "Audience Question", a round name, a menu).
+
+    Slides before the last one that only carry a short heading lose their text; when an earlier slide has real text of its
+    own the question is held, because its words come from more than one slide. On the question slide itself, short boxes above
+    the main box and texts repeated all over the deck are left out. Pictures are never touched."""
+    written = [s for s in ctx.slides if _question_boxes(s)]
+    blank: set = set()
+    if len(written) > 1:
+        body = {id(s): " ".join(b["text"] for b in _question_boxes(s)) for s in written}
+        if len(body[id(written[-1])]) >= 40:
+            for s in written[:-1]:
+                t, words = body[id(s)], len(body[id(s)].split())
+                if ("?" not in t and words <= 12) or (_LEAD_IN_RE.match(t) and words <= 25) or (
+                        CLASS_WORDING_RE.search(t) and _CLEAR_ASK_RE.search(body[id(written[-1])])):
+                    blank.add(id(s))
+                else:
+                    ctx.unit.needs_review = True
+                    ctx.unit.review_reason = ctx.unit.review_reason or "the text comes from more than one slide"
+    out = []
+    for s in ctx.slides:
+        boxes = _question_boxes(s)
+        drop = {id(b) for b in boxes} if id(s) in blank else set()
+        if not drop and len(boxes) > 1:
+            big = max(boxes, key=lambda b: len(b["text"]))
+            top = absolute_centre(big)[1]
+            headings = []
+            for b in boxes:
+                t = b["text"].strip()
+                words = len(t.split())
+                if b is big or _CLEAR_ASK_RE.search(t) or _CHOICE_START_RE.match(t):
+                    continue
+                heading = (len(big["text"]) >= 60 and words <= 5 and absolute_centre(b)[1] < top
+                           and not re.search(r"[.!:_,]\s*$", t))
+                lead_in = len(big["text"]) >= 12 and words <= 20 and bool(_LEAD_IN_RE.match(t))
+                if lead_in or (words <= 4 and _furniture_key(t) in ctx.furniture):
+                    drop.add(id(b))
+                elif heading:
+                    headings.append(id(b))
+            if len(headings) <= 2:          # three or more short boxes are the question's own list, not headings
+                drop.update(headings)
+        out.append({**s, "shapes": [x for x in s.get("shapes") or [] if id(x) not in drop]} if drop else s)
+    ctx.slides = out
+    ctx.first = out[0]
+
+
+_PROMPT_RE = re.compile(
+    r"(?:^|(?<=[.!?\n]))\s*[-•]?\s*((?:please\s+)?(?:identify|guess|name|spot|find|which|what|who|whose|where)\b[^.!?\n]{8,110}[.!?]?)", re.I)
+
+
+_IMAGE_NOTE_RE = re.compile(r"[(\[]\s*(?:see\s+)?(?:a\s+)?(?:larger|bigger)\s+(?:image|picture)[^)\]]{0,40}[)\]]", re.I)
+_TWO_PARTS_RE = re.compile(r"\?.*\?|\b(?:which|what|name|identify)\b.{0,30}\b(?:two|both|three)\b", re.I | re.S)
+
+
+def _answer_lines_for(question: str, ctx: Ctx) -> str:
+    """All lines of the answer slide when the question asks for two or three things and the slide lists as many short lines.
+    Otherwise "", and the usual reading (first line = answer, rest = explanation) stays."""
+    if not ctx.ans or getattr(ctx.unit, "summary_answer", None) or not _TWO_PARTS_RE.search(question or ""):
+        return ""
+    lines = [ln for s in _text_shapes(ctx.ans) for ln in _lines(s["text"]) if not _NUMBER_BADGE_RE.match(ln)]
+    asked = max(question.count("?"), 2)
+    if 2 <= len(lines) <= max(asked, 3) and all(len(ln.split()) <= 8 and "?" not in ln and "http" not in ln for ln in lines):
+        return ", ".join(ln.rstrip(" ,;") for ln in lines)
+    return ""
+
+
+def _round_prompt(ctx: Ctx) -> str:
+    """What a picture-only question asks, from the instructions of its round ("Identify the brand in each ad.")."""
+    used = ctx.used_slides
+    first = ctx.unit.first_slide
+    for n in sorted((x for x in ctx.by_no if first - 40 <= x < first and x not in used), reverse=True):
+        text = "\n".join(s["text"] for s in _text_shapes(ctx.by_no[n]))
+        m = _PROMPT_RE.search(text)
+        if m and not re.search(r"went well|improve|do you|your\b|wish", m.group(1), re.I):
+            return " ".join(m.group(1).split())
+        if re.search(r"\bround\b", text, re.I) and len(text.split()) <= 9:
+            break
+    return ""
+
+
+def _furniture_key(text: str) -> str:
+    return re.sub(r"\W+", "", (text or "").lower())
+
+
+def furniture_texts(slides: List[Dict[str, Any]], min_slides: int = 4) -> set:
+    """Short texts repeated on many slides: menus, round names, footers."""
+    seen: Dict[str, int] = {}
+    for s in slides:
+        for k in {_furniture_key(b["text"]) for b in _question_boxes(s) if len(b["text"].split()) <= 8}:
+            seen[k] = seen.get(k, 0) + 1
+    return {k for k, n in seen.items() if k and n >= min_slides}
+
+
 def extract_standard(ctx: Ctx) -> Dict[str, Any]:
+    drop_headings(ctx)
     parts = []
     star = False
     for s in ctx.slides:
@@ -1245,20 +1350,37 @@ def extract_standard(ctx: Ctx) -> Dict[str, Any]:
             if _TOPIC_LABEL_RE.match(re.sub(r"\s+", " ", t)) or _LARGER_IMAGE_RE.match(t):
                 continue
             parts.append(" ".join(_lines(t)))
-    q_text = " ".join(parts).strip()
+    q_text = _IMAGE_NOTE_RE.sub(" ", " ".join(parts)).strip()
+    q_text = re.sub(r"[ \t]{2,}", " ", q_text)
     if q_text:
         cleaned = ctx.extractor._parse_question_and_options(q_text)[0]
         q_text = cleaned.strip() or q_text
+    if q_text and len(q_text) < 40 and not _CLEAR_ASK_RE.search(q_text) and not ctx.unit.needs_review:
+        # "Red Fort, New Delhi" alone does not say what to answer; the round's instructions do
+        prompt = _round_prompt(ctx)
+        if prompt and "__" not in q_text and "_ _" not in q_text:
+            q_text = f"{prompt.rstrip('.: ')}: {q_text}" if not prompt.endswith("?") else f"{prompt} {q_text}"
+            ctx.unit.needs_review = True
+            ctx.unit.review_reason = "the slide does not ask anything: the round's instructions were added, please check"
     answer, expl = ctx.answer()
+    several = _answer_lines_for(q_text, ctx)
+    if several:
+        answer, expl = several, ""
     vids, imgs = ctx.question_videos(), ctx.question_images()
     auds = ctx.question_audio() if media_only_enabled() else []
     media_kind = "VIDEO" if vids else ("AUDIO" if auds else ("IMAGE" if imgs else None))
     conf = 0.9
     if not q_text:
         if imgs or vids or auds:
-            q_text = "(see the picture)" if imgs else ("(see the clip)" if vids else "(listen to the clip)")
+            prompt = _round_prompt(ctx)
+            q_text = prompt or ("(see the picture)" if imgs else ("(see the clip)" if vids else "(listen to the clip)"))
             conf = 0.8
             ctx.reasons.append("question is carried by media only")
+            # "(see the picture)" is no question to search or tag: a person confirms or writes the wording.
+            ctx.unit.needs_review = True
+            ctx.unit.review_reason = ctx.unit.review_reason or (
+                "the question is only a picture or clip: wording taken from the round's instructions, please check" if prompt
+                else "the question is only a picture or clip: please write the question")
             if auds and not imgs and not vids:
                 # An audio-only question has nothing for the reader or the tagger but the answer: send it to review
                 # so a person confirms the placeholder text and the tags.
@@ -1431,4 +1553,5 @@ def skipped_media_slides(slides: List[Dict[str, Any]], analysis: DeckAnalysis) -
 
 def extract_deck(slides: List[Dict[str, Any]], analysis: DeckAnalysis, extractor) -> List[Dict[str, Any]]:
     by_no = {int(s["slide_number"]): with_shapes(s) for s in slides if s.get("slide_number") is not None}
+    analysis.furniture = furniture_texts(list(by_no.values()))
     return [extract_unit(u, by_no, analysis, extractor) for u in analysis.units]

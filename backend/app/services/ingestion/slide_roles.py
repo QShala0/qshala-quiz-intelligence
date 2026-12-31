@@ -36,7 +36,11 @@ SECTION_MAIN, SECTION_EXAMPLE_NAME, SECTION_AUDIENCE_NAME, SECTION_TIEBREAK_NAME
 
 SLOT_LIVE, SLOT_RESERVE, SLOT_EXAMPLE = "LIVE", "RESERVE", "EXAMPLE"
 
-_ANSWER_RE = re.compile(r"^\W*(?:(?:the\s+)?(?:answers?|ans)|ಉತ್ತರ|उत्तर)\W*$", re.I)
+# An answer divider says only "Answer", in English, Kannada or Hindi, or one of each on the same line ("ಉತ್ತರ! Answer!").
+_ANSWER_EN = r"(?:(?:the\s+)?(?:answers?|ans))"
+_ANSWER_INDIC = r"(?:ಉತ್ತರ|उत्तर)"
+_ANSWER_RE = re.compile(
+    rf"^\W*(?:{_ANSWER_EN}(?:\W*{_ANSWER_INDIC})?|{_ANSWER_INDIC}(?:\W*{_ANSWER_EN})?)\W*$", re.I)
 _DIVIDER_RE = re.compile(r"^\W*(?:(question|team|q)\s*\.?\s*(\d+)|(ready)(?:\s+for\s+q\.?\s*(\d+))?)\W*$", re.I)
 _EXAMPLE_RE = re.compile(r"^\W*(?:examples?|sample(?:\s+question)?|ಉದಾಹರಣೆ)\W*$", re.I)
 _AUDIENCE_RE = re.compile(r"^\W*(?:questions?\s+for\s+(?:the\s+)?audience|audience\s+questions?)\W*(?:\d+\W*)?$", re.I)
@@ -70,6 +74,11 @@ _TOPIC_BOARD_RE = re.compile(r"^\W*topics?\b", re.I)
 
 _LADDER_PAIR_RE = re.compile(r"([+\-–]?\s*\d+)\s*/\s*([+\-–]?\s*\d+)")
 _CLUE_LABEL_RE = re.compile(r"(?:Q\d+\.\s*)?Clue\s*[–—:-]?\s*\d", re.I)
+# "Ready for the 2nd question?", "Let's get started!", "Any guesses?": said between questions, never a question.
+_BUMPER_RE = re.compile(
+    r"^\W*(?:(?:are\s+(?:you|we)\s+)?ready\b.*|(?:any|your)\s+guesses|let.?s\s+(?:begin|get\s+started|start|go|get\s+into)\b.*|"
+    r"(?:one|time\s+for\s+(?:a|another|one))\s+more\s+question|here\s+we\s+go|for\s+example|exchange\s+sheets)\W*$", re.I | re.S)
+_CLEAR_ASK_RE = re.compile(r"\?|_{3,}|\b(?:identify|who am i|name (?:this|the|these)|fill in|connect)\b", re.I)
 _BADGE_RE = re.compile(r"^\d\s*\|\s*\+\d+/-?\d+$")
 _RULE_WORDS_RE = re.compile(
     r"\b(\d+\s*questions?|\d+\s*topics?|on\s+the\s+buzzer|on\s+buzzer|directed|each\s+team|rules?|"
@@ -270,6 +279,8 @@ class DeckAnalysis:
     units: List[Unit]
     rounds: List[RoundInfo]
     noise: set
+    furniture: set = field(default_factory=set)      # short texts repeated on many slides (format_extractors)
+    spare_slides: set = field(default_factory=set)   # hidden spare versions of a question that is shown
 
     def live_counts(self) -> Dict[Optional[str], int]:
         c: Counter = Counter()
@@ -318,6 +329,8 @@ def classify_slide(slide: Dict[str, Any], noise: set, divider_art: set) -> Slide
             kind = m.group(1).lower()
             return SlideRole(n, DIVIDER, {"kind": "team" if kind == "team" else "question", "number": int(m.group(2))})
         return SlideRole(n, DIVIDER, {"kind": "ready", "number": int(m.group(4)) if m.group(4) else None})
+    if len(one_line.split()) <= 12 and _BUMPER_RE.match(one_line):
+        return SlideRole(n, DECOR, {"bumper": True})
     if _EXAMPLE_RE.match(one_line):
         return SlideRole(n, SECTION_EXAMPLE)
     if _AUDIENCE_RE.match(one_line):
@@ -351,7 +364,10 @@ def classify_slide(slide: Dict[str, Any], noise: set, divider_art: set) -> Slide
                 number = int(mm.group(1))
                 tail = (mm.group(2) or "").strip()
                 before = " ".join(lines[:i]).strip()
-                name = before or tail or None
+                after = " ".join(lines[i + 1:]).strip()      # "ROUND 1 / Connect questions"
+                if not any(p.search(after) for p, _ in _ROUND_NAME_MODE):
+                    after = ""
+                name = before or tail or after or None
                 if before and tail:
                     name = f"{before} {tail}".strip()
                 break
@@ -441,9 +457,14 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
         if ft and "?" not in ft and len(ft.split()) <= 8 and not nxt_marker and not is_listit_slide(first):
             roles[nums[0]] = SlideRole(nums[0], DECOR, {"deck_title": True})
 
+    for a, b in zip(nums, nums[1:]):       # "Any guesses?" right before the ANSWER slide: the question is the slide before it
+        if roles[a].detail.get("bumper") and roles[b].role == ANSWER_MARKER:
+            roles[a].detail["before_answer"] = True
+
     rounds: List[RoundInfo] = []
     units: List[Unit] = []
     claimed: set = set()
+    spare: set = set()                # hidden spare versions, and first showings of a written round's questions
 
     # ---- pass 1: walk in order, tracking round / section / team; build units at their anchors
     cur_round: Optional[RoundInfo] = None
@@ -547,7 +568,8 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
             continue
 
         if role.role == DECOR:
-            last_boundary_idx = i
+            if not role.detail.get("before_answer"):
+                last_boundary_idx = i
             i += 1
             continue
 
@@ -555,16 +577,31 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
             # content run: back from the marker over unclaimed content slides, stopping at any boundary
             j = i - 1
             run: List[int] = []
-            hid = None
-            while j > last_boundary_idx and nums[j] not in claimed and roles[nums[j]].role == CONTENT:
-                h = bool(by_no[nums[j]].get("hidden"))
-                if hid is not None and h != hid:
-                    break
-                hid = h
-                run.append(j)
+            while j > last_boundary_idx and nums[j] not in claimed and (
+                    roles[nums[j]].role == CONTENT or roles[nums[j]].detail.get("before_answer")):
+                if roles[nums[j]].role == CONTENT:
+                    run.append(j)
                 j -= 1
             run.reverse()
-            trimmed_merged = False
+            run, hidden_spare = _shown_run(run, nums, by_no)
+            spare.update(nums[k] for k in hidden_spare)
+
+            pairs, end = _written_round(run, i, nums, by_no, roles)
+            if pairs:
+                for q_idx, first_idx, a_idx, why in pairs:
+                    u = make_unit([q_idx], None, a_idx, False)
+                    if why:
+                        u.needs_review, u.review_reason = True, why
+                    units.append(u)
+                    claimed.update({nums[q_idx], nums[a_idx]})
+                    if first_idx is not None and first_idx != q_idx:
+                        spare.add(nums[first_idx])
+                claimed.add(n)
+                last_boundary_idx = end
+                rules_open = False
+                i = end + 1
+                continue
+            trimmed_merged = several = False
             if len(run) >= 2:
                 is_clue_series = any(_CLUE_LABEL_RE.search(by_no[nums[k]].get("extracted_text") or "") for k in run)
                 distinct_qs = sum(
@@ -574,6 +611,16 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
                 ans_idx = (i + 1) if (i + 1 < len(nums) and roles[nums[i + 1]].role == CONTENT) else None
                 summary_map = parse_numbered_summary_answers(by_no[nums[ans_idx]]) if ans_idx is not None else {}
 
+                if len(summary_map) < 2 and not is_clue_series:
+                    # Several questions, one answer: it belongs to the last one. The others stay free, so that the answer
+                    # finder can look for their answers and the upload report can list them.
+                    start = _last_question_start(run, nums, by_no)
+                    cut_off = [by_no[nums[k]] for k in run[:start]]
+                    # one "Answers" slide for several questions: the answer after it need not belong to the last of them
+                    several = bool(re.search(r"\banswers\b", s.get("extracted_text") or "", re.I)) and any(
+                        slide_number_label(c) is not None and not _is_lead_in(c) for c in cut_off)
+                    run = run[start:]
+                    distinct_qs = 1
                 if (distinct_qs >= 2 or len(summary_map) >= 2) and not is_clue_series:
                     # Written round or multi-question run before a summary ANSWER slide:
                     # split into individual units instead of discarding slides 1..N-1.
@@ -607,6 +654,9 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
                 ans_idx = i + 1
             if run:
                 u = make_unit(run, i, ans_idx, False)
+                if several:
+                    u.needs_review = True
+                    u.review_reason = "several questions come before this answer: check that it belongs to this one"
                 if trimmed_merged:
                     u.needs_review = True
                     u.review_reason = "unsplit multi-slide run before ANSWER marker"
@@ -617,7 +667,8 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
                     claimed.add(nums[ans_idx])
                     # number-only picture slides right after the answer are extra answer images
                     k = ans_idx + 1
-                    while k < len(nums) and roles[nums[k]].role == CONTENT and _is_number_only_picture(by_no[nums[k]]):
+                    while (k < len(nums) and roles[nums[k]].role == CONTENT and _is_number_only_picture(by_no[nums[k]])
+                           and not _opens_picture_question(k, u, nums, by_no, roles)):
                         u.extra_answer_slides.append(nums[k])
                         claimed.add(nums[k])
                         k += 1
@@ -696,7 +747,177 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
             r.review_reason = f"rules say {r.n_questions} questions, found {r.live_units} live"
             # The flag is on the ROUND: a reserve bank legitimately holds more units than the rules say, so
             # the units themselves are not demoted (Phase 3 decides what a flagged round means for them).
-    return DeckAnalysis(roles=roles, units=units, rounds=rounds, noise=noise)
+    return DeckAnalysis(roles=roles, units=units, rounds=rounds, noise=noise, spare_slides=spare - claimed)
+
+
+# ----------------------------------------------------------------------------------------------- question runs
+
+_LONE_NUMBER_RE = re.compile(r"^\W*(?:q(?:uestion)?\W*)?(\d{1,2})\s*[.)*:]*\W*$", re.I)
+
+
+def slide_number_label(slide: Dict[str, Any]) -> Optional[int]:
+    """The question number printed on a slide: a box that says only "3." or a first line that starts with "3. "."""
+    for t in _shape_text_list(slide) or _lines(_norm(slide.get("extracted_text"))):
+        m = _LONE_NUMBER_RE.match(t.strip())
+        if m:
+            return int(m.group(1))
+    return _leading_question_number(_norm(slide.get("extracted_text")))
+
+
+def _words_only(slide: Dict[str, Any]) -> str:
+    """The slide's text without its question number, letters and digits only."""
+    parts = _shape_text_list(slide) or [slide.get("extracted_text") or ""]
+    kept = " ".join(p for p in parts if not _LONE_NUMBER_RE.match(p.strip()))
+    return re.sub(r"[\W_]+", "", re.sub(r"^\s*(?:Q\s*)?\d{1,2}\s*[.):]\s+", "", kept).lower())
+
+
+def question_key(slide: Dict[str, Any]) -> Optional[str]:
+    """Identifies the wording of a question slide, so that a second showing of it can be recognised. None when too short."""
+    words = _words_only(slide)
+    return words[:200] if len(words) > 30 else None
+
+
+def _pictures(slide: Dict[str, Any]) -> set:
+    return {sh["media_md5"] for sh in slide.get("shapes") or [] if sh.get("media_md5")}
+
+
+def _shown_run(run: List[int], nums: List[int], by_no: Dict[int, Dict[str, Any]]) -> Tuple[List[int], List[int]]:
+    """(slides to use, hidden spares) from the slides in front of an ANSWER slide.
+
+    Shown and hidden slides are separate questions, so only the last stretch of one kind is used. Two cases need both: a
+    hidden slide right after a shown question is a spare version of it and is put aside, and a hidden slide with the words
+    after a shown slide that has only a number and a picture is the text of that question."""
+    if not run:
+        return run, []
+    hidden = lambda k: bool(by_no[nums[k]].get("hidden"))
+    cut = len(run) - 1
+    while cut > 0 and hidden(run[cut - 1]) == hidden(run[-1]):
+        cut -= 1
+    tail, before = run[cut:], run[:cut]
+    if not before or not hidden(run[-1]):
+        return tail, []
+    shown = by_no[nums[before[-1]]]
+    text = _norm(shown.get("extracted_text"))
+    if not _words_only(shown):
+        return ([before[-1], *tail], []) if _pictures(shown) else (tail, [])
+    if _CLEAR_ASK_RE.search(text) or len(text) >= 60:
+        start = len(before) - 1
+        while start > 0 and not hidden(before[start - 1]):
+            start -= 1
+        return before[start:], tail
+    return tail, []
+
+
+def _is_lead_in(slide: Dict[str, Any]) -> bool:
+    """A heading or class instruction in front of a question: no number, no picture, and short or worded as an instruction."""
+    from backend.app.services.ingestion.answer_finder import CLASS_WORDING_RE
+    text = _norm(slide.get("extracted_text"))
+    if slide_number_label(slide) is not None:
+        return False
+    if CLASS_WORDING_RE.search(text):
+        return True
+    return not _pictures(slide) and not _CLEAR_ASK_RE.search(text) and len(text.split()) <= 12
+
+
+def _last_question_start(run: List[int], nums: List[int], by_no: Dict[int, Dict[str, Any]]) -> int:
+    """Position in `run` where the last question starts."""
+    slides = [by_no[nums[k]] for k in run]
+    marks = [p for p, s in enumerate(slides) if slide_number_label(s) is not None]
+    while len(marks) > 1 and slide_number_label(slides[marks[-2]]) == slide_number_label(slides[marks[-1]]):
+        marks.pop()                       # "4." on the picture and again on its text: one question
+    start = 0
+    if marks and marks[-1] > 0:
+        start = marks[-1]
+    elif len(run) >= 4:
+        asks = [p for p, s in enumerate(slides) if _CLEAR_ASK_RE.search(_norm(s.get("extracted_text")))]
+        if len(asks) >= 2:
+            start = asks[-1]
+    if any(_CLEAR_ASK_RE.search(_norm(s.get("extracted_text"))) or len(_words_only(s)) > 50 for s in slides[start + 1:]):
+        while start < len(run) - 1 and _is_lead_in(slides[start]):
+            start += 1
+    return start
+
+
+def _opens_picture_question(k: int, unit: "Unit", nums: List[int], by_no: Dict[int, Dict[str, Any]],
+                            roles: Dict[int, SlideRole]) -> bool:
+    """A slide with only a number and a picture after an answer: the next question, not one more answer picture, when an
+    ANSWER slide follows it or its number carries on from the question before."""
+    if k + 1 < len(nums) and roles[nums[k + 1]].role == ANSWER_MARKER:
+        return True
+    label = slide_number_label(by_no[nums[k]])
+    before = [slide_number_label(by_no[n]) for n in unit.content_slides]
+    return label is not None and any(b is not None and label == b + 1 for b in before)
+
+
+def _written_round(run: List[int], marker: int, nums: List[int], by_no: Dict[int, Dict[str, Any]],
+                   roles: Dict[int, SlideRole]) -> Tuple[List[Tuple[int, Optional[int], int, Optional[str]]], int]:
+    """A round that asks all its questions, says "Answers!", and then shows question and answer in pairs, or only the answers.
+
+    Returns ([(question slide, its first showing, answer slide, reason to review)], last slide used), all as positions in
+    `nums`; ([], marker) when the slides do not follow that pattern."""
+    if len(run) < 2:
+        return [], marker
+    by_label: Dict[int, int] = {}
+    by_text: Dict[str, int] = {}
+    for k in run:
+        s = by_no[nums[k]]
+        label, words = slide_number_label(s), _words_only(s)
+        if label is not None:
+            by_label[label] = k
+        if len(words) > 30:
+            by_text[words[:200]] = k
+    if len(by_label) < 2 and len(by_text) < 2:
+        return [], marker
+
+    def first_showing(k: int) -> Optional[int]:
+        s = by_no[nums[k]]
+        words = _words_only(s)
+        if len(words) > 30 and words[:200] in by_text:
+            return by_text[words[:200]]
+        first = by_label.get(slide_number_label(s) or -1)
+        if first is None:
+            return None
+        w0 = _words_only(by_no[nums[first]])
+        same = (not words and (not w0 or _pictures(s) & _pictures(by_no[nums[first]]) or not _pictures(s))) or (
+            bool(words) and words[:25] == w0[:25])
+        return first if same else None
+
+    pairs: List[Tuple[int, Optional[int], int, Optional[str]]] = []
+    k, end, seen = marker + 1, marker, set()
+    while k < len(nums) and roles[nums[k]].role == CONTENT:
+        first = first_showing(k)
+        a = k + 1
+        for m in range(k + 1, min(k + 4, len(nums))):      # an ANSWER slide, perhaps after a larger picture of the question
+            if roles[nums[m]].role == ANSWER_MARKER:
+                a = m + 1
+                break
+            if first_showing(m) is not None:
+                break
+        if first is None or first in seen or a >= len(nums) or roles[nums[a]].role != CONTENT or first_showing(a) is not None:
+            break
+        seen.add(first)
+        # the repeat stands next to its answer, so it is the question slide unless only the first showing has the words
+        q = k if _words_only(by_no[nums[k]]) or not _words_only(by_no[nums[first]]) else first
+        pairs.append((q, first if q == k else k, a, None))
+        end, k = a, a + 1
+    if len(pairs) >= 2:
+        return pairs, end
+
+    # only the answers, in order: accepted when there is exactly one short answer slide per numbered question
+    order = [by_label[x] for x in sorted(by_label)]
+    if len(order) >= 2 and sorted(by_label) == list(range(1, len(order) + 1)):
+        answers = []
+        k = marker + 1
+        while k < len(nums) and roles[nums[k]].role == CONTENT and len(answers) <= len(order):
+            t = _norm(by_no[nums[k]].get("extracted_text"))
+            if not t or "?" in t or len(t.split()) > 25 or slide_number_label(by_no[nums[k]]) is not None:
+                break
+            answers.append(k)
+            k += 1
+        if len(answers) == len(order):
+            why = "written round: answers paired with the questions by their order, please check"
+            return [(q, None, a, why) for q, a in zip(order, answers)], answers[-1]
+    return [], marker
 
 
 _TOPIC_LABEL_RE = re.compile(r"^([A-Z][A-Z &]*[A-Z])\s*-\s*(\d)$")

@@ -993,7 +993,8 @@ class IngestionPipeline:
                 deck_title=doc_title, extracted=len(raw_questions), saved=len(question_models),
                 exact_duplicates=duplicates, final_candidates=unique_candidates,
                 provenance_warnings=dedup_warnings,
-                skipped_media_slides=list(getattr(self.extractor, "skipped_media_slides", None) or []))
+                skipped_media_slides=list(getattr(self.extractor, "skipped_media_slides", None) or []),
+                unused_slides=list(getattr(self.extractor, "unused_slides", None) or []))
             _skipped = duplicate_report.get("skipped_media_slides") or []
             if _skipped:
                 progress.event(INGESTION_STATUS_REGISTRY[document_id],
