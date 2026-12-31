@@ -185,3 +185,10 @@ def test_one_failed_repeat_write_does_not_lose_the_others(monkeypatch):
         db.execute(__import__("sqlalchemy").text("SELECT 1"))
     finally:
         db.close()
+
+
+def test_report_lists_unused_slides():
+    unused = [{"slide": 4, "text": "In teams, plan a made-up island", "looks_like_question": True}]
+    report = build_duplicate_report("Deck", 0, 0, [], [], unused_slides=unused)
+    assert report["unused_slides"] == unused
+    assert build_duplicate_report("Deck", 0, 0, [], [])["unused_slides"] == []

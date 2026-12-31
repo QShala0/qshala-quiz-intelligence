@@ -87,7 +87,7 @@ def clip_deck(tmp_path, monkeypatch):
     _powerpoint_style_clip_deck(path)
     stored = []
 
-    def _store(self, zip_name, wanted):     # no disk, no R2: record what would be stored
+    def _store(self, zip_name, wanted, crop=None):     # no disk, no R2: record what would be stored
         stored.append(zip_name)
         return wanted, f"/stub/{wanted}", None
 

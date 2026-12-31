@@ -126,14 +126,13 @@ def test_slide_roles_rejects_promo_and_caps_multi_slide_run():
     assert classify_slide(promo, set(), set()).role == DECOR
 
     # 10 separate numbered questions followed by one ANSWER marker must not merge all 10 into one unit;
-    # Wave 3 splits distinct question stems into 10 individual units flagged for paired-answer review.
+    # the one answer goes to the last question, held, and the others stay free for the answer finder and the upload report.
     slides = [{"slide_number": i + 1, "extracted_text": f"Q{i + 1}. Which Indian startup was founded in {2010 + i}?"} for i in range(10)]
     slides.append({"slide_number": 11, "extracted_text": "ANSWERS"})
     slides.append({"slide_number": 12, "extracted_text": "Flipkart"})
     analysis = analyze_deck(slides)
-    assert len(analysis.units) == 10
-    assert all(len(u.content_slides) == 1 for u in analysis.units)
-    assert all(u.needs_review is True for u in analysis.units)
+    assert [u.content_slides for u in analysis.units] == [[10]]
+    assert analysis.units[0].needs_review is True
 
 
 def test_stepped_payload_has_no_placeholder_and_legacy_extractor_uses_canonical_formats():

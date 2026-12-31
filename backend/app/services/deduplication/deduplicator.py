@@ -82,6 +82,13 @@ class Deduplicator:
         return repeats
 
     @classmethod
+    def _answer_items(cls, answer: str) -> Set[str]:
+        """The items of a list answer ("A, B, C" or "A → B → C"), else an empty set."""
+        parts = [cls.canonicalize_text(p) for p in re.split(r"→|,|;|\n", answer or "")]
+        parts = [p for p in parts if p]
+        return set(parts) if len(parts) >= 3 and all(len(p.split()) <= 8 for p in parts) else set()
+
+    @classmethod
     def is_plausible_semantic_duplicate(
         cls,
         cand_text: str,
@@ -111,6 +118,11 @@ class Deduplicator:
         m_q = (match_text or "").strip()
         c_a = (cand_ans or "").strip()
         m_a = (match_ans or "").strip()
+
+        # List It and Arrange: the same title with other items is another question ("States that..." has many versions).
+        items_c, items_m = cls._answer_items(c_a), cls._answer_items(m_a)
+        if len(items_c) >= 3 and len(items_m) >= 3 and len(items_c & items_m) < 0.6 * max(len(items_c), len(items_m)):
+            return False
 
         # Matched record has no question text (e.g. image-only slide)
         if not m_q:
@@ -506,13 +518,17 @@ def build_duplicate_report(
     final_candidates: List[Dict[str, Any]],
     provenance_warnings: Optional[List[str]] = None,
     skipped_media_slides: Optional[List[int]] = None,
+    unused_slides: Optional[List[Dict[str, Any]]] = None,
+    deck_check: Optional[Dict[str, Any]] = None,
+    missing_media: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """The per-deck duplicate/reconciliation report shown on the upload page: what deduplicate_batch
     found, in plain categories, plus extracted/saved/dropped so the numbers visibly add up.
 
     `skipped_media_slides` is an empty list for now -- Workstream 4 (audio-only questions) fills it
     in with slides that carried a real clue but produced no question, so this shape is ready for it
-    without another schema change.
+    without another schema change. `unused_slides` lists every slide that became neither a question nor an
+    answer ({slide, text, looks_like_question}), so nothing is lost silently.
     """
     already_in_library = [
         {"already_in_deck_title": d.get("already_in_deck_title"),
@@ -537,5 +553,9 @@ def build_duplicate_report(
         "repeated_in_this_deck": repeated_in_this_deck,
         "possible_duplicates_kept": possible_duplicates_kept,
         "skipped_media_slides": skipped_media_slides or [],
+        "unused_slides": unused_slides or [],
+        "deck_check": deck_check,
+        "missing_media": missing_media or [],
+        "weak_topics": [],
         "provenance_warnings": provenance_warnings or [],
     }

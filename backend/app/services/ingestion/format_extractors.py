@@ -9,6 +9,7 @@ Every result carries a confidence (>= 0.9 accept, 0.7-0.9 optional vision check,
 """
 from __future__ import annotations
 
+import difflib
 import logging
 import os
 import re
@@ -20,7 +21,9 @@ LF = chr(10)
 
 from backend.app.services.connect_text import is_connect_clue_text
 from backend.app.services.ingestion.pptx_structure import absolute_box, absolute_centre
+from backend.app.services.ingestion.answer_finder import CLASS_WORDING_RE
 from backend.app.services.ingestion.slide_roles import (
+    _CLEAR_ASK_RE,
     DeckAnalysis, RoundInfo, Unit, SLOT_EXAMPLE, SECTION_MAIN, is_timer_shape, is_export_shape, parse_rules)
 
 ACCEPT_AT = 0.9
@@ -39,17 +42,24 @@ DEFAULT_LADDER = [(20, 15), (15, 10), (10, 5)]
 LIST_IT_OPTIONS, LIST_IT_TICKS, LIST_IT_CROSSES = 9, 6, 3
 
 _BADGE_RE = re.compile(r"^(\d)\s*(?:\||\n)\s*\+?\s*(\d+)\s*/\s*[-–]?\s*(\d+)$")
-_CLUE_LABEL_RE = re.compile(r"^(?:Q?\d+\.\s*)?Clue\s*[–—-]?\s*(\d)\s*(?:[:\s]\s*([+\-]?\d+)\s*/\s*([+\-]?\d+))?", re.I)
+# "Clue 1: +20/-15", "Clue -2 (+15/-10 points)", "Q.2 Clue – 3 +5/-0", "3. Clue 1"
+_CLUE_LABEL_RE = re.compile(r"^(?:Q?\s*\.?\s*\d+\s*\.?\s*)?Clue\s*[–—:#-]*\s*(\d)\b\s*(?:[:(\s]\s*([+\-]?\d+)\s*/\s*([+\-–]?\d+))?", re.I)
 _NUMBER_BADGE_RE = re.compile(r"^\W*(\d{1,3})[^\w*]*(\*?)\W*$")
 _PUNCT_BADGE_RE = re.compile(r"^\W*\d{1,3}[.*)]+\W*$")
 _CONNECT_TITLE_RE = re.compile(r"^(?:\d+\.\s*)?connect\b", re.I)
-_LARGER_IMAGE_RE = re.compile(r"^\W*\[?\s*larger image on next slide\s*\]?\W*$", re.I)
+_LARGER_IMAGE_RE = re.compile(r"^\W*\[?\s*(?:larger|bigger) image (?:on|in|coming)\b.{0,20}$", re.I)
 _TOPIC_LABEL_RE = re.compile(r"^([A-Z][A-Z &]*[A-Z])\s*-\s*(\d)$")
 _ANSWER_LETTER_RE = re.compile(r"^\s*([A-D])\s*[.)]\s*(.*)$", re.S)
+_LOOSE_OPTION_RE = re.compile(r"^\s*\(?([A-F])\s*[-–:]?\s+(\S.*)$")     # "A Assam": only for a full run A, B, C...
 _OPTION_LETTER_RE = re.compile(r"^\s*\(?([A-D])[.)]\s+(.*)$")
 _ARRANGE_WORDS_RE = re.compile(r"\b(arrange|rearrange|order|sequence|sort|rank)\b|\bfrom\s+\w+\s+to\s+\w+\b|\b\w+est\s+to\s+\w+est\b",
                                re.I)
+_ENDS = (r"(?:north|south|east|west|first|last|most|least|high|low|early|late|old|new|small|large|cheap|costly|"
+         r"top|bottom|\w+est)")
+_ARRANGE_RANGE_RE = re.compile(rf"\b{_ENDS}\b.{{0,25}}?\bto\s+(?:the\s+)?{_ENDS}\b", re.I | re.S)
 _ARRANGE_ROUND_RE = re.compile(r"ticker\s*tangle|arrange", re.I)
+_CONNECT_ASK_RE = re.compile(r"\bwhat(?:.s|\s+is)?\s+(?:the\s+)?(?:connects?|connection|common\s+(?:link|thread|concept))",
+                             re.I)
 _CONNECT_ROUND_RE = re.compile(r"\bconnect", re.I)
 _THREE_CLUE_ROUND_RE = re.compile(r"three\s*clues?|3\s*clues?|portfolio\s*builder|stepped", re.I)
 _MCQ_ROUND_RE = re.compile(r"\bmcq\b|multiple\s*choice", re.I)
@@ -113,6 +123,19 @@ def _reading_order(shapes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
+def _is_squeezed(shape: Dict[str, Any]) -> bool:
+    """A picture less than a tenth of an inch wide or high. Slides without real measurements are left alone."""
+    x, y, w, h = absolute_box(shape)
+    return bool(shape.get("w") and shape.get("h")) and min(w, h) < 0.1 * 914400 and x + y + w + h > 914400
+
+
+def _is_narration(shape: Dict[str, Any]) -> bool:
+    """The presenter's own voice, recorded slide by slide in PowerPoint: "Audio 12", a tiny icon in the corner."""
+    small = 0.7 * 914400
+    return bool(re.fullmatch(r"Audio \d+", (shape.get("name") or "").strip())) and 0 < shape.get("w", 0) < small \
+        and 0 < shape.get("h", 0) < small
+
+
 def _clue_media(slide: Dict[str, Any], noise: set, kind: str) -> List[Dict[str, Any]]:
     """Pictures (kind='image') or videos (kind='video') that belong to the question: servable, not deck furniture."""
     want = ("PICTURE",) if kind == "image" else ("MEDIA",)      # kind: image | video | audio
@@ -124,10 +147,12 @@ def _clue_media(slide: Dict[str, Any], noise: set, kind: str) -> List[Dict[str, 
             continue
         if kind == "video" and s.get("media_kind") != "video":
             continue
-        if kind == "audio" and s.get("media_kind") != "audio":
+        if kind == "audio" and (s.get("media_kind") != "audio" or _is_narration(s)):
             continue
         if s.get("media_md5") in noise and not is_export_shape(s):
             continue
+        if kind == "image" and _is_squeezed(s):
+            continue                                  # squeezed to nothing on the slide: nobody sees it
         out.append(s)
     return _reading_order(out)
 
@@ -228,6 +253,8 @@ class Ctx:
         self.ans = by_no.get(unit.answer_slide) if unit.answer_slide else None
         self.extras = [by_no[n] for n in unit.extra_answer_slides]
         self.noise = analysis.noise
+        self.furniture: set = getattr(analysis, "furniture", None) or set()
+        self.used_slides: set = {n for u in analysis.units for n in (*u.content_slides, u.answer_slide)}
         self.round: Optional[RoundInfo] = analysis.rounds[unit.round_key] if unit.round_key is not None else None
         self.round_name = unit.round_name or ""
         self.rules = self.round.rules if self.round else parse_rules("")
@@ -354,6 +381,22 @@ def _result(ctx: Ctx, fmt: str, payload: Dict[str, Any], confidence: float, ques
 # ------------------------------------------------------------------------------------------------ LIST IT
 
 
+def _overlays_by_place(shapes: List[Dict[str, Any]], options: List[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
+    """{option id: the tick or cross lying on it}. A deck sometimes has two clicks crossed; what the audience sees on an
+    option is right. {} unless every option has exactly one mark of its own."""
+    marks = [s for s in shapes if s.get("overlay_class") in ("tick", "cross")]
+    if len(marks) != len(options) or not options:
+        return {}
+    out: Dict[int, Dict[str, Any]] = {}
+    for m in marks:
+        mx, my = absolute_centre(m)
+        near = min(options, key=lambda o: (absolute_centre(o)[0] - mx) ** 2 + (absolute_centre(o)[1] - my) ** 2)
+        if near["id"] in out:
+            return {}
+        out[near["id"]] = m
+    return out
+
+
 def extract_list_it(ctx: Ctx) -> Dict[str, Any]:
     slide = ctx.first
     shapes = slide.get("shapes") or []
@@ -364,9 +407,12 @@ def extract_list_it(ctx: Ctx) -> Dict[str, Any]:
             pairs[a["trigger_id"]] = a["target_id"]
     option_shapes = [by_id[t] for t in pairs if by_id[t].get("type") == "TEXT_BOX" and by_id[t].get("text", "").strip()]
     option_shapes = _reading_order(option_shapes)
+    placed = _overlays_by_place(shapes, option_shapes)
+    if placed and any(placed[o["id"]] is not by_id[pairs[o["id"]]] for o in option_shapes):
+        ctx.reasons.append("two clicks are crossed in the deck: ticks read from their place on the slide")
     options = []
     for o in option_shapes:
-        cls = by_id[pairs[o["id"]]].get("overlay_class")
+        cls = (placed[o["id"]] if placed else by_id[pairs[o["id"]]]).get("overlay_class")
         options.append({"text": " ".join(_lines(o["text"])), "correct": True if cls == "tick" else (False if cls == "cross" else None)})
     if not option_shapes:
         # No click animations (old upload or an unusual deck): fall back to nearest overlay by centre
@@ -451,17 +497,44 @@ def _numbered_box_covers(slide: Dict[str, Any]) -> List[Dict[str, Any]]:
             for n, s in sorted(by_num.items())]
 
 
+_POINTS_BOX_RE = re.compile(r"^\+\s*(\d{1,3})\s*(?:/\s*[-–]?\s*(\d{1,3}))?$")
+
+
+def _points_box_covers(slide: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Covers that say only their points ("+20/-15", or "+15"), lying on a picture: numbered from the most points down,
+    the order in which they are opened."""
+    shapes = slide.get("shapes") or []
+    pics = [absolute_box(s) for s in shapes if s.get("type") == "PICTURE" and s.get("media_url") and not is_timer_shape(s)]
+    found = []
+    for s in shapes:
+        m = _POINTS_BOX_RE.match((s.get("text") or "").strip()) if not is_timer_shape(s) else None
+        if not m:
+            continue
+        x, y = absolute_centre(s)
+        if any(px <= x <= px + pw and py <= y <= py + ph for px, py, pw, ph in pics):
+            found.append((int(m.group(1)), -int(m.group(2)) if m.group(2) else None, s))
+    if not 3 <= len(found) <= 4 or len({f[0] for f in found}) != len(found):
+        return []
+    found.sort(key=lambda f: -f[0])
+    return [{"id": s["id"], "group": s, "number": n, "correct": c, "wrong": w, "cover": None}
+            for n, (c, w, s) in enumerate(found, start=1)]
+
+
 def _reveal_covers(slide: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str]:
-    """Return (covers, layout_kind) for grouped-badge ('grouped') or numbered-box ('numbered') Image Reveal slides."""
+    """Return (covers, layout_kind) for grouped-badge ('grouped'), points-only ('points') or numbered-box ('numbered')
+    Image Reveal slides."""
     grouped = _reveal_groups(slide)
     if len(grouped) >= 3:
         return grouped, "grouped"
+    points = _points_box_covers(slide)
+    if points:
+        return points, "points"
     numbered = _numbered_box_covers(slide)
     if len(numbered) == 4:
         # Confirm it's an Image Reveal slide: has exit animations OR at least one non-timer picture
         anims = list(slide.get("animations") or []) + list(slide.get("interactive_animations") or [])
         cids = {c["id"] for c in numbered}
-        has_exits = any(a.get("cls") == "exit" and a.get("preset") == 10 and a.get("target_id") in cids for a in anims)
+        has_exits = any(a.get("cls") == "exit" and a.get("target_id") in cids for a in anims)
         has_pic = any(s.get("type") == "PICTURE" and not is_timer_shape(s) and s.get("media_url")
                       for s in slide.get("shapes") or [])
         if has_exits or has_pic:
@@ -518,9 +591,9 @@ def extract_image_reveal(ctx: Ctx) -> Dict[str, Any]:
         else:
             fx = fy = fw = fh = 0.0
     # reveal order = exit effects of MAIN sequence; for interactive-seq numbered-box covers, use numbered 1..4 order
-    main_exits = [a for a in slide.get("animations") or [] if a.get("cls") == "exit" and a.get("preset") == 10
+    main_exits = [a for a in slide.get("animations") or [] if a.get("cls") == "exit"      # any exit effect opens the block
                   and a.get("target_id") in by_gid]
-    inter_exits = [a for a in slide.get("interactive_animations") or [] if a.get("cls") == "exit" and a.get("preset") == 10
+    inter_exits = [a for a in slide.get("interactive_animations") or [] if a.get("cls") == "exit"
                    and a.get("target_id") in by_gid]
     conf = 0.97
     if main_exits:
@@ -549,6 +622,7 @@ def extract_image_reveal(ctx: Ctx) -> Dict[str, Any]:
     raw_prompt = " ".join(prompt_lines).strip()
     raw_prompt = re.sub(r"^\s*(?:Q\.?\s*)?\d+\s*[.):]\s*", "", raw_prompt).strip()
     prompt, title_scores = _parse_reveal_scores_from_title(raw_prompt)
+    prompt = prompt or "What is hidden in this picture?"      # many reveal slides carry only their number
     steps = []
     for k, g in enumerate(ordered, start=1):
         gx, gy, gw, gh = absolute_box(g["group"])
@@ -597,6 +671,11 @@ def is_connect(ctx: Ctx) -> bool:
                 return True
     if ctx.unit.section == "AUDIENCE" and len(ctx.question_images()) < 3:
         return False
+    if ctx.question_videos() and len(ctx.question_images()) < 2:
+        return False                    # a clip question that comes after a Connect round
+    text = " ".join(s["text"] for s in ctx.all_text_shapes())
+    if len(ctx.question_images()) >= 3 and _CONNECT_ASK_RE.search(text) and len(text.split()) <= 15:
+        return True
     return bool(_CONNECT_ROUND_RE.search(ctx.round_name))
 
 
@@ -616,40 +695,37 @@ def extract_connect(ctx: Ctx) -> Dict[str, Any]:
         hint_parts.append(t)
     hint = " / ".join(h for h in hint_parts if h) or None
     answer, expl = ctx.answer()
-    if not answer:
-        ctx.reasons.append("no answer found")
-        conf = min(conf, 0.5)
     raw_notes_1 = ctx.first.get("speaker_notes") or ""
     if raw_notes_1 and hasattr(ctx.extractor, "_strip_data_uris"):
         raw_notes_1 = ctx.extractor._strip_data_uris(raw_notes_1)
-    ans_clean = re.sub(r"[^\w\s]", " ", (answer or "").lower()).strip()
-    ans_words_re = (
-        re.compile(r"(?<!\w)" + re.escape(answer.strip()) + r"(?!\w)", re.IGNORECASE)
-        if answer and len(answer.strip()) >= 4 else None
-    )
-    ans_label_re = re.compile(r"^(?:answer|ans|solution)\s*[:\-\u2013\u2014]", re.IGNORECASE)
-    labels: List[str] = []
-    leaked_notes: List[str] = []
-    for ln in _lines(raw_notes_1):
-        if re.match(r"^https?://", ln):
-            continue
-        is_leak = bool(ans_label_re.match(ln)) or (ans_words_re is not None and bool(ans_words_re.search(ln)))
-        if is_leak and ans_clean:
-            leaked_notes.append(ln)
-        else:
-            labels.append(ln)
-    if leaked_notes:
-        extra_expl = " | ".join(leaked_notes)
-        expl = f"{expl}\n{extra_expl}".strip() if expl else extra_expl
+    # The presenter's notes name the pictures, so they give the answer away: they belong to the explanation, never to the
+    # question or to `item_labels` (the stage shows those on the pictures).
+    known = re.sub(r"\W+", " ", expl or "").lower()
+    notes = [ln for ln in _lines(raw_notes_1) if re.sub(r"\W+", " ", ln).strip().lower() not in known]
+    if notes:
+        expl = "\n".join([expl, *notes] if expl else notes)
     conf = 0.95
+    if not answer:
+        ctx.reasons.append("no answer found")
+        conf = 0.5
     n = len(items)
-    if n > 9:
+    written = ""
+    if len(items) < 2 and not vids:      # a question asked in words inside a Connect round
+        long_text = [" ".join(_lines(s["text"])) for s in ctx.all_text_shapes()
+                     if len(s["text"]) > 25 and "?" in s["text"] and not re.search(r"\bconnects?\b", s["text"], re.I)]
+        written = ctx.extractor._parse_question_and_options(" ".join(long_text))[0] if long_text else ""
+    if written:
+        title = next((" ".join(_lines(s["text"])) for s in ctx.all_text_shapes()
+                      if _CONNECT_TITLE_RE.match(s["text"]) and len(s["text"].split()) > 2), "")
+        written = f"{title} {written}".strip() if title and title not in written else written
+        conf = min(conf, 0.9)
+    elif n > 9:
         ctx.reasons.append(f"{n} pictures found, more than 9")
-        conf = 0.7
+        conf = min(conf, 0.7)
     elif n < 4:
         if vids or n >= 2:
             # a Connect with two or three clues (or a clip) is legitimate; only a single or missing clue is suspicious
-            conf = 0.9
+            conf = min(conf, 0.9)
         else:
             ctx.reasons.append(f"only {n} picture and no video")
             conf = 0.5
@@ -660,8 +736,8 @@ def extract_connect(ctx: Ctx) -> Dict[str, Any]:
         scoring["correct"] = int(m.group(1))
     if w:
         scoring["wrong"] = -int(w.group(1))
-    payload = {"type": FMT_CONNECT, "items": items, "text_hint": hint, "item_labels": labels, "scoring": scoring, "answer": answer}
-    q_text = " ".join(x for x in [hint or "", ", ".join(labels)] if x).strip() or "What connects these?"
+    payload = {"type": FMT_CONNECT, "items": items, "text_hint": hint, "item_labels": [], "scoring": scoring, "answer": answer}
+    q_text = written or hint or "What connects these?"
     return _result(ctx, FMT_CONNECT, payload, conf, q_text, answer, expl)
 
 
@@ -685,7 +761,16 @@ def is_three_clue(ctx: Ctx) -> bool:
     return len(ctx.slides) >= 2 and bool(_THREE_CLUE_ROUND_RE.search(ctx.round_name))
 
 
+def _keep_labelled_clues(ctx: Ctx) -> None:
+    """Drop the slides in front of "Clue 1" (a number, a game instruction): they are not clues."""
+    at = [i for i, s in enumerate(ctx.slides) if (_clue_label(s) or (None, None))[1] and _clue_label(s)[1].group(1) == "1"]
+    if at and at[-1] > 0 and len(ctx.slides) - at[-1] >= 2:
+        ctx.slides = ctx.slides[at[-1]:]
+        ctx.first = ctx.slides[0]
+
+
 def extract_three_clue(ctx: Ctx) -> Dict[str, Any]:
+    _keep_labelled_clues(ctx)
     ladder = ctx.rules.ladder[:len(ctx.slides)] if len(ctx.rules.ladder) >= 3 else DEFAULT_LADDER
     clues: List[Dict[str, Any]] = []
     ok = True
@@ -699,7 +784,7 @@ def extract_three_clue(ctx: Ctx) -> Dict[str, Any]:
             m = found[1]
             label_nos.append(int(m.group(1)))
             if m.group(2) is not None:
-                pts = (abs(int(m.group(2))), abs(int(m.group(3))))
+                pts = (abs(int(m.group(2))), abs(int(m.group(3).replace("–", "-"))))
         text_parts = []
         for sh in _text_shapes(s):
             if label_shape is not None and sh["id"] == label_shape["id"]:
@@ -739,14 +824,36 @@ def extract_three_clue(ctx: Ctx) -> Dict[str, Any]:
     payload = {"type": FMT_THREE_CLUE, "clues": clues, "scoring_ladder_ok": ok, "answer": answer}
     if missing:
         payload["points_missing"] = True
-    q_text = " ".join(f"Clue {c['step']}: {c['text']}" for c in clues)
+    if len(clues) != 3:
+        ctx.reasons.append(f"{len(clues)} clue slides, expected 3")
+        conf = min(conf, 0.6)
+    q_text = " ".join(f"Clue {c['step']}: {c['text'] or ('see the picture' if c['images'] else '')}" for c in clues)
     return _result(ctx, FMT_THREE_CLUE, payload, conf, q_text, answer, expl)
 
 
 # ------------------------------------------------------------------------------------------------ ARRANGE ORDER
 
 
-_INLINE_ARRANGE_RE = re.compile(r"^\s*([1-4])[.)\]:\-]\s+(.+)$", re.S)
+_INLINE_ARRANGE_RE = re.compile(r"^\s*([1-4A-D])[.)\]:\-]\s+(.+)$", re.S)
+
+
+def _label_no(label: str) -> int:
+    """Items are labelled 1-4 or A-D: both count as 1-4."""
+    return int(label) if label.isdigit() else ord(label) - 64
+
+
+def _label_style(slide: Dict[str, Any]) -> str:
+    """"1234" or "ABCD": the one set that is printed exactly once each. Digits win when both are (items may be called A, B, C)."""
+    texts = [(s.get("text") or "").strip() for s in slide.get("shapes") or [] if not is_timer_shape(s)]
+    for style in ("1234", "ABCD"):
+        if all(texts.count(c) == 1 for c in style):
+            return style
+    return "ABCD" if sum(c in texts for c in "ABCD") > sum(c in texts for c in "1234") else "1234"
+
+
+def _is_label(shape: Dict[str, Any], style: str) -> bool:
+    t = (shape.get("text") or "").strip()
+    return len(t) == 1 and t in style
 
 
 def _item_from_parts(label: int, ordered_texts: List[str], pic: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -785,6 +892,7 @@ def _nearest_pic(
 def _arrange_items_with_claimed(slide: Dict[str, Any]) -> Tuple[Dict[int, Dict[str, Any]], int, set[int]]:
     """Extract {label: {text, value, image, ...}} from grouped shapes, falling back to ungrouped spatial labels."""
     shapes = slide.get("shapes") or []
+    style = _label_style(slide)
     groups: Dict[int, List[Dict[str, Any]]] = {}
     for s in shapes:
         pid = (s.get("path_ids") or [None])[0]
@@ -797,10 +905,10 @@ def _arrange_items_with_claimed(slide: Dict[str, Any]) -> Tuple[Dict[int, Dict[s
 
     for _pid, members in groups.items():
         texts = [m for m in members if m.get("type") == "TEXT_BOX" and (m.get("text") or "").strip() and not is_timer_shape(m)]
-        label_shapes = [t for t in texts if re.fullmatch(r"[1-4]", t["text"].strip())]
+        label_shapes = [t for t in texts if _is_label(t, style)]
         if len(label_shapes) != 1:
             continue
-        label = int(label_shapes[0]["text"].strip())
+        label = _label_no(label_shapes[0]["text"].strip())
         others = _reading_order([t for t in texts if t is not label_shapes[0]])
         if not others:
             continue
@@ -825,7 +933,7 @@ def _arrange_items_with_claimed(slide: Dict[str, Any]) -> Tuple[Dict[int, Dict[s
             m = _INLINE_ARRANGE_RE.match((t.get("text") or "").strip())
             if not m:
                 continue
-            label = int(m.group(1))
+            label = _label_no(m.group(1))
             if label in items:
                 continue
             body = m.group(2).strip()
@@ -839,8 +947,8 @@ def _arrange_items_with_claimed(slide: Dict[str, Any]) -> Tuple[Dict[int, Dict[s
 
         # Pass B: standalone "1".."4" ungrouped badge shapes paired with closest ungrouped item text + picture.
         if len(items) < 4:
-            badges = [t for t in ungrouped_texts if id(t) not in claimed_shape_ids and re.fullmatch(r"[1-4]", t["text"].strip())]
-            badge_labels = {int(b["text"].strip()): b for b in badges}
+            badges = [t for t in ungrouped_texts if id(t) not in claimed_shape_ids and _is_label(t, style)]
+            badge_labels = {_label_no(b["text"].strip()): b for b in badges}
             badge_ids = {id(b) for b in badges}
             candidates = [
                 t for t in _reading_order(ungrouped_texts)
@@ -871,7 +979,7 @@ def _arrange_items_with_claimed(slide: Dict[str, Any]) -> Tuple[Dict[int, Dict[s
         1 for s in _text_shapes(slide)
         if _INLINE_ARRANGE_RE.match((s.get("text") or "").strip())
     )
-    n_labels = sum(1 for s in _text_shapes(slide) if re.fullmatch(r"[1-4]", s["text"].strip())) + inline_labels
+    n_labels = sum(1 for s in _text_shapes(slide) if _is_label(s, style)) + inline_labels
     return items, n_labels, claimed_shape_ids
 
 
@@ -906,13 +1014,48 @@ def _arrange_name_and_value(q: Dict[str, Any], a: Dict[str, Any]) -> Tuple[str, 
 def is_arrange(ctx: Ctx) -> bool:
     shapes = ctx.all_text_shapes()
     first_text = " ".join(s["text"] for s in shapes)
+    style = _label_style(ctx.first)
     labels = sum(
         1 for s in shapes
-        if re.fullmatch(r"[1-4]", s["text"].strip()) or _INLINE_ARRANGE_RE.match((s["text"] or "").strip())
+        if _is_label(s, style) or _INLINE_ARRANGE_RE.match((s["text"] or "").strip())
     )
     if _ARRANGE_ROUND_RE.search(ctx.round_name):
         return True
-    return labels >= 4 and bool(_ARRANGE_WORDS_RE.search(first_text))
+    return labels >= 4 and bool(_ARRANGE_WORDS_RE.search(first_text) or _ARRANGE_RANGE_RE.search(first_text))
+
+
+def _order_by_place(slide: Optional[Dict[str, Any]]) -> List[int]:
+    """The four labels in the order they stand on the answer slide (left to right, or top to bottom). [] when unclear."""
+    if not slide:
+        return []
+    labels: Dict[int, Tuple[float, float]] = {}
+    style = _label_style(slide)
+    for s in _text_shapes(slide):
+        if _is_label(s, style):
+            n = _label_no(s["text"].strip())
+            if n in labels:
+                return []
+            labels[n] = absolute_centre(s)
+    if sorted(labels) != [1, 2, 3, 4]:
+        return []
+    spread = [max(p[ax] for p in labels.values()) - min(p[ax] for p in labels.values()) for ax in (0, 1)]
+    ax = 0 if spread[0] >= spread[1] else 1
+    if spread[1 - ax] > spread[ax] * 0.35:                 # a two by two block has no single direction
+        return []
+    return sorted(labels, key=lambda n: labels[n][ax])
+
+
+def _names_moved(items_q: Dict[int, Dict[str, Any]], items_a: Dict[int, Dict[str, Any]]) -> bool:
+    """True when a label carries another item on the answer slide than on the question slide."""
+    norm = lambda t: re.sub(r"\W+", "", (t or "").lower())
+    names = {n: norm(" ".join(it.get("all_lines") or [it.get("text") or ""])) for n, it in items_q.items()}
+    for n, it in items_a.items():
+        own, there = names.get(n) or "", norm(" ".join(it.get("all_lines") or [it.get("text") or ""]))
+        if not own or not there or own[:10] in there or there[:10] in own:
+            continue
+        if any(o != n and nm and (nm[:10] in there or there[:10] in nm) for o, nm in names.items()):
+            return True
+    return False
 
 
 def extract_arrange(ctx: Ctx) -> Dict[str, Any]:
@@ -928,10 +1071,10 @@ def extract_arrange(ctx: Ctx) -> Dict[str, Any]:
         if s.get("path_ids") or id(s) in claimed_q:
             continue
         t = " ".join(_lines(s["text"]))
-        if _NUMBER_BADGE_RE.match(t) or re.fullmatch(r"[1-4]", t):
+        if _NUMBER_BADGE_RE.match(t) or _is_label(s, _label_style(slide)):
             continue
         title_parts.append(t)
-    title = " ".join(title_parts).strip()
+    title = re.sub(r"^\s*\d{1,2}\s*[.)]\s+", "", " ".join(title_parts).strip())
     direction = direction_from_title(title)
     items = []
     for label in sorted(items_q):
@@ -943,9 +1086,26 @@ def extract_arrange(ctx: Ctx) -> Dict[str, Any]:
     nums = [it["value_num"] for it in items]
     correct_order: List[int] = []
     order_source = "none"
+    by_value: List[int] = []
     if len(items) == 4 and all(n is not None for n in nums) and len(set(nums)) == 4 and direction:
-        correct_order = [it["label"] for it in sorted(items, key=lambda it: it["value_num"], reverse=(direction == "desc"))]
-        order_source = "computed"
+        by_value = [it["label"] for it in sorted(items, key=lambda it: it["value_num"], reverse=(direction == "desc"))]
+    by_place = _order_by_place(ctx.ans) if len(items) == 4 else []
+    if by_place and by_place != [1, 2, 3, 4] and by_place == _order_by_place(slide):
+        by_place = []                                       # the labels stood like this on the question slide already
+    if by_place and _names_moved(items_q, items_a):
+        ctx.reasons.append("a label stands for another item on the answer slide: check the order")
+        conf = min(conf, 0.6)
+    if by_place and (by_place == by_value or not by_value):
+        correct_order, order_source = by_place, "computed"
+        if not by_value and by_place == [1, 2, 3, 4]:
+            ctx.reasons.append("the answer slide shows the items in the same order as the question")
+            conf = min(conf, 0.9)
+    elif by_place and by_place != [1, 2, 3, 4]:
+        correct_order, order_source = by_place, "computed"
+        ctx.reasons.append("the order on the answer slide does not follow the printed values: please check")
+        conf = min(conf, 0.6)
+    elif by_value:
+        correct_order, order_source = by_value, "computed"
     elif len(items) == 4 and ctx.ans:
         # Infer sequence from answer slide text when item values are non-numeric
         ans_blob = (ctx.ans.get("extracted_text") or "").lower()
@@ -989,7 +1149,7 @@ def _strip_option_letters(lines: List[str]) -> Optional[List[str]]:
     """["A. dry", "B. sweet", ...] -> ["dry", "sweet", ...] when every line carries the next letter A, B, C...; else None."""
     out = []
     for i, l in enumerate(lines):
-        m = _OPTION_LETTER_RE.match(l)
+        m = _OPTION_LETTER_RE.match(l) or _LOOSE_OPTION_RE.match(l)
         if not m or m.group(1).upper() != chr(65 + i):
             return None
         out.append(m.group(2).strip())
@@ -1066,6 +1226,25 @@ def _lettered_answer(ctx: Ctx, opts: List[str]) -> Optional[Tuple[str, str]]:
     return None
 
 
+def _option_named(opts: List[str], answer: str) -> Optional[int]:
+    """Index of the one option the answer names: the same words, or a small spelling difference."""
+    a = _opt_norm(re.sub(r"^\s*[A-F]\s*[.)]\s+", "", answer or ""))
+    if not a:
+        return None
+    same = [i for i, o in enumerate(opts) if _opt_norm(o) == a]
+    if same:
+        return same[0] if len(same) == 1 else None
+    if len(a) < 6:
+        return None
+    digits = lambda t: re.findall(r"\d+", t)
+    close = [(difflib.SequenceMatcher(None, _opt_norm(o), a, autojunk=False).ratio(), i) for i, o in enumerate(opts)
+             if digits(o) == digits(answer)]
+    close.sort(reverse=True)
+    if close and close[0][0] >= 0.85 and (len(close) == 1 or close[0][0] - close[1][0] > 0.05):
+        return close[0][1]
+    return None
+
+
 def is_mcq(ctx: Ctx) -> bool:
     _stem, _opts, _printed = _mcq_split(ctx)
     if 2 <= len(_opts) <= 6 and _marked_option(_opts) is not None:
@@ -1077,7 +1256,14 @@ def is_mcq(ctx: Ctx) -> bool:
     first = " ".join(_lines(" ".join(s["text"] for s in _text_shapes(ctx.ans))))[:200]
     if _ANSWER_LETTER_RE.match(first):
         stem, opts, _ = _mcq_split(ctx)
-        return len(opts) >= 2
+        lettered = sum(bool(_ANSWER_LETTER_RE.match(ln)) for s in _text_shapes(ctx.ans) for ln in _lines(s["text"]))
+        # "A. Handshake B. Phishing" on the answer slide answers a question in parts, it does not name one choice
+        return len(opts) >= 2 and lettered < 2 and not any(o.rstrip().endswith("?") or len(o.strip()) < 2 for o in opts)
+    if 3 <= len(_opts) <= 6 and _CLEAR_ASK_RE.search(_stem) and not any("?" in o for o in _opts):
+        # choices without printed letters (PowerPoint adds A, B, C itself, so they are not in the text): the answer must be
+        # one of them, and only one
+        if _option_named(_opts, ctx.answer()[0]) is not None:
+            return True
     return bool(_MCQ_ROUND_RE.search(ctx.round_name)) and bool(_mcq_split(ctx)[1])
 
 
@@ -1095,7 +1281,15 @@ def extract_mcq(ctx: Ctx) -> Dict[str, Any]:
         if la:
             letter, ans_body = la
             ans_text = ans_body          # the answer is the option, not the repeated question word ("FREIGHT")
+    stem = re.sub(r"^\s*(?:Q\s*)?\d{1,2}\s*[.)]\s+", "", stem)
     options = [{"letter": chr(65 + i), "text": o} for i, o in enumerate(opts)]
+    named = _option_named(opts, ans_body)
+    if named is not None and (letter is None or ord(letter) - 65 == named):
+        letter = letter or options[named]["letter"]
+        if _opt_norm(ans_body).startswith(_opt_norm(options[named]["text"])):
+            options[named]["text"] = ans_body               # the choice was cut at a line break
+        ans_body = options[named]["text"]
+        ans_text = f"{letter}. {ans_body}" if m else ans_body       # a printed "A. Joint Accounts" keeps its letter
     conf = 0.95
     norm = lambda x: re.sub(r"\W+", "", x.lower())
     if letter:
@@ -1254,7 +1448,117 @@ def extract_lvc(ctx: Ctx) -> Dict[str, Any]:
 # ------------------------------------------------------------------------------------------------ STANDARD QA
 
 
+_LEAD_IN_RE = re.compile(
+    r"^\W*(?:ready\b|let.?s\b|are you ready|for example\W*$|example\b|audience question|"
+    r"(?:question )?for (?:our|the) audience|jump to|prelim|get set|here we go|next\b|trend \d+\W*$|set \d+|written quiz)", re.I)
+_CHOICE_START_RE = re.compile(r"^\W*[A-Fa-f1-6][.)]")
+
+
+def _question_boxes(slide: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [s for s in _text_shapes(slide) if not _NUMBER_BADGE_RE.match(s["text"].strip())]
+
+
+def drop_headings(ctx: Ctx) -> None:
+    """Take headings and lead-ins off a plain question ("Let's spin", "Audience Question", a round name, a menu).
+
+    Slides before the last one that only carry a short heading lose their text; when an earlier slide has real text of its
+    own the question is held, because its words come from more than one slide. On the question slide itself, short boxes above
+    the main box and texts repeated all over the deck are left out. A heading slide's picture goes too when the question
+    has media of its own."""
+    written = [s for s in ctx.slides if _question_boxes(s)]
+    blank: set = set()
+    if len(written) > 1:
+        body = {id(s): " ".join(b["text"] for b in _question_boxes(s)) for s in written}
+        if len(body[id(written[-1])]) >= 40:
+            for s in written[:-1]:
+                t, words = body[id(s)], len(body[id(s)].split())
+                if ("?" not in t and words <= 12) or (_LEAD_IN_RE.match(t) and words <= 25) or (
+                        CLASS_WORDING_RE.search(t) and _CLEAR_ASK_RE.search(body[id(written[-1])])):
+                    blank.add(id(s))
+                else:
+                    ctx.unit.needs_review = True
+                    ctx.unit.review_reason = ctx.unit.review_reason or "the text comes from more than one slide"
+    # a heading slide's own picture is not the question's, as long as the question slides have media themselves
+    asked = [s for s in ctx.slides if id(s) not in blank]
+    own_media = any(_clue_media(s, ctx.noise, k) for s in asked for k in ("image", "video", "audio"))
+    out = []
+    for s in ctx.slides:
+        boxes = _question_boxes(s)
+        drop = {id(b) for b in boxes} if id(s) in blank else set()
+        if id(s) in blank and own_media:
+            drop |= {id(x) for x in s.get("shapes") or [] if x.get("type") in ("PICTURE", "MEDIA")}
+        if not drop and len(boxes) > 1:
+            big = max(boxes, key=lambda b: len(b["text"]))
+            top = absolute_centre(big)[1]
+            headings = []
+            for b in boxes:
+                t = b["text"].strip()
+                words = len(t.split())
+                if b is big or _CLEAR_ASK_RE.search(t) or _CHOICE_START_RE.match(t):
+                    continue
+                heading = (len(big["text"]) >= 60 and words <= 5 and absolute_centre(b)[1] < top
+                           and not re.search(r"[.!:_,]\s*$", t))
+                lead_in = len(big["text"]) >= 12 and words <= 20 and bool(_LEAD_IN_RE.match(t))
+                if lead_in or (words <= 4 and _furniture_key(t) in ctx.furniture):
+                    drop.add(id(b))
+                elif heading:
+                    headings.append(id(b))
+            if len(headings) <= 2:          # three or more short boxes are the question's own list, not headings
+                drop.update(headings)
+        out.append({**s, "shapes": [x for x in s.get("shapes") or [] if id(x) not in drop]} if drop else s)
+    ctx.slides = out
+    ctx.first = out[0]
+
+
+_PROMPT_RE = re.compile(
+    r"(?:^|(?<=[.!?\n]))\s*[-•]?\s*((?:please\s+)?(?:identify|guess|name|spot|find|which|what|who|whose|where)\b[^.!?\n]{8,110}[.!?]?)", re.I)
+
+
+_IMAGE_NOTE_RE = re.compile(r"[(\[]\s*(?:see\s+)?(?:a\s+)?(?:larger|bigger)\s+(?:image|picture)[^)\]]{0,40}[)\]]", re.I)
+_TWO_PARTS_RE = re.compile(r"\?.*\?|\b(?:which|what|name|identify)\b.{0,30}\b(?:two|both|three)\b", re.I | re.S)
+
+
+def _answer_lines_for(question: str, ctx: Ctx) -> str:
+    """All lines of the answer slide when the question asks for two or three things and the slide lists as many short lines.
+    Otherwise "", and the usual reading (first line = answer, rest = explanation) stays."""
+    if not ctx.ans or getattr(ctx.unit, "summary_answer", None) or not _TWO_PARTS_RE.search(question or ""):
+        return ""
+    lines = [ln for s in _text_shapes(ctx.ans) for ln in _lines(s["text"]) if not _NUMBER_BADGE_RE.match(ln)]
+    asked = max(question.count("?"), 2)
+    if 2 <= len(lines) <= max(asked, 3) and all(len(ln.split()) <= 8 and "?" not in ln and "http" not in ln for ln in lines):
+        return ", ".join(ln.rstrip(" ,;") for ln in lines)
+    return ""
+
+
+def _round_prompt(ctx: Ctx) -> str:
+    """What a picture-only question asks, from the instructions of its round ("Identify the brand in each ad.")."""
+    used = ctx.used_slides
+    first = ctx.unit.first_slide
+    for n in sorted((x for x in ctx.by_no if first - 40 <= x < first and x not in used), reverse=True):
+        text = "\n".join(s["text"] for s in _text_shapes(ctx.by_no[n]))
+        m = _PROMPT_RE.search(text)
+        if m and not re.search(r"went well|improve|do you|your\b|wish", m.group(1), re.I):
+            return " ".join(m.group(1).split())
+        if re.search(r"\bround\b", text, re.I) and len(text.split()) <= 9:
+            break
+    return ""
+
+
+def _furniture_key(text: str) -> str:
+    return re.sub(r"\W+", "", (text or "").lower())
+
+
+def furniture_texts(slides: List[Dict[str, Any]], min_slides: int = 4) -> set:
+    """Short texts repeated on many slides: menus, round names, footers."""
+    seen: Dict[str, int] = {}
+    for s in slides:
+        for k in {_furniture_key(b["text"]) for b in _question_boxes(s) if len(b["text"].split()) <= 8}:
+            seen[k] = seen.get(k, 0) + 1
+    return {k for k, n in seen.items() if k and n >= min_slides}
+
+
 def extract_standard(ctx: Ctx) -> Dict[str, Any]:
+    drop_headings(ctx)
     parts = []
     star = False
     for s in ctx.slides:
@@ -1267,20 +1571,37 @@ def extract_standard(ctx: Ctx) -> Dict[str, Any]:
             if _TOPIC_LABEL_RE.match(re.sub(r"\s+", " ", t)) or _LARGER_IMAGE_RE.match(t):
                 continue
             parts.append(" ".join(_lines(t)))
-    q_text = " ".join(parts).strip()
+    q_text = _IMAGE_NOTE_RE.sub(" ", " ".join(parts)).strip()
+    q_text = re.sub(r"[ \t]{2,}", " ", q_text)
     if q_text:
         cleaned = ctx.extractor._parse_question_and_options(q_text)[0]
         q_text = cleaned.strip() or q_text
+    if q_text and len(q_text) < 40 and not _CLEAR_ASK_RE.search(q_text) and not ctx.unit.needs_review:
+        # "Red Fort, New Delhi" alone does not say what to answer; the round's instructions do
+        prompt = _round_prompt(ctx)
+        if prompt and "__" not in q_text and "_ _" not in q_text:
+            q_text = f"{prompt.rstrip('.: ')}: {q_text}" if not prompt.endswith("?") else f"{prompt} {q_text}"
+            ctx.unit.needs_review = True
+            ctx.unit.review_reason = "the slide does not ask anything: the round's instructions were added, please check"
     answer, expl = ctx.answer()
+    several = _answer_lines_for(q_text, ctx)
+    if several:
+        answer, expl = several, ""
     vids, imgs = ctx.question_videos(), ctx.question_images()
     auds = ctx.question_audio() if media_only_enabled() else []
     media_kind = "VIDEO" if vids else ("AUDIO" if auds else ("IMAGE" if imgs else None))
     conf = 0.9
     if not q_text:
         if imgs or vids or auds:
-            q_text = "(see the picture)" if imgs else ("(see the clip)" if vids else "(listen to the clip)")
+            prompt = _round_prompt(ctx)
+            q_text = prompt or ("(see the picture)" if imgs else ("(see the clip)" if vids else "(listen to the clip)"))
             conf = 0.8
             ctx.reasons.append("question is carried by media only")
+            # "(see the picture)" is no question to search or tag: a person confirms or writes the wording.
+            ctx.unit.needs_review = True
+            ctx.unit.review_reason = ctx.unit.review_reason or (
+                "the question is only a picture or clip: wording taken from the round's instructions, please check" if prompt
+                else "the question is only a picture or clip: please write the question")
             if auds and not imgs and not vids:
                 # An audio-only question has nothing for the reader or the tagger but the answer: send it to review
                 # so a person confirms the placeholder text and the tags.
@@ -1355,7 +1676,9 @@ def detect_format(ctx: Ctx) -> str:
     if ctx.unit.self_contained:
         return FMT_LIST_IT
     if any(is_image_reveal(s) for s in ctx.slides):
-        return FMT_IMAGE_REVEAL
+        # an Arrange slide also has four numbered boxes over pictures; its title says what to sort by
+        numbered_only = not any(len(_reveal_groups(s)) >= 3 for s in ctx.slides)
+        return FMT_ARRANGE_ORDER if numbered_only and is_arrange(ctx) else FMT_IMAGE_REVEAL
     if is_three_clue(ctx):
         return FMT_THREE_CLUE
     if is_arrange(ctx):
@@ -1453,4 +1776,5 @@ def skipped_media_slides(slides: List[Dict[str, Any]], analysis: DeckAnalysis) -
 
 def extract_deck(slides: List[Dict[str, Any]], analysis: DeckAnalysis, extractor) -> List[Dict[str, Any]]:
     by_no = {int(s["slide_number"]): with_shapes(s) for s in slides if s.get("slide_number") is not None}
+    analysis.furniture = furniture_texts(list(by_no.values()))
     return [extract_unit(u, by_no, analysis, extractor) for u in analysis.units]
