@@ -747,6 +747,23 @@ export default function TagManagerModal({ isOpen, onClose, question, onSaved, on
                     )}
                   </div>
 
+                  <div className="space-y-2">
+                    <p className="text-[11.5px] font-bold uppercase tracking-wider text-slate-500">Notes and explanation</p>
+                    {!detail.explanation && !detail.slide_notes?.length ? (
+                      <p className="text-[12px] text-slate-400">No notes or explanation for this question.</p>
+                    ) : (
+                      <div className="max-h-72 space-y-3 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-[12.5px] leading-relaxed text-slate-700">
+                        {detail.explanation && <p className="whitespace-pre-wrap break-words">{detail.explanation}</p>}
+                        {(detail.slide_notes ?? []).map((n) => (
+                          <div key={n.slide_number}>
+                            <p className="text-[11px] font-semibold text-slate-500">Written under slide {n.slide_number}</p>
+                            <p className="whitespace-pre-wrap break-words">{n.text}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   <Field label="Visual clue text" hint="Read from the question's images. Edit it if the description is wrong.">
                     <textarea rows={4} className={inputCls} value={visualClues} onChange={(e) => setVisualClues(e.target.value)} placeholder="No visual clue text" />
                   </Field>
