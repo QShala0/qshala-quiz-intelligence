@@ -214,7 +214,8 @@ EXTRA = {   # detectors computed outside the per-row loop
 }
 # Sampled precision (owner review, 29 Dec): classes judged mostly noise on LIVE rows are kept in Summary/Rules for
 # coverage but left out of the Rows sheet.
-NOISE = {"DEICTIC_SLIDE_REF": "noise: sampled rows are fine questions", "VISUAL_ANSWER_PARTIAL_OCR":
+NOISE = {"VISUAL_ANSWER_IN_IMAGE": "not a fault: a picture may show the answer or the company (owner rule, 31 Dec 2026)",
+         "DEICTIC_SLIDE_REF": "noise: sampled rows are fine questions", "VISUAL_ANSWER_PARTIAL_OCR":
          "noise: same description-as-OCR bug as C1", "TOPIC_GENERIC": "not a broken question (generic topic only)",
          "TEXT_TOO_SHORT": "noise: short but valid prompts", "SHARED_ANSWER_IN_DECK": "mostly genuine repeats",
          "ANSWER_IN_QUESTION": "overlaps the MCQ classes; the rest is mixed", "ANSWER_VERBATIM_IN_QT":

@@ -20,14 +20,14 @@ Steps:
            Each proposal is run through detect_anomalies() (would it hold?), keeps the three format columns equal
            (question_format, question_type, the metadata copy: see services/format_columns.py), checks the media is
            already in R2 (HEAD only), and flags letters that may be initials ("C. Rajagopalachari") in the answer
-           and options of every group. Rows held with VISUAL_ANSWER_IN_IMAGE are never released by this script.
+           and options of every group. VISUAL_ANSWER_IN_IMAGE is information only (a picture may show the answer).
 
   apply    writes an owner-approved plan (``--approved``): every row is re-planned inside the write transaction and
            skipped unless its group, release decision and stored-state hash still match the plan. Applied groups:
            REPLACE, LVC, RECLASSIFY, TRASH, and SAME only when it releases a held row. Never written: SPLIT,
            MEDIA_MISSING, NO_SOURCE, NO_MATCH, REPAIRED_ELSEWHERE, ``--exclude-ids``. The stored id (and its tags) is
            kept. Guards before any write: REPLACE and released within ``--tolerance`` of ``--compare``, no media-missing
-           or excluded row in the set, VISUAL_ANSWER_IN_IMAGE rows stay held, format columns in step. Then a trash
+           or excluded row in the set, format columns in step. Then a trash
            snapshot, the writes, checks inside the transaction (any failure rolls back), the rollback file outside the
            repo, the commit. Re-embed afterwards with backfill_embeddings.py --ids <reembed file> --apply.
   undo     ``--rollback FILE [--apply]``: resets the written rows and restores the trashed ones from the snapshot.
@@ -291,16 +291,14 @@ class Planner:
         row.update(
             fresh_slides=[f"{c[3][0]}-{c[3][1]}" for c in chosen], format_after=[fmt, fmt, fmt if m is not None else None],
             text_changes=norm(proposal.get("question_text")) != norm(q.question_text),
-            answer_changes=norm(proposal.get("answer")) != norm(q.answer), would_hold=needs_review or visual_answer, high=high,
+            answer_changes=norm(proposal.get("answer")) != norm(q.answer), would_hold=needs_review, high=high,
             medium=sorted(c for c, a in found.items() if a.severity == ar.MEDIUM),
             media=len(keys), media_missing_in_r2=len(missing),
-            release=bool(held and not needs_review and not visual_answer and not missing),
+            release=bool(held and not needs_review and not missing),
             initials=initial_flags(lead.get("answer") or "", lead.get("options"), q.answer or ""),
             extra_new_rows=len(chosen) - 1,
             answer_before=(q.answer or "")[:80], answer_after=(lead.get("answer") or "")[:80],
             text_before=(q.question_text or "")[:120], text_after=(lead.get("question_text") or "")[:120])
-        if visual_answer:
-            row["release"] = False        # owner rule: never bulk-release VISUAL_ANSWER_IN_IMAGE rows
         for c in chosen[1:]:
             row.setdefault("split_initials", []).extend(initial_flags(c[2].get("answer") or "", c[2].get("options")))
         return row, proposal
@@ -313,7 +311,7 @@ def _summary(rows: List[Dict[str, Any]], targets: int) -> Dict[str, Any]:
         "by_bucket": dict(Counter(f"{r.get('bucket')}/{r['group']}" for r in rows if r.get("bucket")).most_common()),
         "would_hold_after": sum(1 for r in rows if r.get("would_hold")),
         "would_release": sum(1 for r in rows if r.get("release")),
-        "visual_answer_rows_kept_held": sum(1 for r in rows if r.get("visual_answer_in_image")),
+        "visual_answer_rows": sum(1 for r in rows if r.get("visual_answer_in_image")),
         "media_missing_rows": sum(1 for r in rows if r.get("media_missing_in_r2")),
         "initial_flags_rows": sum(1 for r in rows if r.get("initials") or r.get("split_initials")),
         "reembed_needed": sum(1 for r in rows if r.get("text_changes") or r.get("answer_changes")),
@@ -363,8 +361,6 @@ def check_guards(v3: Dict[str, Any], v2: Optional[Dict[str, Any]], exclude: List
         bad.append("a row with media missing in R2 is in the apply set")
     if any(r["id"].startswith(tuple(exclude)) for r in rows):
         bad.append("an excluded row (unconfirmed deck version) is in the apply set")
-    if any(r.get("visual_answer_in_image") and r.get("release") for r in rows):
-        bad.append("a VISUAL_ANSWER_IN_IMAGE row would be released")
     if not s3["format_columns_in_step_after"]:
         bad.append("format columns would not be in step")
     return bad
@@ -442,7 +438,7 @@ def cmd_apply(args) -> int:
             rb["meta_question_format"][qid] = m.question_format
     report["snapshot_id"] = rb["snapshot_id"] = snapshot_questions(db, "wave12 gate 8 replace (before)", ids)
     emb = {r[0]: r[1] for r in db.execute(text("SELECT id, embedding IS NOT NULL FROM questions WHERE id = ANY(:i)"), {"i": ids})}
-    reembed, visual_ids, written, docs = [], [], [], set()
+    reembed, written, docs = [], [], set()
     released, release_blocked, live_to_held = [], [], []
     with db.no_autoflush:
         for a, row, prop in todo:
@@ -461,13 +457,7 @@ def cmd_apply(args) -> int:
                 setattr(q, c, val)
             db.flush()
             canonicalize_question_orm(q, has_embedding=bool(emb.get(q.id)))      # holds on any HIGH, never releases
-            if a.get("visual_answer_in_image"):
-                visual_ids.append(q.id)
-                codes = list(q.anomalies_json or [])
-                if "VISUAL_ANSWER_IN_IMAGE" not in codes:
-                    q.anomalies_json = codes + ["VISUAL_ANSWER_IN_IMAGE"]
-                set_format_review(q, True, reason="VISUAL_ANSWER_IN_IMAGE", actor=ACTOR, db=db)
-            elif a.get("release") and q.format_needs_review:
+            if a.get("release") and q.format_needs_review:
                 blocked = [c for c in (q.anomalies_json or []) if c in SCRIPT_HOLD_CODES]
                 if blocked:                 # a repair script's hold (STUB_QUESTION_TEXT, ...): left for a person
                     release_blocked.append(q.id)
@@ -486,18 +476,16 @@ def cmd_apply(args) -> int:
         sync_document_question_count(db, d)
     # ---- checks inside the transaction: any failure rolls everything back ----
     drift = format_columns_out_of_step(db, written)
-    visual_live = db.execute(text("SELECT count(*) FROM questions WHERE id = ANY(:i) AND NOT format_needs_review"),
-                             {"i": visual_ids}).scalar() if visual_ids else 0
     still_there = db.execute(text("SELECT count(*) FROM questions WHERE id = ANY(:i)"), {"i": rb["trashed"]}).scalar() if rb["trashed"] else 0
     touched_excluded = [i for i in ids if i.startswith(tuple(exclude))]
     trusted_after = db.query(Question.id).filter(trusted_question_clause()).count()
     report.update(written=len(written), trashed=len(rb["trashed"]), format_columns_out_of_step=len(drift),
-                  visual_answer_rows_live=visual_live, trusted_before=trusted_before, trusted_after=trusted_after,
+                  trusted_before=trusted_before, trusted_after=trusted_after,
                   planned_release=sum(1 for a, _, _ in todo if a.get("release")), released=len(released),
                   release_blocked_by_script_hold=len(release_blocked), not_held_before_now_held=len(live_to_held),
                   live_to_held_ids=live_to_held,
                   held_after=sum(1 for r in report["rows"] if r.get("held_after")), reembed=len(reembed))
-    if drift or visual_live or still_there or touched_excluded:
+    if drift or still_there or touched_excluded:
         db.rollback()
         report["result"] = "ROLLED BACK: verification failed, nothing committed"
         print(json.dumps({k: v for k, v in report.items() if k != "rows"}, indent=1, default=str))

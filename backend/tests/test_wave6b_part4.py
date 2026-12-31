@@ -9,6 +9,7 @@ from backend.app.models.question import Question
 from backend.app.services.deduplication.deduplicator import Deduplicator
 from backend.app.services.ingestion.anomaly_rules import (
     HIGH,
+    LOW,
     MEDIUM,
     anomaly_codes,
     extract_ocr_text,
@@ -65,13 +66,13 @@ def test_extract_ocr_text_ignores_visual_description_and_no_text_markers():
 
 def test_visual_ocr_exact_and_partial_leak_detection():
     vc_exact = "Text transcription: FASTag, Easy to Cruise.\nVisual description: Official logo."
-    assert anomaly_codes(_row(answer="Fastag", visual_clues=vc_exact))["VISUAL_ANSWER_IN_IMAGE"] == HIGH
+    assert anomaly_codes(_row(answer="Fastag", visual_clues=vc_exact))["VISUAL_ANSWER_IN_IMAGE"] == LOW
 
-    # Slash alternative verbatim in OCR is promoted to HIGH
+    # Slash alternative verbatim in OCR is detected too (LOW: information only, never a hold)
     vc_alt = "### 1. Text Transcription\n* **Plassey**\n### 2. Visual Description\nHistorical map."
     assert anomaly_codes(
         _row(answer="Plassey/ Battle of Plassey", question_text="Which 1757 engagement?", visual_clues=vc_alt)
-    )["VISUAL_ANSWER_IN_IMAGE"] == HIGH
+    )["VISUAL_ANSWER_IN_IMAGE"] == LOW
 
     # Numeric-only date watermark must not false-positive
     vc_num = "### 1. Text Transcription\n* 2020\n### 2. Visual Description\nStamp."
@@ -171,3 +172,11 @@ def test_dedup_excludes_confirmed_duplicate_and_follows_chains():
         db.query(Document).filter(Document.id.in_([doc1, doc2])).delete(synchronize_session=False)
         db.commit()
         db.close()
+
+
+def test_visual_answer_in_image_is_information_only_never_high():
+    # Owner rule (31 Dec 2026): a picture may show the answer or the company, so the question may stay live.
+    vc = "Text transcription: FASTag, Easy to Cruise.\nVisual description: Official logo."
+    codes = anomaly_codes(_row(answer="Fastag", visual_clues=vc))
+    assert codes["VISUAL_ANSWER_IN_IMAGE"] == LOW
+    assert HIGH not in codes.values()
