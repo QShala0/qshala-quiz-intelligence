@@ -617,3 +617,66 @@ def test_rerun_unmatched_text_and_slide_range_goes_to_changed_unmatched_bucket(m
     matched_items = [it for it in data["items"] if it["candidate_id"] == cand_id]
     assert len(matched_items) == 1
     assert matched_items[0]["bucket"] == "changed_unmatched"
+
+
+def test_shadow_held_deck_blocks_rerun_salvage_and_delete_with_409():
+    """Shadow rows record ingest-time observations for decks already in `questions`; edits return 409."""
+    db = SessionLocal()
+    try:
+        hd = HeldDeck(
+            id=str(uuid.uuid4()),
+            filename="shadow_quiz.pptx",
+            source_sha256="a" * 64,
+            quarantine_r2_key=None,
+            parser_version="2026-12.2",
+            gate_version="shadow-v1",
+            reason_code="YIELD_GAP",
+            reason_text="Shadow observation: yield gap.",
+            slide_count=15,
+            candidate_count=1,
+            status="shadow",
+            held_at=datetime.now(timezone.utc),
+        )
+        db.add(hd)
+        db.flush()
+        cand = HeldDeckCandidate(
+            id=str(uuid.uuid4()),
+            held_deck_id=hd.id,
+            position=0,
+            slide_range="Slide 1-2",
+            question_text="Synthetic shadow question?",
+            answer_text="Synthetic shadow answer",
+            payload={"question_format": "STANDARD_QA"},
+            fault_codes=[],
+            salvageable=True,
+        )
+        db.add(cand)
+        db.commit()
+        deck_id = hd.id
+        cand_id = cand.id
+    finally:
+        db.close()
+
+    admin = TestClient(app, cookies=_auth_cookies("admin"))
+    hdrs = {"Origin": "http://testserver"}
+
+    rerun_res = admin.post(f"/held-decks/{deck_id}/rerun", headers=hdrs)
+    assert rerun_res.status_code == 409
+
+    salvage_res = admin.post(
+        f"/held-decks/{deck_id}/salvage",
+        json={"candidate_ids": [cand_id], "reason": "Should be blocked on shadow row"},
+        headers=hdrs,
+    )
+    assert salvage_res.status_code == 409
+
+    del_res = admin.delete(f"/held-decks/{deck_id}", headers=hdrs)
+    assert del_res.status_code == 409
+
+    verify = SessionLocal()
+    try:
+        row = verify.query(HeldDeck).filter(HeldDeck.id == deck_id).first()
+        assert row is not None
+        assert row.status == "shadow"
+    finally:
+        verify.close()

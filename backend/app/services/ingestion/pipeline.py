@@ -530,6 +530,19 @@ class IngestionPipeline:
             # Values needed later, captured BEFORE the commit expires the ORM rows.
             deck_year = deck_row.deck_year or doc.year
             doc_title = doc.title
+
+            from backend.app.services.ingestion.deck_gate import run_shadow_gate
+            run_shadow_gate(
+                db,
+                doc=doc,
+                slides=classified_slides,
+                extracted_questions=raw_questions,
+                deck_check=deck_check,
+                analysis=getattr(self.extractor, "_last_analysis", None),
+                source_path=doc.storage_path,
+                source_sha256=doc.file_sha256,
+            )
+
             # CLOSE phase A/B DB work: the vision + embedding stages below touch no DB, so no
             # transaction is held while they run (minutes). This is the fix for the recurring
             # IdleInTransactionSessionTimeout — not the engine flag, which Neon's pooler may ignore.

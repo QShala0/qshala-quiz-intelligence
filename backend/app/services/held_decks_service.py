@@ -99,6 +99,14 @@ def _extract_candidates_from_file(file_path: Path, deck_id: str, filename: str) 
     return extracted
 
 
+def _assert_not_shadow(held_deck: HeldDeck, action: str) -> None:
+    if (held_deck.status or "").strip() == "shadow":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot {action} a shadow held-deck observation (status='shadow').",
+        )
+
+
 def rerun_held_deck(
     db: Session,
     held_deck: HeldDeck,
@@ -106,6 +114,7 @@ def rerun_held_deck(
     r2: Optional[CloudflareR2Service] = None,
 ) -> Dict[str, Any]:
     """Download pinned source from `quarantine/` and compare fresh extraction against held candidates."""
+    _assert_not_shadow(held_deck, "rerun")
     if not held_deck.quarantine_r2_key:
         raise HTTPException(status_code=422, detail="Held deck has no pinned source in quarantine/")
 
@@ -270,6 +279,7 @@ def salvage_held_candidates(
     actor_user: Any,
 ) -> Dict[str, Any]:
     """Promote selected salvageable candidates into `questions` (`format_needs_review=True`)."""
+    _assert_not_shadow(held_deck, "salvage")
     if held_deck.status == "resolved_deleted":
         raise HTTPException(status_code=422, detail="Cannot salvage candidates from a deleted held deck")
 
@@ -424,6 +434,7 @@ def soft_delete_held_deck(
     actor_user: Any,
 ) -> HeldDeck:
     """Soft-delete a held deck: preserve the DB row and pinned R2 source object."""
+    _assert_not_shadow(held_deck, "delete")
     held_deck.status = "resolved_deleted"
     held_deck.resolved_at = _utcnow()
     held_deck.resolved_by = _actor_name(actor_user)

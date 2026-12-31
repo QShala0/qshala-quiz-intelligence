@@ -1,0 +1,406 @@
+"""Unit & integration tests for Phase 4 shadow deck gate (`deck_gate.py`)."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List
+
+import pytest
+from pptx import Presentation
+
+from backend.app.database import SessionLocal
+from backend.app.models.document import Document
+from backend.app.models.held_deck import HeldDeck, HeldDeckCandidate
+from backend.app.models.question import Question, generate_uuid
+from backend.app.services.ingestion.deck_check import DECK_REASON
+from backend.app.services.ingestion.deck_gate import (
+    GATE_VERSION,
+    compute_quiz_score,
+    evaluate_deck_gate,
+    run_shadow_gate,
+)
+from backend.app.services.ingestion.question_extractor import QuestionExtractor
+from backend.app.services.ingestion.slide_classifier import SlideClassifier
+
+
+def _make_slides(
+    *,
+    question: int = 0,
+    answer: int = 0,
+    round_header: int = 0,
+    other: int = 0,
+) -> List[Dict[str, Any]]:
+    slides: List[Dict[str, Any]] = []
+    idx = 1
+    for _ in range(round_header):
+        slides.append({
+            "slide_number": idx,
+            "slide_type": "ROUND_HEADER",
+            "title": f"Round {idx}",
+            "extracted_text": f"Round {idx}",
+            "speaker_notes": "",
+            "shapes": [],
+        })
+        idx += 1
+    for _ in range(question):
+        slides.append({
+            "slide_number": idx,
+            "slide_type": "QUESTION",
+            "title": f"Q{idx}",
+            "extracted_text": f"Which element has atomic number {idx}?",
+            "speaker_notes": "",
+            "shapes": [],
+        })
+        idx += 1
+    for _ in range(answer):
+        slides.append({
+            "slide_number": idx,
+            "slide_type": "ANSWER",
+            "title": f"Ans {idx}",
+            "extracted_text": f"Answer: Element {idx}",
+            "speaker_notes": "",
+            "shapes": [],
+        })
+        idx += 1
+    for _ in range(other):
+        slides.append({
+            "slide_number": idx,
+            "slide_type": "CONTENT",
+            "title": "Info",
+            "extracted_text": "Welcome to the annual event schedule and rules overview.",
+            "speaker_notes": "",
+            "shapes": [],
+        })
+        idx += 1
+    return slides
+
+
+def _make_questions(n: int) -> List[Dict[str, Any]]:
+    return [
+        {
+            "question_text": f"Synthetic question #{i + 1}?",
+            "answer": f"Synthetic answer #{i + 1}",
+            "question_format": "STANDARD_QA",
+            "source_slide_range": f"Slide {i * 2 + 1}-{i * 2 + 2}",
+            "anomalies_json": [],
+        }
+        for i in range(n)
+    ]
+
+
+# ------------------------------------------------------------------ NOT_A_QUIZ
+
+def test_not_a_quiz_fires_below_threshold_on_pptx_only():
+    # 20 slides: 1 QUESTION, 0 ANSWER, 0 ROUND_HEADER => 0.5*(1/20) = 0.025 < 0.15
+    slides = _make_slides(question=1, other=19)
+    ev = evaluate_deck_gate(
+        filename="company_all_hands.pptx",
+        slides=slides,
+        extracted_questions=_make_questions(1),
+    )
+    assert ev.triggered is True
+    assert "NOT_A_QUIZ" in ev.metrics["triggered_codes"]
+    assert ev.metrics["quiz_score"] < 0.15
+
+    # Exactly 0.15 does NOT fire: 10 slides with 3 QUESTION => 0.5*(3/10) = 0.15
+    borderline = _make_slides(question=3, other=7)
+    ev_border = evaluate_deck_gate(
+        filename="borderline.pptx",
+        slides=borderline,
+        extracted_questions=_make_questions(3),
+    )
+    assert ev_border.metrics["quiz_score"] == pytest.approx(0.15)
+    assert "NOT_A_QUIZ" not in ev_border.metrics["triggered_codes"]
+
+    # Round headers threshold: >= 2 adds +0.2 -> clears 0.15; 1 does not
+    two_rounds = _make_slides(round_header=2, other=18)
+    assert compute_quiz_score(two_rounds) == pytest.approx(0.2)
+    ev_two = evaluate_deck_gate(
+        filename="two_rounds.pptx",
+        slides=two_rounds,
+        extracted_questions=[],
+    )
+    assert "NOT_A_QUIZ" not in ev_two.metrics["triggered_codes"]
+
+    # PDF is left to PR #114 is_non_quiz_pdf: NOT_A_QUIZ must not fire on .pdf
+    ev_pdf = evaluate_deck_gate(
+        filename="handout.pdf",
+        slides=_make_slides(other=5),
+        extracted_questions=_make_questions(1),
+    )
+    assert "NOT_A_QUIZ" not in ev_pdf.metrics["triggered_codes"]
+
+
+# ------------------------------------------------------------------ NO_YIELD
+
+def test_no_yield_threshold_and_slide_count_floor():
+    # slide_count == 11 (below floor 12): NO_YIELD must NOT fire
+    slides_11 = _make_slides(question=6, answer=5)
+    ev_11 = evaluate_deck_gate(
+        filename="small_zero.pptx",
+        slides=slides_11,
+        extracted_questions=[],
+    )
+    assert "NO_YIELD" not in ev_11.metrics["triggered_codes"]
+
+    # slide_count == 12 with 0 extracted: fires NO_YIELD
+    slides_12 = _make_slides(question=6, answer=6)
+    ev_12 = evaluate_deck_gate(
+        filename="empty_extract.pptx",
+        slides=slides_12,
+        extracted_questions=[],
+    )
+    assert ev_12.triggered is True
+    assert "NO_YIELD" in ev_12.metrics["triggered_codes"]
+
+    # slide_count == 12 with 1 extracted: NO_YIELD must NOT fire
+    ev_12_one = evaluate_deck_gate(
+        filename="one_extract.pptx",
+        slides=slides_12,
+        extracted_questions=_make_questions(1),
+    )
+    assert "NO_YIELD" not in ev_12_one.metrics["triggered_codes"]
+
+
+# ------------------------------------------------------------------ YIELD_GAP
+
+def test_yield_gap_both_sides_and_question_slide_floor():
+    # Floor: 9 QUESTION slides -> neither low (1/9=0.11) nor high (18/9=2.0) fires
+    q9 = _make_slides(question=9, answer=9)
+    ev_low_floor = evaluate_deck_gate(
+        filename="floor_low.pptx",
+        slides=q9,
+        extracted_questions=_make_questions(1),
+    )
+    ev_high_floor = evaluate_deck_gate(
+        filename="floor_high.pptx",
+        slides=q9,
+        extracted_questions=_make_questions(18),
+    )
+    assert "YIELD_GAP" not in ev_low_floor.metrics["triggered_codes"]
+    assert "YIELD_GAP" not in ev_high_floor.metrics["triggered_codes"]
+
+    # 10 QUESTION slides: low boundary <= 0.6 (6/10 = 0.6) fires; 7/10 = 0.7 does not
+    q10 = _make_slides(question=10, answer=10)
+    ev_low_hit = evaluate_deck_gate(
+        filename="low_yield.pptx",
+        slides=q10,
+        extracted_questions=_make_questions(6),
+    )
+    ev_low_ok = evaluate_deck_gate(
+        filename="low_ok.pptx",
+        slides=q10,
+        extracted_questions=_make_questions(7),
+    )
+    assert "YIELD_GAP" in ev_low_hit.metrics["triggered_codes"]
+    assert "YIELD_GAP" not in ev_low_ok.metrics["triggered_codes"]
+
+    # 10 QUESTION slides: high boundary >= 1.5 (15/10 = 1.5) fires; 14/10 = 1.4 does not
+    ev_high_hit = evaluate_deck_gate(
+        filename="high_yield.pptx",
+        slides=q10,
+        extracted_questions=_make_questions(15),
+    )
+    ev_high_ok = evaluate_deck_gate(
+        filename="high_ok.pptx",
+        slides=q10,
+        extracted_questions=_make_questions(14),
+    )
+    assert "YIELD_GAP" in ev_high_hit.metrics["triggered_codes"]
+    assert "YIELD_GAP" not in ev_high_ok.metrics["triggered_codes"]
+
+
+# ------------------------------------------------------------------ SECRET_IN_DECK
+
+def test_secret_in_deck_fires_on_single_hit_without_leaking_text():
+    slides = _make_slides(question=10, answer=10)
+    placeholder_email = "facilitator-demo@example.invalid"
+    placeholder_secret = "DemoPass9876"
+    slides.append({
+        "slide_number": 99,
+        "slide_type": "CONTENT",
+        "title": "Portal access",
+        "extracted_text": f"Login Email: {placeholder_email}\nPassword: {placeholder_secret}",
+        "speaker_notes": "",
+        "shapes": [],
+    })
+    ev = evaluate_deck_gate(
+        filename="with_creds.pptx",
+        slides=slides,
+        extracted_questions=_make_questions(10),
+    )
+    assert ev.triggered is True
+    assert ev.reason_code == "SECRET_IN_DECK"
+    assert placeholder_email not in ev.reason_text
+    assert placeholder_secret not in ev.reason_text
+
+    # Quiz scoring phrases and trivia about the word "password" must NOT false-positive
+    benign = _make_slides(question=10, answer=10)
+    benign[0]["extracted_text"] = "+20 for direct, +10 for a pass. Pass rules apply."
+    benign[1]["extracted_text"] = "Which film features the spoken password 'Fidelio'?"
+    ev_benign = evaluate_deck_gate(
+        filename="benign_quiz.pptx",
+        slides=benign,
+        extracted_questions=_make_questions(10),
+    )
+    assert "SECRET_IN_DECK" not in ev_benign.metrics["triggered_codes"]
+
+
+# ------------------------------------------------------------------ BULK_FAULT
+
+def test_bulk_fault_adopts_pr114_deck_check():
+    slides = _make_slides(question=8, answer=8)
+    ev = evaluate_deck_gate(
+        filename="bulk_fault.pptx",
+        slides=slides,
+        extracted_questions=_make_questions(8),
+        deck_check={
+            "whole_deck_held": True,
+            "questions": 8,
+            "questions_without_answer": 6,
+            "answer_slides_without_question": [4, 7],
+            "held": 8,
+        },
+    )
+    assert ev.triggered is True
+    assert ev.reason_code == "BULK_FAULT"
+    assert DECK_REASON in ev.reason_text
+
+    ev_clean = evaluate_deck_gate(
+        filename="bulk_ok.pptx",
+        slides=slides,
+        extracted_questions=_make_questions(8),
+        deck_check={"whole_deck_held": False, "questions": 8, "questions_without_answer": 0},
+    )
+    assert ev_clean.triggered is False
+
+
+# ------------------------------------------------------------------ NO_ANSWER_LAYER reconciliation
+
+def test_no_answer_layer_overlaps_pr114_so_pr114_wins():
+    """Confirm NO_ANSWER_LAYER (QUESTION>=5 & ANSWER+ANSWER_TRANSITION==0) and PR #114
+    can fire on the exact same deck; therefore NO_ANSWER_LAYER is dropped cleanly."""
+    slides: List[Dict[str, Any]] = []
+    for i in range(6):
+        q_num = i + 1
+        q_text = (
+            f"Q{q_num}. Which historic strait separates Asia from North America near Alaska and Russia?"
+            if i % 2 == 0
+            else f"Q{q_num}. Identify the scientist who formulated the planetary laws of motion?"
+        )
+        slides.append({
+            "slide_number": q_num,
+            "title": f"Q{q_num}",
+            "extracted_text": q_text,
+            "speaker_notes": "",
+            "image_paths": [],
+            "shapes": [
+                {"id": 1, "type": "TEXT_BOX", "text": q_text},
+            ],
+        })
+
+    types = SlideClassifier().classify_deck(slides)
+    for s, st in zip(slides, types):
+        s["slide_type"] = st
+
+    q_slides = sum(1 for s in slides if s["slide_type"] == "QUESTION")
+    a_plus_t = sum(1 for s in slides if s["slide_type"] in ("ANSWER", "ANSWER_TRANSITION"))
+    assert q_slides >= 5 and a_plus_t == 0  # NO_ANSWER_LAYER condition is satisfied
+
+    extractor = QuestionExtractor()
+    qs = extractor.extract_from_slides(slides, doc_title="No Answer Deck", doc_year=2025)
+    assert extractor.deck_check is not None
+    assert extractor.deck_check["whole_deck_held"] is True  # PR #114 ALSO fires on the exact same deck!
+
+    ev = evaluate_deck_gate(
+        filename="overlap_check.pptx",
+        slides=slides,
+        extracted_questions=qs,
+        deck_check=extractor.deck_check,
+        analysis=extractor._last_analysis,
+    )
+    assert "NO_ANSWER_LAYER" not in ev.metrics["triggered_codes"]
+    assert "BULK_FAULT" in ev.metrics["triggered_codes"]
+
+
+# ------------------------------------------------------------------ Shadow persistence + non-interference
+
+def test_shadow_gate_writes_shadow_row_without_modifying_pipeline(monkeypatch):
+    """Run IngestionPipeline on a deck that triggers NOT_A_QUIZ/NO_YIELD shadow holds and verify
+    Questions ingest normally while HeldDeck is recorded cleanly as status='shadow'."""
+    from backend.app.services.ingestion.pipeline import IngestionPipeline
+
+    prs = Presentation()
+    blank = prs.slide_layouts[1]
+    for i in range(14):
+        s = prs.slides.add_slide(blank)
+        s.shapes.title.text = f"Agenda Item {i + 1}"
+        s.placeholders[1].text = f"Quarterly logistics update and briefing section {i + 1}."
+
+    with tempfile.TemporaryDirectory(prefix="qshala_shadow_test_") as tmpdir:
+        deck_path = Path(tmpdir) / "briefing_non_quiz.pptx"
+        prs.save(str(deck_path))
+        sha = hashlib.sha256(deck_path.read_bytes()).hexdigest()
+
+        doc_id = generate_uuid()
+        db = SessionLocal()
+        try:
+            doc = Document(
+                id=doc_id,
+                filename="briefing_non_quiz.pptx",
+                title="Briefing Non Quiz",
+                file_type="pptx",
+                storage_path=str(deck_path),
+                source="MANUAL",
+                file_sha256=sha,
+                processing_status="PENDING",
+            )
+            db.add(doc)
+            db.commit()
+        finally:
+            db.close()
+
+        monkeypatch.setattr("backend.app.services.ingestion.pipeline.USE_QSHALA_TAGGER", False)
+
+        db = SessionLocal()
+        try:
+            pipeline = IngestionPipeline(db=db)
+            asyncio.run(pipeline.run(doc_id))
+        finally:
+            db.close()
+
+        verify = SessionLocal()
+        try:
+            shadow_rows = (
+                verify.query(HeldDeck)
+                .filter(HeldDeck.document_id == doc_id, HeldDeck.status == "shadow")
+                .all()
+            )
+            assert len(shadow_rows) == 1
+            row = shadow_rows[0]
+            assert row.gate_version == GATE_VERSION
+            assert row.reason_code in ("NOT_A_QUIZ", "NO_YIELD")
+            assert row.slide_count == 14
+            assert verify.query(Question).filter(Question.document_id == doc_id).count() == 0
+        finally:
+            verify.close()
+
+
+def test_run_shadow_gate_swallows_errors_and_never_aborts_caller():
+    slides = _make_slides(question=10, answer=10)
+    qs = _make_questions(1)
+
+    class _BoomSession:
+        def begin_nested(self):
+            raise RuntimeError("simulated shadow DB write failure")
+
+    # Must return None and never raise
+    res = run_shadow_gate(
+        _BoomSession(),  # type: ignore[arg-type]
+        doc=type("D", (), {"id": "doc-x", "filename": "x.pptx", "file_sha256": "b" * 64})(),
+        slides=slides,
+        extracted_questions=qs,
+    )
+    assert res is None
