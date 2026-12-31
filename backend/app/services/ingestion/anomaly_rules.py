@@ -165,7 +165,7 @@ REASONS = {
     "TRUNCATED_TEXT": "Question text or answer appears cut off mid-sentence.",
     "TRUNCATED_MID_PHRASE": "The answer or an option ends mid-phrase (on 'the', 'of', a comma or an open bracket).",
     "THREE_CLUE_TOO_MANY": "3 Clue question has more than 3 clues, so several questions may be merged.",
-    "VISUAL_ANSWER_IN_IMAGE": "The answer text appears visible inside the question image OCR.",
+    "VISUAL_ANSWER_IN_IMAGE": "The answer text appears in the question picture (information only: a picture may show the answer).",
     "MEDIA_CUE_NO_MEDIA": "The question refers to a video or advert that is not attached.",
     # Hold codes written by repair scripts, not by detect_anomalies(). They are kept in anomalies_json while the row
     # is held, so a later pass can tell a deliberate hold from a stale one.
@@ -500,7 +500,8 @@ def detect_anomalies(row: Any, has_embedding: Optional[bool] = None) -> List[Ano
                     exact_hit = alt[:40]
                     break
             if exact_hit:
-                add("VISUAL_ANSWER_IN_IMAGE", HIGH, exact_hit)
+                # LOW, never a hold: a picture may show the answer or the company (owner rule, 31 Dec 2026).
+                add("VISUAL_ANSWER_IN_IMAGE", LOW, exact_hit)
             else:
                 ans_n = _norm_words(ans)
                 toks = [t for t in ans_n.split() if len(t) >= 4 and t not in _OCR_STOPWORDS]

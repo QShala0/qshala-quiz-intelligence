@@ -54,7 +54,8 @@ def test_guards_pass_on_a_clean_plan_and_trip_on_each_rule():
     assert g8.check_guards(_plan([ok], release=47), v2, [], 10)                           # released drifted
     assert g8.check_guards(_plan([dict(ok, media_missing_in_r2=1)]), v2, [], 10)
     assert g8.check_guards(_plan([dict(ok, id="fb81fb58-x")]), v2, ["fb81fb58"], 10)
-    assert g8.check_guards(_plan([dict(ok, visual_answer_in_image=True)]), v2, [], 10)
+    # a picture may show the answer (owner rule, 31 Dec 2026): such a row may be released
+    assert g8.check_guards(_plan([dict(ok, visual_answer_in_image=True)]), v2, [], 10) == []
     bad = _plan([ok]); bad["summary"]["format_columns_in_step_after"] = False
     assert g8.check_guards(bad, v2, [], 10)
     # rows that are never written do not trip the per-row guards

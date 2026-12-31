@@ -14,15 +14,16 @@
   PUT    /documents/{id}/deck-meta         edit deck details (flows down to questions not hand-edited)
 """
 import asyncio
+import re
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
-from backend.app.models.document import Document
+from backend.app.models.document import Document, Slide
 from backend.app.models.qshala_tag import QshalaQuestionMetadata
 from backend.app.models.question import Question
 from backend.app.models.question_meta import (
@@ -92,6 +93,22 @@ def _tag_error(db: Session, qid: str) -> Optional[str]:
     return row.new_value if row else None
 
 
+def slide_notes(db: Session, q: Question) -> List[Dict[str, Any]]:
+    """The notes written under the question's own slides (explanations, sources), in slide order. Read only."""
+    nums = [int(n) for n in re.findall(r"\d+", q.source_slide_range or "")]
+    wanted = Slide.id.in_([i for i in (q.slide_id, q.answer_slide_id) if i])
+    if nums:
+        wanted = or_(wanted, Slide.slide_number.between(min(nums), max(nums)))
+    rows = (db.query(Slide.slide_number, Slide.speaker_notes)
+            .filter(Slide.document_id == q.document_id, wanted).order_by(Slide.slide_number).all())
+    out: List[Dict[str, Any]] = []
+    for number, text in rows:
+        text = (text or "").strip()
+        if text and all(text != n["text"] for n in out):
+            out.append({"slide_number": number, "text": text})
+    return out
+
+
 def build_detail(db: Session, q: Question) -> Dict[str, Any]:
     doc = db.query(Document).filter(Document.id == q.document_id).first()
     meta = db.query(QshalaQuestionMetadata).filter(QshalaQuestionMetadata.question_id == q.id).first()
@@ -109,6 +126,8 @@ def build_detail(db: Session, q: Question) -> Dict[str, Any]:
         "question_images": q.question_images or [],
         "answer_images": q.answer_images or [],
         "visual_clues": q.visual_clues,
+        "explanation": q.explanation,
+        "slide_notes": slide_notes(db, q),
         "meta": {**svc.meta_to_dict(meta), "round_type": q.round_type},
         "deck": svc.deck_to_dict(deck, doc),
         "topic_paths": paths,
