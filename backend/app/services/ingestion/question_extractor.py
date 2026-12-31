@@ -9,6 +9,21 @@ logger = logging.getLogger(__name__)
 
 # Format-aware ingestion (units found from ANSWER slides + structure-based formats). FORMAT_AWARE_INGESTION=0 restores
 # the older round-number driven extraction below, e.g. for a quick rollback.
+_CONTINUES_RE = re.compile(r"(?:[/&,+]|\b(?:and|or|of|the|as|a|an|in|to|for|with|by|vs))\s*$", re.I)
+_CONTINUED_RE = re.compile(r"^\s*(?:[/&+]|(?:and|or|of)\b)", re.I)
+
+
+def join_continued_lines(lines: List[str]) -> List[str]:
+    """An answer typed over two lines is one answer: "Name &" + "Second name", "24-hour trading /" + "All day trading"."""
+    out: List[str] = []
+    for ln in lines:
+        if out and (_CONTINUES_RE.search(out[-1]) or _CONTINUED_RE.match(ln)):
+            out[-1] = f"{out[-1].rstrip()} {ln.strip()}"
+        else:
+            out.append(ln)
+    return out
+
+
 def format_aware_enabled() -> bool:
     return os.getenv("FORMAT_AWARE_INGESTION", "1").strip().lower() not in {"0", "false", "no", "off"}
 
@@ -420,6 +435,89 @@ class QuestionExtractor:
             lines.append(s)
         return "\n".join(lines).strip()
 
+    def _find_without_divider(self, slides: List[Dict[str, Any]], doc_year: Optional[int]) -> List[Dict[str, Any]]:
+        """Questions on the slides no "Answer" slide covers (answer_finder.py). Sure ones are kept as they are, unsure ones
+        go to review, and every slide that ends up unused is listed in `self.unused_slides` for the upload report."""
+        from backend.app.services.ingestion import answer_finder as af
+        from backend.app.services.ingestion.format_extractors import _answer_of, extract_unit, with_shapes
+        from backend.app.services.ingestion.slide_roles import (
+            CONTENT, SECTION_MAIN, SLOT_LIVE, SLOT_RESERVE, Unit, question_key)
+
+        analysis = self._last_analysis
+        used: set[int] = set(analysis.spare_slides)
+        for u in analysis.units:
+            used.update(int(n) for n in [*u.content_slides, *u.extra_answer_slides, u.marker_slide, u.answer_slide]
+                        if n is not None)
+            if u.lvc is not None:
+                used.update(u.lvc.all_slides)
+        taken = used | {n for n, r in analysis.roles.items() if r.role != CONTENT}
+        by_no = {int(s["slide_number"]): with_shapes(s) for s in slides if s.get("slide_number") is not None}
+        # A written round shows its questions twice: the showing without an answer is not a second question.
+        shown = {question_key(by_no[n]) for u in analysis.units if u.answer_slide for n in u.content_slides if n in by_no}
+        repeats = {n for n, s in by_no.items() if n not in taken and question_key(s) in shown - {None}}
+        used |= repeats
+        taken |= repeats
+        found = af.find_answers(list(by_no.values()), taken, analysis.noise)
+
+        out: List[Dict[str, Any]] = []
+        for f in found:
+            if f.verdict == af.REPORT:
+                continue
+            rnd = next((r for r in reversed(analysis.rounds) if r.header_slide <= f.slide), None)
+            slide = by_no[f.slide]
+            unit = Unit(index=len(analysis.units) + len(out), content_slides=[f.slide], marker_slide=None,
+                        answer_slide=f.answer_slide, extra_answer_slides=[], self_contained=False,
+                        round_key=rnd.key if rnd else None, round_number=rnd.number if rnd else None,
+                        round_name=rnd.name if rnd else None, section=SECTION_MAIN,
+                        slot=SLOT_RESERVE if slide.get("hidden") else SLOT_LIVE, play_mode=rnd.play_mode if rnd else None,
+                        team=None, hidden=bool(slide.get("hidden")), needs_review=f.verdict == af.HELD,
+                        review_reason=f.reason or None, summary_answer=f.answer or None)
+            view = by_no
+            if f.hide_shape is not None:            # the answer is a box on the question slide: never show it there
+                view = {**by_no, f.slide: {**slide, "shapes": [x for x in slide["shapes"] if x.get("id") != f.hide_shape]}}
+            if f.answer_slide and f.answer:         # the usual reading also splits off the explanation: use it when it agrees
+                usual = _answer_of(by_no[f.answer_slide], self)[0]
+                if re.sub(r"\W+", "", usual.lower()) == re.sub(r"\W+", "", f.answer.lower()):
+                    unit.summary_answer = None
+            q = extract_unit(unit, view, analysis, self)
+            if f.answer_slide and not q.get("explanation"):
+                q["explanation"] = self._rest_of_answer_slide(by_no[f.answer_slide], q)
+            if f.verdict == af.HELD:
+                q["format_needs_review"] = True
+                q["review_reason"] = f.reason
+                q["anomalies_json"] = [*(q.get("anomalies_json") or []), "UNCLAIMED_SLIDE_FALLBACK"]
+            q["source_year"] = doc_year or 2026
+            out.append(q)
+            used.add(f.slide)
+            if f.answer_slide:
+                used.add(f.answer_slide)
+
+        activity = {f.slide for f in found if f.verdict == af.REPORT}
+        hidden_spares = {n for n in analysis.spare_slides if by_no.get(n, {}).get("hidden")}
+        used -= hidden_spares                      # put aside for the shown question, but still listed
+        for n in sorted(by_no):
+            role = analysis.roles.get(n)
+            text = re.sub(r"\s+", " ", by_no[n].get("extracted_text") or "").strip()
+            has_media = any(s.get("media_url") for s in by_no[n].get("shapes") or [])
+            if n in used or (role is not None and role.role != CONTENT) or not (text or has_media):
+                continue
+            text = text[:160] or "(only a picture or clip)"
+            self.unused_slides.append({"slide": n, "text": f"Hidden slide: {text}" if n in hidden_spares else text,
+                                       "looks_like_question": n in activity or n in hidden_spares})
+        return separate_picture_sides_all(out)
+
+    @staticmethod
+    def _rest_of_answer_slide(slide: Dict[str, Any], q: Dict[str, Any]) -> str:
+        """Text on the answer slide that is neither the answer nor the repeated question."""
+        norm = lambda t: re.sub(r"\W+", "", (t or "").lower())
+        seen = norm(q.get("answer")), norm(q.get("question_text"))
+        rest = []
+        for s in slide.get("shapes") or []:
+            t = (s.get("text") or "").strip() if s.get("type") == "TEXT_BOX" else ""
+            if t and len(norm(t)) > 3 and not any(norm(t) in x for x in seen) and not norm(t).startswith(seen[1][:60] or "\0"):
+                rest.append(re.sub(r"\s+", " ", t))
+        return "\n".join(rest)
+
     def _recover_unclaimed_slides(
         self,
         slides: List[Dict[str, Any]],
@@ -545,7 +643,11 @@ class QuestionExtractor:
     def extract_from_slides(self, slides: List[Dict[str, Any]], doc_title: str, doc_year: Optional[int], use_structured: bool = True) -> List[Dict[str, Any]]:
         if use_structured:
             self._last_analysis = None
+            self.unused_slides = []
             structured = self._extract_structured(slides, doc_year)
+            if self._last_analysis is not None and any(s.get("shapes") for s in slides):
+                return self._refuse_grouped_answers(
+                    (structured or []) + self._find_without_divider(slides, doc_year), slides)
             if structured is not None:
                 return self._refuse_grouped_answers(
                     self._recover_unclaimed_slides(slides, structured, doc_title, doc_year), slides)
@@ -1340,7 +1442,11 @@ class QuestionExtractor:
         question_text = " ".join(q_lines) if q_lines else (non_badge_lines[0] if non_badge_lines else "")
         # Strip leading question indicators
         question_text = re.sub(r"^\?\s+", "", question_text).strip()
-        question_text = re.sub(r"^(?:QUESTION\s*\d*[:\.\-]?|Q\d*[:\.\-]?|\*?\d+[\.\*)]\s*)\s*", "", question_text, flags=re.IGNORECASE)
+        # A bare "Q" or "QUESTION" is a word start ("Qatar", "Questions about..."), and "12." in "12.83 lakh" is a value:
+        # only a number or a separator after the Q, and only a number with no digit behind its full stop, is a label.
+        question_text = re.sub(
+            r"^(?:QUESTION\s*\d+\s*[:\.\-]?|QUESTION\s*[:\.\-]|Q\s*\d+\s*[:\.\-]?|Q\s*[:\.\-]|\*?\d+[\.\*)](?!\d)\s*)\s*",
+            "", question_text, flags=re.IGNORECASE)
         question_text = re.sub(r"\s+[A-Za-z][A-Za-z\s&/\-]{2,25}:\s*Q\s*\d*\s*$", "", question_text, flags=re.IGNORECASE).strip()
 
         # Strip trailing theme if it leaked into the question line
@@ -1353,8 +1459,10 @@ class QuestionExtractor:
                 question_text = question_text[:m.start()].strip()
                 break
 
-        # Strip trailing question number if at the end of the line
-        trailing_num = re.search(r"\s+\*?(\d+)[\.\*]+\s*$", question_text)
+        # Strip a trailing question number ("...is this? 7.", "...is this 12.*"). A number that ends the sentence itself
+        # ("...again in 2024.") is part of the question and stays.
+        trailing_num = (re.search(r"(?<=[.?!])\s+\*?(\d{1,2})[\.\*]+\s*$", question_text)
+                        or re.search(r"\s+\*?(\d{1,2})\.?\*+\s*$", question_text))
         if trailing_num:
             if detected_q_num is None:
                 try:
@@ -1374,7 +1482,7 @@ class QuestionExtractor:
         # Strip leading bilingual/English answer divider prefixes (e.g. "ಉತ್ತರ!", "ANSWER:")
         cleaned_text = re.sub(r"^(?:ಉತ್ತರ\s*[:\!\.\-]*|ANSWER\s*\d*[:\!\.\-]?)\s*", "", cleaned_text, flags=re.IGNORECASE | re.MULTILINE).strip()
 
-        lines = self._strip_nav_and_divider_lines(cleaned_text)
+        lines = join_continued_lines(self._strip_nav_and_divider_lines(cleaned_text))
         # Drop pure number badges, divider leftovers, or question labels
         lines = [
             l for l in lines

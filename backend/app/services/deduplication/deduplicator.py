@@ -506,13 +506,15 @@ def build_duplicate_report(
     final_candidates: List[Dict[str, Any]],
     provenance_warnings: Optional[List[str]] = None,
     skipped_media_slides: Optional[List[int]] = None,
+    unused_slides: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """The per-deck duplicate/reconciliation report shown on the upload page: what deduplicate_batch
     found, in plain categories, plus extracted/saved/dropped so the numbers visibly add up.
 
     `skipped_media_slides` is an empty list for now -- Workstream 4 (audio-only questions) fills it
     in with slides that carried a real clue but produced no question, so this shape is ready for it
-    without another schema change.
+    without another schema change. `unused_slides` lists every slide that became neither a question nor an
+    answer ({slide, text, looks_like_question}), so nothing is lost silently.
     """
     already_in_library = [
         {"already_in_deck_title": d.get("already_in_deck_title"),
@@ -537,5 +539,6 @@ def build_duplicate_report(
         "repeated_in_this_deck": repeated_in_this_deck,
         "possible_duplicates_kept": possible_duplicates_kept,
         "skipped_media_slides": skipped_media_slides or [],
+        "unused_slides": unused_slides or [],
         "provenance_warnings": provenance_warnings or [],
     }

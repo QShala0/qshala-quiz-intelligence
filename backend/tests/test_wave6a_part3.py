@@ -85,8 +85,10 @@ def test_connect_speaker_notes_answer_leaks_are_stripped_and_flagged():
 
     out = extract_connect(ctx)
     assert "White" not in out["question_text"]
-    assert out["format_payload"]["item_labels"] == ["Valid visual cue on slide"]
-    assert "Operation Flood" in (out.get("explanation") or "")
+    # the notes describe the pictures, so they never label them (owner rule, 31 Dec 2026); they stay in the explanation
+    assert out["format_payload"]["item_labels"] == []
+    assert out["question_text"] == "What connects these?"
+    assert "Operation Flood" in out["explanation"] and "Valid visual cue on slide" in out["explanation"]
 
     bad = _row(
         question_format="CONNECT",

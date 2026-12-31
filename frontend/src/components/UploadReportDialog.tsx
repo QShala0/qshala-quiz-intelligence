@@ -37,6 +37,16 @@ function SectionBody({ deckTitle, report }: { deckTitle: string; report: UploadD
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [already_in_library]);
 
+  // Likely questions first, then in slide order.
+  const unusedSlides = useMemo(
+    () =>
+      [...(report.unused_slides ?? [])].sort(
+        (a, b) => Number(b.looks_like_question) - Number(a.looks_like_question) || a.slide - b.slide,
+      ),
+    [report.unused_slides],
+  );
+  const maybeQuestions = unusedSlides.filter((u) => u.looks_like_question).length;
+
   const cleanDeckName = deckTitle.replace(/\.(?:pptx|ppt)$/i, '').trim() || deckTitle;
 
   return (
@@ -152,6 +162,26 @@ function SectionBody({ deckTitle, report }: { deckTitle: string; report: UploadD
           <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
           <span>No duplicates found — every question was brand new and saved!</span>
         </div>
+      )}
+
+      {/* Slides that became neither a question nor an answer: nothing is left out silently */}
+      {unusedSlides.length > 0 && (
+        <details className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-3 py-2.5 text-[12.5px] text-slate-700">
+          <summary className="cursor-pointer font-medium text-slate-900">
+            {unusedSlides.length} slide{unusedSlides.length > 1 ? 's' : ''} not used
+            {maybeQuestions > 0 && (
+              <span className="font-normal text-slate-500"> ({maybeQuestions} may be a question)</span>
+            )}
+          </summary>
+          <ul className="mt-2 max-h-56 space-y-1 overflow-y-auto">
+            {unusedSlides.map((u) => (
+              <li key={u.slide} className="flex gap-2">
+                <span className="w-16 shrink-0 tabular-nums text-slate-500">Slide {u.slide}</span>
+                <span className={u.looks_like_question ? 'font-medium text-slate-900' : ''}>{u.text}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
       {/* Provenance warnings */}
