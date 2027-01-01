@@ -13,7 +13,9 @@ from typing import List, Optional
 SEPARATOR = " / "
 
 # "3. Connect", "3. Connect:", "Connect 4": the title block. "Connected by rail" and "Connecticut" are not titles.
-_TITLE = re.compile(r"^\W*(?:\d{1,3}\s*[.):]?\s*)?connect(?:\s*(?:4|four))?\b", re.I)
+# "Connect to a planet" tells the players what to look for: it is a clue, not a title.
+_TITLE = re.compile(r"^\W*(?:(?:\d{1,3}\s*[.):]?|x\s*[.)])\s*)?connect(?!\s+to\s+an?\s+\w)(?:\s*(?:4|four))?\b", re.I)
+_OPEN_VALUE = re.compile(r"[-\u2013\u2014:=]\s*\?$")          # "24th - ?": a clue with a gap, not a question
 
 # Instructions to the contestants, however they are worded.
 _PROMPTS = tuple(re.compile(p, re.I) for p in (
@@ -45,7 +47,7 @@ def is_connect_clue_text(text) -> bool:
     t = _norm(text)
     if not t:
         return False
-    if _TITLE.match(t) or t.endswith("?"):
+    if _TITLE.match(t) or (t.endswith("?") and not _OPEN_VALUE.search(t)):
         return False
     return not any(p.search(t) for p in _PROMPTS) and not any(p.search(t) for p in _LABELS)
 

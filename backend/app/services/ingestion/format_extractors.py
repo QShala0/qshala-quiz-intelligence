@@ -22,6 +22,7 @@ LF = chr(10)
 from backend.app.services.connect_text import is_connect_clue_text
 from backend.app.services.ingestion.pptx_structure import absolute_box, absolute_centre
 from backend.app.services.ingestion.answer_finder import CLASS_WORDING_RE
+from backend.app.services.ingestion.numbered_slides import part_view
 from backend.app.services.ingestion.slide_roles import (
     _CLEAR_ASK_RE,
     DeckAnalysis, RoundInfo, Unit, SLOT_EXAMPLE, SECTION_MAIN, is_timer_shape, is_export_shape, parse_rules)
@@ -46,7 +47,7 @@ _BADGE_RE = re.compile(r"^(\d)\s*(?:\||\n)\s*\+?\s*(\d+)\s*/\s*[-–]?\s*(\d+)$"
 _CLUE_LABEL_RE = re.compile(r"^(?:Q?\s*\.?\s*\d+\s*\.?\s*)?Clue\s*[–—:#-]*\s*(\d)\b\s*(?:[:(\s]\s*([+\-]?\d+)\s*/\s*([+\-–]?\d+))?", re.I)
 _NUMBER_BADGE_RE = re.compile(r"^\W*(\d{1,3})[^\w*]*(\*?)\W*$")
 _PUNCT_BADGE_RE = re.compile(r"^\W*\d{1,3}[.*)]+\W*$")
-_CONNECT_TITLE_RE = re.compile(r"^(?:\d+\.\s*)?connect\b", re.I)
+_CONNECT_TITLE_RE = re.compile(r"^\W*(?:(?:\d+|x)\s*[.)]\s*)?connect\b", re.I)      # "3. Connect", "x. Connect", "*13. Connect"
 _LARGER_IMAGE_RE = re.compile(r"^\W*\[?\s*(?:larger|bigger) image (?:on|in|coming)\b.{0,20}$", re.I)
 _TOPIC_LABEL_RE = re.compile(r"^([A-Z][A-Z &]*[A-Z])\s*-\s*(\d)$")
 _ANSWER_LETTER_RE = re.compile(r"^\s*([A-D])\s*[.)]\s*(.*)$", re.S)
@@ -249,8 +250,11 @@ class Ctx:
         self.unit = unit
         self.by_no = by_no
         self.slides = [by_no[n] for n in unit.content_slides]
-        self.first = self.slides[0]
         self.ans = by_no.get(unit.answer_slide) if unit.answer_slide else None
+        if getattr(unit, "part", None) is not None:       # one number of a slide that asks several questions
+            self.slides = [part_view(s, unit.part) for s in self.slides]
+            self.ans = part_view(self.ans, unit.part) if self.ans else None
+        self.first = self.slides[0]
         self.extras = [by_no[n] for n in unit.extra_answer_slides]
         self.noise = analysis.noise
         self.furniture: set = getattr(analysis, "furniture", None) or set()
@@ -321,6 +325,9 @@ def _result(ctx: Ctx, fmt: str, payload: Dict[str, Any], confidence: float, ques
             explanation: str = "", options: Optional[List[str]] = None, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     u = ctx.unit
     reasons = list(ctx.reasons)
+    unreadable = [s for s in ctx.slides if any(sh.get("unreadable_picture") for sh in s.get("shapes") or [])]
+    if unreadable and not u.needs_review:
+        u.needs_review, u.review_reason = True, "a picture is saved in a form the import cannot read (svg): add it by hand"
     if u.needs_review and u.review_reason and u.review_reason not in reasons:
         reasons.append(u.review_reason)
         confidence = min(confidence, 0.6)
@@ -336,7 +343,8 @@ def _result(ctx: Ctx, fmt: str, payload: Dict[str, Any], confidence: float, ques
     aimgs, avids = ctx.answer_images(), ctx.answer_videos()
     qaud, aaud = (ctx.question_audio(), ctx.answer_audio()) if media_only_enabled() else ([], [])
     q_urls, a_urls = _urls(qimgs), _urls(aimgs)
-    first_no, last_no = u.first_slide, u.last_slide
+    first_no = u.first_slide
+    lo, hi = min(first_no, u.last_slide), max(first_no, u.last_slide)        # the answer slide may stand in front
     raw_notes = "\n".join(s.get("speaker_notes") or "" for s in ctx.slides + ([ctx.ans] if ctx.ans else []) if s.get("speaker_notes")).strip()
     notes = ctx.extractor._strip_data_uris(raw_notes) if raw_notes and hasattr(ctx.extractor, "_strip_data_uris") else raw_notes
     d = {
@@ -353,7 +361,7 @@ def _result(ctx: Ctx, fmt: str, payload: Dict[str, Any], confidence: float, ques
         "format_payload": payload,
         "slide_number": first_no,
         "answer_slide_number": u.answer_slide,
-        "source_slide_range": f"Slide {first_no}-{last_no}" if last_no != first_no else f"Slide {first_no}",
+        "source_slide_range": f"Slide {lo}-{hi}" if hi != lo else f"Slide {first_no}",
         "image_refs": list(dict.fromkeys(q_urls + a_urls)),
         "question_images": q_urls,
         "answer_images": a_urls,
@@ -371,7 +379,7 @@ def _result(ctx: Ctx, fmt: str, payload: Dict[str, Any], confidence: float, ques
         "_ingest": {"question_format": fmt, "confidence": round(confidence, 3), "needs_review": needs_review,
                     "route": route, "reasons": reasons, "play_mode": u.play_mode, "slot": u.slot,
                     "round_name": u.round_name, "round_number": u.round_number, "team": u.team,
-                    "section": u.section, "unit": u.index},
+                    "section": u.section, "unit": u.index, "part": getattr(u, "part", None)},
     }
     if extra:
         d.update(extra)
@@ -454,7 +462,13 @@ def extract_list_it(ctx: Ctx) -> Dict[str, Any]:
                "scoring": {"per_correct": per_correct}, "options": options}
     # Never append correct answers onto question_text (prevents answer leakage in search & slides).
     q_text = prompt or "List all matching options."
-    return _result(ctx, FMT_LIST_IT, payload, conf, q_text, ", ".join(correct))
+    res = _result(ctx, FMT_LIST_IT, payload, conf, q_text, ", ".join(correct))
+    # The ticks and crosses give the answers away. In a deck with one or two List It slides they are not used often enough to
+    # count as decoration, so they are taken out by what they are.
+    marks = {s["media_url"] for s in shapes if s.get("overlay_class") in ("tick", "cross") and s.get("media_url")}
+    for k in ("question_images", "image_refs", "raw_media_refs"):
+        res[k] = [u for u in res[k] if u not in marks]
+    return res
 
 
 # ------------------------------------------------------------------------------------------------ IMAGE REVEAL
@@ -497,12 +511,14 @@ def _numbered_box_covers(slide: Dict[str, Any]) -> List[Dict[str, Any]]:
             for n, s in sorted(by_num.items())]
 
 
-_POINTS_BOX_RE = re.compile(r"^\+\s*(\d{1,3})\s*(?:/\s*[-–]?\s*(\d{1,3}))?$")
+# "+20/-15", "+15", "+5/0", and with the order printed in front: "1: +20"
+_POINTS_BOX_RE = re.compile(r"^(?:(\d)\s*[:.)\-–]\s*)?\+\s*(\d{1,3})\s*(?:/\s*[-–]?\s*(\d{1,3}))?$")
+COVER_SHARE = 0.25       # part of a cover that must lie on the picture: covers are often wider than the picture
 
 
 def _points_box_covers(slide: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Covers that say only their points ("+20/-15", or "+15"), lying on a picture: numbered from the most points down,
-    the order in which they are opened."""
+    """Covers that say their points ("+20/-15", "+15", "1: +20"), lying on a picture. Without a printed number they are
+    numbered from the most points down, the order in which they are opened."""
     shapes = slide.get("shapes") or []
     pics = [absolute_box(s) for s in shapes if s.get("type") == "PICTURE" and s.get("media_url") and not is_timer_shape(s)]
     found = []
@@ -510,14 +526,17 @@ def _points_box_covers(slide: Dict[str, Any]) -> List[Dict[str, Any]]:
         m = _POINTS_BOX_RE.match((s.get("text") or "").strip()) if not is_timer_shape(s) else None
         if not m:
             continue
-        x, y = absolute_centre(s)
-        if any(px <= x <= px + pw and py <= y <= py + ph for px, py, pw, ph in pics):
-            found.append((int(m.group(1)), -int(m.group(2)) if m.group(2) else None, s))
+        x, y, w, h = absolute_box(s)
+        on_picture = max((max(0.0, min(x + w, px + pw) - max(x, px)) * max(0.0, min(y + h, py + ph) - max(y, py))
+                          for px, py, pw, ph in pics), default=0.0)
+        if w * h and on_picture >= COVER_SHARE * w * h:
+            found.append((int(m.group(2)), -int(m.group(3)) if m.group(3) else None, s, int(m.group(1) or 0)))
     if not 3 <= len(found) <= 4 or len({f[0] for f in found}) != len(found):
         return []
-    found.sort(key=lambda f: -f[0])
+    printed = sorted(f[3] for f in found) == list(range(1, len(found) + 1))
+    found.sort(key=lambda f: f[3] if printed else -f[0])
     return [{"id": s["id"], "group": s, "number": n, "correct": c, "wrong": w, "cover": None}
-            for n, (c, w, s) in enumerate(found, start=1)]
+            for n, (c, w, s, _) in enumerate(found, start=1)]
 
 
 def _reveal_covers(slide: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str]:
@@ -679,6 +698,37 @@ def is_connect(ctx: Ctx) -> bool:
     return bool(_CONNECT_ROUND_RE.search(ctx.round_name))
 
 
+_CLUE_BOX_MIN = 0.9 * 914400
+
+
+def _is_clue_box(shape: Dict[str, Any]) -> bool:
+    """A box drawn on the Connect line that holds only a number or one word ("10", "6453"): a clue. A question number stands
+    in the title or a small text box, or has a full stop."""
+    t = (shape.get("text") or "").strip()
+    _, _, w, h = absolute_box(shape)
+    return bool(re.fullmatch(r"\d[\d,.]*\d|\d", t)) and w >= _CLUE_BOX_MIN and h >= _CLUE_BOX_MIN \
+        and bool(re.match(r"(?:rounded )?rectangle|oval|flowchart", (shape.get("name") or "").strip(), re.I))
+
+
+def _drawn_clues(slide: Dict[str, Any]) -> int:
+    """Shapes without text drawn beside the pictures (two ovals, coloured stripes): clues the import cannot store. The big
+    frame that joins the clues, lines, and patches that hide part of a picture do not count."""
+    shapes = [s for s in slide.get("shapes") or [] if not s.get("path_ids")]
+    others = [absolute_box(s) for s in shapes if s.get("type") in ("PICTURE", "MEDIA", "GROUP") or (s.get("text") or "").strip()]
+    out = 0
+    for s in shapes:
+        if s.get("type") not in ("TEXT_BOX", "AUTO_SHAPE") or (s.get("text") or "").strip() or not re.match(
+                r"(?:rounded )?rectangle|oval", (s.get("name") or "").strip(), re.I):
+            continue
+        x, y, w, h = absolute_box(s)
+        if min(w, h) < 0.4 * 914400 or max(w, h) < 1.2 * 914400 or max(w, h) > 4.5 * 914400:
+            continue
+        if any(x < ox + ow and ox < x + w and y < oy + oh and oy < y + h for ox, oy, ow, oh in others):
+            continue
+        out += 1
+    return out
+
+
 def extract_connect(ctx: Ctx) -> Dict[str, Any]:
     pics = ctx.question_images()
     vids = ctx.question_videos()
@@ -686,6 +736,11 @@ def extract_connect(ctx: Ctx) -> Dict[str, Any]:
     hint_parts = []
     for s in ctx.all_text_shapes():
         t = " ".join(_lines(s["text"]))
+        if _is_clue_box(s):
+            hint_parts.append(t)
+            continue
+        if re.match(r"^\W*\d{1,2}\s*[.)]\s*connect\b", t, re.I):
+            t = re.sub(r"^\W*\d{1,2}\s*[.)]\s*", "", t)            # "*13. Connect to a bank"
         if not t or _CONNECT_TITLE_RE.match(t) and len(t.split()) <= 2 or _NUMBER_BADGE_RE.match(t) or _LARGER_IMAGE_RE.match(t):
             continue
         if len(t.split()) < 2:
@@ -736,8 +791,13 @@ def extract_connect(ctx: Ctx) -> Dict[str, Any]:
         scoring["correct"] = int(m.group(1))
     if w:
         scoring["wrong"] = -int(w.group(1))
+    if any(_drawn_clues(s) for s in ctx.slides):
+        ctx.unit.needs_review = True
+        ctx.unit.review_reason = ctx.unit.review_reason or "a clue is drawn on the slide with shapes, not a picture: add it by hand"
     payload = {"type": FMT_CONNECT, "items": items, "text_hint": hint, "item_labels": [], "scoring": scoring, "answer": answer}
     q_text = written or hint or "What connects these?"
+    if len(q_text) < 10:                  # "10" alone says nothing in a list or a search, and would be held as too short
+        q_text = f"What connects these? {q_text}"
     return _result(ctx, FMT_CONNECT, payload, conf, q_text, answer, expl)
 
 
@@ -1191,6 +1251,10 @@ def _mcq_split(ctx: Ctx) -> Tuple[str, List[str], bool]:
     qi = max((i for i, l in enumerate(flat) if l.endswith("?") or l.endswith(":")), default=None)
     if qi is not None and 2 <= len(flat) - qi - 1 <= 6:
         return " ".join(flat[:qi + 1]), flat[qi + 1:], False
+    # a question that ends in a full stop: "... Identify the hospital chain." and then three short lines
+    if 4 <= len(flat) <= 7 and len(flat[0]) >= 40 and _CLEAR_ASK_RE.search(flat[0]) and flat[0].endswith(".") \
+            and all(len(l.split()) <= 6 and not re.search(r"[.?!:]$", l) for l in flat[1:]):
+        return flat[0], flat[1:], False
     return "", [], False
 
 
@@ -1245,8 +1309,29 @@ def _option_named(opts: List[str], answer: str) -> Optional[int]:
     return None
 
 
+def _bold_option(ctx: Ctx, stem: str, opts: List[str]) -> Optional[int]:
+    """Index of the choice the answer slide marks only by making it bold: that slide repeats the question and every choice, and
+    exactly one choice is bold there that was not bold on the question slide."""
+    if not ctx.ans or not 2 <= len(opts) <= 6:
+        return None
+    boxes = _text_shapes(ctx.ans)
+    said = _opt_norm(" ".join(b["text"] for b in boxes))
+    if len(_opt_norm(stem)) < 20 or _opt_norm(stem) not in said:
+        return None
+    key = lambda t: _opt_norm(re.sub(r"^\s*\(?[A-F][.)]\s*", "", t))
+    lines = {key(ln) for b in boxes for ln in _lines(b["text"])}
+    if not all(key(o) in lines for o in opts):
+        return None
+    bold = {key(ln) for b in boxes for ln in b.get("bold_lines") or []}
+    before = {key(ln) for s in ctx.slides for b in _text_shapes(s) for ln in b.get("bold_lines") or []}
+    hit = [i for i, o in enumerate(opts) if key(o) in bold - before]
+    return hit[0] if len(hit) == 1 else None
+
+
 def is_mcq(ctx: Ctx) -> bool:
     _stem, _opts, _printed = _mcq_split(ctx)
+    if _bold_option(ctx, _stem, _opts) is not None:
+        return True
     if 2 <= len(_opts) <= 6 and _marked_option(_opts) is not None:
         return True            # options + "(Correct)" marker: an MCQ even without a letter on the answer slide
     if _printed and 2 <= len(_opts) <= 6 and _lettered_answer(ctx, _opts) is not None:
@@ -1273,8 +1358,11 @@ def extract_mcq(ctx: Ctx) -> Dict[str, Any]:
     opts = [_CORRECT_MARK_RE.sub(" ", o).strip() for o in opts]
     stem = _CORRECT_MARK_RE.sub(" ", stem).strip()
     ans_text = " ".join(" ".join(_lines(s["text"])) for s in _text_shapes(ctx.ans)) if ctx.ans else ""
-    m = _ANSWER_LETTER_RE.match(ans_text)
-    letter = m.group(1).upper() if m else None
+    bold = _bold_option(ctx, stem, opts)
+    if bold is not None:
+        ans_text = opts[bold]              # the slide repeats the whole question; only the bold choice is the answer
+    m = _ANSWER_LETTER_RE.match(ans_text) if bold is None else None
+    letter = m.group(1).upper() if m else (chr(65 + bold) if bold is not None else None)
     ans_body = (m.group(2) if m else ans_text).strip()
     if letter is None and printed:
         la = _lettered_answer(ctx, opts)
@@ -1557,12 +1645,27 @@ def furniture_texts(slides: List[Dict[str, Any]], min_slides: int = 4) -> set:
     return {k for k, n in seen.items() if k and n >= min_slides}
 
 
+def _labels_left_to_right(shapes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Short labels standing in one row ("O-1", "B+3", "M+2" under four pictures) are read left to right, like the pictures
+    above them; the file may list them in the order they were drawn. All other texts keep their place."""
+    row = [i for i, s in enumerate(shapes) if len(s["text"].split()) <= 2 and re.fullmatch(r"\s*[A-Za-z]\s*[-+\u2013]\s*\d\s*", s["text"])]
+    if len(row) < 3:
+        return shapes
+    ys = [absolute_centre(shapes[i])[1] for i in row]
+    if max(ys) - min(ys) > 0.5 * 914400:
+        return shapes
+    out = list(shapes)
+    for i, s in zip(row, sorted((shapes[i] for i in row), key=lambda s: absolute_centre(s)[0])):
+        out[i] = s
+    return out
+
+
 def extract_standard(ctx: Ctx) -> Dict[str, Any]:
     drop_headings(ctx)
     parts = []
     star = False
     for s in ctx.slides:
-        for sh in _text_shapes(s):
+        for sh in _labels_left_to_right(_text_shapes(s)):
             t = sh["text"].strip()
             nb = _NUMBER_BADGE_RE.match(t)
             if nb:

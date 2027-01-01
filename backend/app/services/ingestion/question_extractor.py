@@ -606,6 +606,8 @@ class QuestionExtractor:
         groups: Dict[Any, List[Dict[str, Any]]] = {}
         for q in recovered:
             k = self._answer_slide_key(q)
+            if (q.get("_ingest") or {}).get("part") is not None:
+                continue                   # paired by the number printed on both slides (numbered_slides.py)
             if k is not None:
                 groups.setdefault(k, []).append(q)
         grouped = {k for k, g in groups.items() if len(g) >= self.GROUPED_ANSWER_MIN}
@@ -617,7 +619,7 @@ class QuestionExtractor:
         seen_text: set = set()
         for q in recovered:
             k = self._answer_slide_key(q)
-            if k not in grouped:
+            if k not in grouped or (q.get("_ingest") or {}).get("part") is not None:
                 out.append(q)
                 continue
             qt = (q.get("question_text") or "").strip()
@@ -1459,7 +1461,9 @@ class QuestionExtractor:
         for theme in self.KNOWN_THEMES:
             t_pat = rf"(?:\s+(?:\*?\d+[\.\*]*\s*)?{re.escape(theme)}\s*)$"
             m = re.search(t_pat, question_text, re.IGNORECASE)
-            if m:
+            # A leaked badge is in capitals, has a number, or follows a finished sentence. "From the world of sports" is none.
+            if m and (m.group(0).strip().isupper() or re.search(r"\d", m.group(0))
+                      or re.search(r"[.?!:\u201d\")]$", question_text[:m.start()].rstrip())):
                 if not detected_theme:
                     detected_theme = theme.replace(" -", "-").title()
                 question_text = question_text[:m.start()].strip()
