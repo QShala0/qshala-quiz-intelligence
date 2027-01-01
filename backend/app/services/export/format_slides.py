@@ -23,7 +23,7 @@ import logging
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from backend.app.services.connect_text import SEPARATOR, split_clue_parts
+from backend.app.services.connect_text import SEPARATOR, split_clue_parts, split_goal
 
 logger = logging.getLogger(__name__)
 
@@ -467,11 +467,15 @@ def _readable_size(path: Optional[Path]) -> Optional[Tuple[int, int]]:
         return None
 
 
+TITLE_CHARS_AT_40 = 16          # "10. Connect" fits on one line at 40 pt; "3. Connect to a planet" does not
+
+
 def _prepare_connect_title(slide, text: str, box, theme: Dict[str, Any]):
-    """Put "N. Connect" in the layout's title placeholder when it has one (master styling applies), else a text box;
+    """Put "N. Connect" (or "N. Connect to a planet", smaller when it is long) in the layout's title placeholder when it has one (master styling applies), else a text box;
     remove every other EMPTY placeholder so no "Click to add text" remains."""
     from pptx.util import Inches
     from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+    size = 40 if len(text) <= TITLE_CHARS_AT_40 else _hint_font_pt(text, box.w, box.h + 0.35)      # two lines at 28 pt fill the box
     title_shape = None
     title_id = slide.shapes.title.shape_id if slide.shapes.title is not None else None
     for ph in list(slide.placeholders):
@@ -489,13 +493,13 @@ def _prepare_connect_title(slide, text: str, box, theme: Dict[str, Any]):
         title_shape.name = "Heading"
         tb = title_shape
     else:
-        tb = _text(slide, box.x, box.y, box.w, box.h, text, size=40, bold=False, color=theme["title_color"], align="center",
+        tb = _text(slide, box.x, box.y, box.w, box.h, text, size=size, bold=False, color=theme["title_color"], align="center",
                    font=theme["font_body"], name="Heading")
         tb.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
     for p in tb.text_frame.paragraphs:
         p.alignment = PP_ALIGN.CENTER
         for r in p.runs:
-            _set_run_font(r, theme["font_body"], 40, False, theme["title_color"])
+            _set_run_font(r, theme["font_body"], size, False, theme["title_color"])
     return tb
 
 
@@ -511,6 +515,7 @@ def _connect_slides(prs, blank, d, P, resolve, blob, idx):
     paths = [resolve(it.get("image")) for it in (P.get("items") or [])]
     ready = [p for p in paths if _readable_size(p)]                       # unreadable or missing pictures are skipped
     parts = split_clue_parts(P.get("text_hint"))                           # titles, instructions and labels are not clues
+    goal, parts = split_goal(parts)
     if len(parts) > 2:
         parts = [parts[0], " ".join(parts[1:])]
     lay = connect_layout(len(ready), len(parts), theme["safe_box"])
@@ -548,7 +553,7 @@ def _connect_slides(prs, blank, d, P, resolve, blob, idx):
         if face == "Causten Round":                       # the bold face is its own family name (see _text)
             face = "Causten Round Bold"
         _set_run_font(r, face, _hint_font_pt(text, hb.w, hb.h), True, theme["hint_text"])
-    _prepare_connect_title(s, f"{idx}. Connect", lay["title"], theme)
+    _prepare_connect_title(s, f"{idx}. {goal or 'Connect'}", lay["title"], theme)
 
     if d.get("show_answer_divider") is not False:
         _answer_marker(prs, blank, bg, d.get("answer_layout"))
@@ -561,10 +566,10 @@ def _connect_slides(prs, blank, d, P, resolve, blob, idx):
 def _connect_grid(prs, blank, d, P, blob, idx, paths):
     """The old plain grid, kept for Connect questions with more pictures than a ring can hold."""
     bg = d.get("question_bg")
+    goal, clues = split_goal(split_clue_parts(P.get("text_hint")))
     s = prs.slides.add_slide(blank)
     _backdrop(s, bg)
-    _text(s, 1.0, 0.55, 11.3, 0.9, f"{idx}. Connect", size=34, bold=True, name="Heading")
-    clues = split_clue_parts(P.get("text_hint"))
+    _text(s, 1.0, 0.55, 11.3, 0.9, f"{idx}. {goal or 'Connect'}", size=34 if len(goal or "") <= 40 else 24, bold=True, name="Heading")
     if clues:
         _text(s, 1.0, 1.4, 11.3, 0.8, SEPARATOR.join(clues), size=22, color="334155", name="QSHALA Hint")
     n = len(paths)

@@ -33,6 +33,7 @@ Because both laptops push to the same GitHub repository (`QShala0/qshala-quiz-in
 ## Monthly Logbooks
 
 <!-- MONTHLY_INDEX_START -->
+- [2027-01 (January 2027)](logbook/2027-01.md)
 - [2026-12 (December 2026)](logbook/2026-12.md) — Current active logbook
 <!-- MONTHLY_INDEX_END -->
 
