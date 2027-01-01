@@ -61,6 +61,16 @@ def split_clue_parts(hint) -> List[str]:
     return [p for p in (_norm(x) for x in raw.split(SEPARATOR)) if is_connect_clue_text(p)]
 
 
+_GOAL = re.compile(r"^connect\s+to\s+an?\s+\w", re.I)
+
+
+def split_goal(parts: List[str]) -> tuple:
+    """(goal, other clues): "Connect to a planet" tells the players what to look for, so a slide shows it as its title and
+    not in a box between the clues. Goal is None when there is none."""
+    goal = next((p for p in parts if _GOAL.match(p)), None)
+    return goal, [p for p in parts if p is not goal]
+
+
 def clean_text_hint(hint) -> Optional[str]:
     """What `text_hint` should store: the real clues only, or None."""
     return SEPARATOR.join(split_clue_parts(hint)) or None

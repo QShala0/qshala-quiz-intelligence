@@ -262,3 +262,16 @@ def test_the_plain_grid_also_drops_instructions_and_labels(media):
     prs = export([connect_q([make(i) for i in range(11)], "August 7")], "qshala_school")
     q, _, _ = connect_slides(prs)
     assert "August 7" in slide_text(q)
+
+
+# ------------------------------------------------------------------------------------------------ "Connect to a ..."
+
+@pytest.mark.parametrize("n", [4, 12])
+@pytest.mark.parametrize("hint,title,boxes", [("Connect to a planet", "1. Connect to a planet", []),
+                                              ("Connect to a planet / King of the gods", "1. Connect to a planet", ["King of the gods"]),
+                                              ("King of the gods", "1. Connect", ["King of the gods"])])
+def test_what_to_connect_to_is_the_title_not_a_clue(media, n, hint, title, boxes):
+    make, _ = media
+    q, _, _ = connect_slides(export([connect_q([make(i) for i in range(n)], hint)], "qshala_school"))
+    assert [sh.text_frame.text for sh in q.shapes if sh.name == "Heading"] == [title]
+    assert [sh.text_frame.text for sh in q.shapes if sh.name.startswith("QSHALA Hint")] == boxes
