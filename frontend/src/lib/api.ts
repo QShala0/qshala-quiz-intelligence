@@ -42,6 +42,7 @@ import {
   HeldDeckRerunResponse,
   HeldDeckSalvageResponse,
   HeldDeckDeleteResponse,
+  HeldDeckAdmitResponse,
   CostsSimpleResponse,
   CostsSummaryResponse,
   DocumentsCostResponse,
@@ -1023,7 +1024,7 @@ export const api = {
   },
 
   listHeldDecks: async (status?: string, signal?: AbortSignal): Promise<HeldDeckItem[]> => {
-    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    const qs = `?limit=500${status ? `&status=${encodeURIComponent(status)}` : ''}`;
     const res = await fetch(`${getApiBase()}/held-decks${qs}`, {
       cache: 'no-store',
       credentials: 'include',
@@ -1064,6 +1065,26 @@ export const api = {
       body: JSON.stringify({ candidate_ids: candidateIds, reason }),
     });
     return handleResponse<HeldDeckSalvageResponse>(res);
+  },
+
+  admitHeldDeck: async (id: string, reason: string): Promise<HeldDeckAdmitResponse> => {
+    const res = await fetch(`${getApiBase()}/held-decks/${encodeURIComponent(id)}/admit`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    });
+    return handleResponse<HeldDeckAdmitResponse>(res);
+  },
+
+  deferHeldDeck: async (id: string, reason: string): Promise<HeldDeckItem> => {
+    const res = await fetch(`${getApiBase()}/held-decks/${encodeURIComponent(id)}/defer`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    });
+    return handleResponse<HeldDeckItem>(res);
   },
 
   deleteHeldDeck: async (id: string, reason?: string): Promise<HeldDeckDeleteResponse> => {

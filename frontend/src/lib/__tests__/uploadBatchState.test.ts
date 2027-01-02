@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  allTerminal, batchBoxState, canDismissBatch, hasLocalUploadWork, isTerminalPhase, shouldAdoptRestoredBatch,
+  allTerminal, batchBoxState, batchPercent, batchSummary, closesByItself, canDismissBatch, hasLocalUploadWork, isTerminalPhase, shouldAdoptRestoredBatch,
 } from '../uploadBatchState';
 
 import { cleanSteps, getActiveStageIndex } from '../types';
@@ -42,6 +42,23 @@ describe('upload batch box rules', () => {
     expect(batchBoxState([{ phase: 'CANCELLED' }])).toBe('stopped');
     expect(batchBoxState([{ phase: 'COMPLETED' }, { phase: 'CANCELLED' }])).toBe('done');
     expect(batchBoxState([{ phase: 'HELD' }])).toBe('done');
+  });
+
+  it('counts a held deck as finished, so the bar reaches the end and closes', () => {
+    const held = [{ phase: 'HELD' }];
+    expect(batchPercent(held)).toBe(100);
+    expect(batchSummary(held)).toBe('1 of 1 processed · 1 held for review');
+    expect(closesByItself(held)).toBe(true);
+    const running = [{ phase: 'HELD' }, { phase: 'COMPLETED' }, { phase: 'PROCESSING' }];
+    expect(batchPercent(running)).toBe(67);
+    expect(batchSummary(running)).toBe('2 of 3 done · 1 held for review · 1 processing');
+    expect(closesByItself(running)).toBe(false);
+  });
+
+  it('keeps a failed batch on screen until it is closed by hand', () => {
+    const items = [{ phase: 'HELD' }, { phase: 'FAILED' }];
+    expect(batchSummary(items)).toBe('2 of 2 processed · 1 held for review · 1 failed');
+    expect(closesByItself(items)).toBe(false);
   });
 
   it('includes Pre-parser in cleanSteps and maps pre-parser progress to stage 1', () => {

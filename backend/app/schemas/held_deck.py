@@ -11,6 +11,8 @@ HeldDeckStatus = Literal[
     "resolved_salvaged",
     "resolved_deleted",
     "archived",
+    "deferred",
+    "resolved_admitted",
 ]
 
 
@@ -27,6 +29,13 @@ class HeldDeckCandidateOut(BaseModel):
     salvaged_question_id: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class HoldReason(BaseModel):
+    """One rule that held the deck. `facts` holds the measured numbers and the limits, per rule (deck_gate._hold_facts)."""
+    code: str
+    text: str = ""
+    facts: Dict[str, Any] = {}
 
 
 class HeldDeckListItem(BaseModel):
@@ -46,6 +55,8 @@ class HeldDeckListItem(BaseModel):
     resolved_at: Optional[datetime] = None
     resolved_by: Optional[str] = None
     resolution: Optional[str] = None
+    reasons: List[HoldReason] = []
+    last_rerun: Optional[Dict[str, Any]] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -59,6 +70,21 @@ class HeldDeckSalvageRequest(BaseModel):
     reason: str = Field(..., min_length=1, max_length=1000)
 
 
+class HeldDeckReasonRequest(BaseModel):
+    """Body of Admit and Defer: why a person decided this."""
+    reason: str = Field(..., min_length=1, max_length=1000)
+
+
+class HeldDeckAdmitResponse(BaseModel):
+    held_deck_id: str
+    document_id: str
+    status: str
+    admitted_count: int
+    already_in_bank: int = 0      # exact repeats of bank questions: linked to them, not added again
+    needs_review_count: int = 0   # still in Needs Review (no answer, or no reliable topic)
+    question_ids: List[str] = []
+
+
 class HeldDeckSalvageResponse(BaseModel):
     held_deck_id: str
     document_id: str
@@ -70,7 +96,7 @@ class HeldDeckSalvageResponse(BaseModel):
 
 
 class HeldDeckRerunDiffItem(BaseModel):
-    bucket: Literal["now_clean", "still_failing", "newly_held", "changed_unmatched"]
+    bucket: Literal["now_clean", "still_failing", "newly_held", "newly_found", "changed_unmatched"]
     candidate_id: Optional[str] = None
     slide_range: Optional[str] = None
     question_text: str = ""
@@ -88,6 +114,11 @@ class HeldDeckRerunResponse(BaseModel):
     still_failing: int
     newly_held: int
     changed_unmatched: int = 0
+    newly_found: int = 0
+    passes_gate: bool = False
+    reason_code: str = ""
+    reason_text: str = ""
+    candidate_count: int = 0
     items: List[HeldDeckRerunDiffItem] = []
 
 
@@ -103,3 +134,4 @@ class HeldDeckDeleteResponse(BaseModel):
 class NeedsReviewCountsResponse(BaseModel):
     questions_count: int
     held_decks_count: int
+    deferred_decks_count: int = 0

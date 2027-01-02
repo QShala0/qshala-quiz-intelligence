@@ -32,7 +32,13 @@ HELD_DECK_STATUSES = (
     "resolved_salvaged",
     "resolved_deleted",
     "archived",
+    "deferred",
+    "resolved_admitted",
 )
+# Still waiting for a person: in the review queue, or parked until the parser can read the deck.
+OPEN_HELD_DECK_STATUSES = ("held", "deferred")
+# database.py widens the same constraint on a Postgres table that was created with the older list.
+HELD_DECK_STATUS_CHECK = "status IN (" + ", ".join(f"'{s}'" for s in HELD_DECK_STATUSES) + ")"
 
 
 def _uuid() -> str:
@@ -50,11 +56,7 @@ _TEXT_ARRAY_VARIANT = JSON().with_variant(ARRAY(Text()), "postgresql")
 class HeldDeck(Base):
     __tablename__ = "held_decks"
     __table_args__ = (
-        CheckConstraint(
-            "status IN ('held', 'shadow', 'resolved_rerun', 'resolved_fixed', "
-            "'resolved_salvaged', 'resolved_deleted', 'archived')",
-            name="ck_held_decks_status",
-        ),
+        CheckConstraint(HELD_DECK_STATUS_CHECK, name="ck_held_decks_status"),
         Index("ix_held_decks_status_held_at", "status", "held_at"),
     )
 
@@ -73,7 +75,9 @@ class HeldDeck(Base):
     held_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
     resolved_at = Column(DateTime(timezone=True), nullable=True)
     resolved_by = Column(String(255), nullable=True)
+    # Who decided and why. For a deferred deck: who parked it, when, and what it is waiting for.
     resolution = Column(Text, nullable=True)
+    last_rerun = Column(_JSONB_VARIANT, nullable=True)
 
     candidates = relationship(
         "HeldDeckCandidate",
@@ -81,6 +85,12 @@ class HeldDeck(Base):
         cascade="all, delete-orphan",
         order_by="HeldDeckCandidate.position.asc(), HeldDeckCandidate.id.asc()",
     )
+
+    @property
+    def reasons(self):
+        """Every rule that held the deck, with the numbers behind it (the API sends this to the review card)."""
+        from backend.app.services.ingestion.deck_gate import hold_reasons
+        return hold_reasons(self.reason_code, self.reason_text)
 
 
 class HeldDeckCandidate(Base):

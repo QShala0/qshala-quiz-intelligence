@@ -36,3 +36,40 @@ export function batchBoxState(items: BatchItemLike[]): BatchBoxState {
   if (items.some((it) => it.phase === 'FAILED')) return 'failed';
   return items.some((it) => it.phase === 'COMPLETED' || it.phase === 'HELD') ? 'done' : 'stopped';
 }
+
+const countOf = (items: BatchItemLike[], phase: string) => items.filter((it) => it.phase === phase).length;
+
+/** Files that are finished, whatever the outcome. A held deck is finished: it waits for a person, not for the upload. */
+export function batchPercent(items: BatchItemLike[]): number {
+  if (items.length === 0) return 0;
+  return Math.round((items.filter((it) => isTerminalPhase(it.phase)).length / items.length) * 100);
+}
+
+/** "3 of 18 done · 1 held for review · 1 processing", and once finished "1 of 1 processed · 1 held for review". */
+export function batchSummary(items: BatchItemLike[]): string {
+  const total = items.length;
+  if (total === 0) return 'No active batch';
+  const finished = allTerminal(items);
+  const held = countOf(items, 'HELD');
+  const failed = countOf(items, 'FAILED');
+  const done = countOf(items, 'COMPLETED') + held;
+  const parts = [finished ? `${done + failed} of ${total} processed` : `${done} of ${total} done`];
+  const add = (n: number, label: string) => {
+    if (n > 0) parts.push(`${n} ${label}`);
+  };
+  add(held, 'held for review');
+  add(countOf(items, 'PROCESSING'), 'processing');
+  add(countOf(items, 'QUEUED'), 'queued');
+  add(countOf(items, 'UPLOADING'), 'uploading');
+  add(countOf(items, 'WAITING'), 'waiting to upload');
+  add(failed, 'failed');
+  add(countOf(items, 'CANCELLED'), 'cancelled');
+  return parts.join(' · ');
+}
+
+export const BATCH_BOX_CLOSE_AFTER_MS = 12_000;
+
+/** A finished batch closes its own box. A failed one stays until it is read and closed by hand. */
+export function closesByItself(items: BatchItemLike[]): boolean {
+  return allTerminal(items) && batchBoxState(items) !== 'failed';
+}

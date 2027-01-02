@@ -1,293 +1,319 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import HeldDeckCard, { type DeckAction } from '../../../components/review/HeldDeckCard';
 import NeedsReviewShell from '../../../components/review/NeedsReviewShell';
+import ReasonDialog, { type ReasonRequest } from '../../../components/review/ReasonDialog';
+import { Button, EmptyState, useConfirm, useToast } from '../../../components/ui';
+import { useIsAdmin } from '../../../context/AuthContext';
 import { api } from '../../../lib/api';
-import { HeldDeckDetail, HeldDeckItem, HeldDeckRerunResponse } from '../../../lib/types';
-import { EmptyState, useConfirm, useToast } from '../../../components/ui';
+import { bringBackText, bulkText, rerunText, runOnDecks, VIEW_STATUS, viewFromParam, type DeckView } from '../../../lib/heldDecks';
+import { HeldDeckDetail, HeldDeckItem } from '../../../lib/types';
+
+const DETAIL_LOADS_AT_ONCE = 4;
+
+const TABS: { view: DeckView; label: string; href: string }[] = [
+  { view: 'held', label: 'To review', href: '/review/decks' },
+  { view: 'deferred', label: 'Deferred', href: '/review/decks?status=deferred' },
+  { view: 'discarded', label: 'Discarded', href: '/review/decks?status=discarded' },
+];
+
+const EMPTY: Record<DeckView, { title: string; hint: string }> = {
+  held: { title: 'Nothing held', hint: 'Decks that fail a check will appear here before they reach the bank.' },
+  deferred: { title: 'Nothing deferred', hint: 'Decks you park because we cannot read their format yet wait here for a re-run.' },
+  discarded: { title: 'Nothing discarded', hint: 'Discarded decks are listed here, with the file if we kept one.' },
+  shadow: { title: 'No shadow runs recorded', hint: 'In shadow mode, decks that would have been held are recorded here and still imported.' },
+};
+
+const message = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
+const decksWord = (n: number) => `${n} ${n === 1 ? 'deck' : 'decks'}`;
 
 function ReviewDecksContent() {
-  const searchParams = useSearchParams();
-  const statusParam = searchParams.get('status');
-  const statusFilter = statusParam === 'shadow' ? 'shadow' : 'held';
+  const view = viewFromParam(useSearchParams().get('status'));
   const toast = useToast();
   const confirm = useConfirm();
+  const isAdmin = useIsAdmin();
 
-  const [state, setState] = useState<{ filter: string | null; rows: HeldDeckItem[] }>({
-    filter: null,
-    rows: [],
-  });
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [detailMap, setDetailMap] = useState<Record<string, HeldDeckDetail>>({});
-  const [rerunMap, setRerunMap] = useState<Record<string, HeldDeckRerunResponse>>({});
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [state, setState] = useState<{ view: DeckView | null; rows: HeldDeckItem[]; failed?: boolean }>({ view: null, rows: [] });
+  const [details, setDetails] = useState<Record<string, HeldDeckDetail | null>>({});
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const [bulk, setBulk] = useState<{ label: string; index: number; total: number; name: string } | null>(null);
+  const [dialog, setDialog] = useState<(ReasonRequest & { key: number }) | null>(null);
+  const [reload, setReload] = useState(0);
+  const stopBulk = useRef(false);
+  const dialogKey = useRef(0);
 
-  const loading = state.filter !== statusFilter;
+  const loading = state.view !== view;
   const decks = loading ? [] : state.rows;
+  const selected = decks.filter((d) => picked.has(d.id));
 
-  const refreshDecks = useCallback(() => {
-    api
-      .listHeldDecks(statusFilter)
-      .then((rows) => setState({ filter: statusFilter, rows }))
-      .catch(() => setState({ filter: statusFilter, rows: [] }));
-  }, [statusFilter]);
+  const loadDetail = useCallback(async (id: string, signal?: AbortSignal) => {
+    try {
+      const detail = await api.getHeldDeck(id, signal);
+      setDetails((prev) => ({ ...prev, [id]: detail }));
+    } catch {
+      if (!signal?.aborted) setDetails((prev) => ({ ...prev, [id]: null }));
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
     const controller = new AbortController();
-    api
-      .listHeldDecks(statusFilter, controller.signal)
-      .then((rows) => {
-        if (active) setState({ filter: statusFilter, rows });
-      })
-      .catch(() => {
-        if (active) setState({ filter: statusFilter, rows: [] });
-      });
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [statusFilter]);
-
-  const toggleExpand = async (deckId: string) => {
-    if (expandedId === deckId) {
-      setExpandedId(null);
-      return;
-    }
-    setExpandedId(deckId);
-    if (!detailMap[deckId]) {
+    const { signal } = controller;
+    (async () => {
+      let rows: HeldDeckItem[];
       try {
-        const detail = await api.getHeldDeck(deckId);
-        setDetailMap((prev) => ({ ...prev, [deckId]: detail }));
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : 'Could not load deck details');
+        rows = await api.listHeldDecks(VIEW_STATUS[view], signal);
+      } catch {
+        if (!signal.aborted) setState({ view, rows: [], failed: true });
+        return;
       }
-    }
+      if (signal.aborted) return;
+      setState({ view, rows });
+      // Cards are open from the start, so their questions load by themselves, a few decks at a time.
+      const queue = rows.filter((d) => d.candidate_count > 0).map((d) => d.id);
+      const worker = async () => {
+        for (let id = queue.shift(); id && !signal.aborted; id = queue.shift()) await loadDetail(id, signal);
+      };
+      await Promise.all(Array.from({ length: DETAIL_LOADS_AT_ONCE }, worker));
+    })();
+    return () => controller.abort();
+  }, [view, reload, loadDetail]);
+
+  const changed = () => {
+    setReload((n) => n + 1);
+    window.dispatchEvent(new Event('qshala:review-counts-changed'));
   };
 
-  const handleRerun = async (deckId: string) => {
-    setBusyId(deckId);
+  const askReason = (request: ReasonRequest) => setDialog({ ...request, key: ++dialogKey.current });
+
+  const runOne = async (deck: HeldDeckItem, work: () => Promise<string>, fallback: string) => {
+    setBusy((prev) => new Set(prev).add(deck.id));
     try {
-      const res = await api.rerunHeldDeck(deckId);
-      setRerunMap((prev) => ({ ...prev, [deckId]: res }));
-      toast.info(
-        `Re-run: ${res.now_clean} clean, ${res.still_failing} still failing, ${res.newly_held} newly held`
-      );
+      toast.success(await work());
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Re-run failed');
+      toast.error(message(err, fallback));
     } finally {
-      setBusyId(null);
+      setBusy((prev) => {
+        const next = new Set(prev);
+        next.delete(deck.id);
+        return next;
+      });
+      changed();        // also after an error: someone else may have resolved the deck
     }
   };
 
-  const handleSalvageValid = async (deckId: string) => {
-    const detail = detailMap[deckId] || (await api.getHeldDeck(deckId));
-    const salvageableIds = detail.candidates.filter((c) => c.salvageable).map((c) => c.id);
-    if (salvageableIds.length === 0) {
-      toast.info('No salvageable candidates with answers in this deck.');
-      return;
-    }
-    setBusyId(deckId);
-    try {
-      const res = await api.salvageHeldDeck(deckId, salvageableIds, 'Salvaged valid candidates from review queue');
-      toast.success(`Salvaged ${res.salvaged_count} question(s) into Question Bank`);
-      setExpandedId(null);
-      refreshDecks();
-      window.dispatchEvent(new Event('qshala:review-counts-changed'));
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Salvage failed');
-    } finally {
-      setBusyId(null);
+  const runBulk = async (label: string, doneWord: string, rows: HeldDeckItem[], action: (d: HeldDeckItem) => Promise<unknown>) => {
+    stopBulk.current = false;
+    setBusy(new Set(rows.map((d) => d.id)));
+    const result = await runOnDecks(
+      rows, action,
+      (index, deck) => setBulk({ label, index, total: rows.length, name: deck.filename }),
+      () => stopBulk.current,
+    );
+    setBulk(null);
+    setBusy(new Set());
+    setPicked(new Set());
+    if (result.failed.length) toast.error(bulkText(doneWord, result));
+    else toast.success(bulkText(doneWord, result));
+    changed();
+  };
+
+  const onAction = async (action: DeckAction, deck: HeldDeckItem, candidateIds: string[]) => {
+    if (action === 'admit') {
+      const missing = details[deck.id]?.candidates.filter((c) => !c.salvageable).length ?? 0;
+      askReason({
+        title: 'Admit this deck?',
+        message: (
+          <>
+            {deck.candidate_count === 1 ? 'The 1 question' : `All ${deck.candidate_count} questions`} from <b>{deck.filename}</b>{' '}
+            {deck.candidate_count === 1 ? 'goes' : 'go'} into the Question Bank as trusted, without the review flag.
+            {missing > 0 && ` ${missing} without an answer will still wait in Needs Review until someone adds it.`}
+          </>
+        ),
+        label: 'Why is the deck fine?',
+        placeholder: 'For example: real quiz, each question covers two slides',
+        confirmLabel: 'Admit deck',
+        onConfirm: (reason) => runOne(deck, async () => {
+          const r = await api.admitHeldDeck(deck.id, reason);
+          return [
+            `Admitted ${r.admitted_count} ${r.admitted_count === 1 ? 'question' : 'questions'}`,
+            ...(r.already_in_bank ? [`${r.already_in_bank} already in the bank`] : []),
+            ...(r.needs_review_count ? [`${r.needs_review_count} still need an answer or a topic in Needs Review`] : []),
+          ].join(', ');
+        }, 'The deck could not be admitted'),
+      });
+    } else if (action === 'salvage') {
+      const left = deck.candidate_count - candidateIds.length;
+      const ok = await confirm({
+        title: `Salvage ${candidateIds.length} ${candidateIds.length === 1 ? 'question' : 'questions'}?`,
+        message: `They go into the bank marked Needs Review. ${left > 0 ? `The other ${left} will not be imported. ` : ''}The deck then leaves this list.`,
+        confirmLabel: 'Salvage',
+      });
+      if (!ok) return;
+      await runOne(deck, async () => {
+        const r = await api.salvageHeldDeck(deck.id, candidateIds, 'Salvaged ticked questions from Needs Review');
+        return `Salvaged ${r.salvaged_count} ${r.salvaged_count === 1 ? 'question' : 'questions'} into Needs Review`;
+      }, 'Salvage failed');
+    } else if (action === 'rerun') {
+      await runOne(deck, async () => rerunText(await api.rerunHeldDeck(deck.id)), 'Re-run failed');
+    } else if (action === 'defer') {
+      askDefer([deck], deck.status === 'deferred' ? deck.resolution ?? '' : '');
+    } else {
+      await askDiscard([deck]);
     }
   };
 
-  const handleDiscard = async (deck: HeldDeckItem) => {
+  const askDefer = (rows: HeldDeckItem[], initial = '') =>
+    askReason({
+      title: rows.length === 1 ? 'Defer this deck?' : `Defer ${decksWord(rows.length)}?`,
+      message: 'Deferred decks leave the review list and wait under Deferred. Nothing is imported or lost. Re-run them once the format can be read.',
+      label: 'What are they waiting for?',
+      placeholder: 'For example: LVC rounds are not read correctly yet',
+      confirmLabel: 'Defer',
+      initial,
+      onConfirm: (reason) =>
+        rows.length === 1
+          ? runOne(rows[0], async () => {
+              await api.deferHeldDeck(rows[0].id, reason);
+              return `Deferred ${rows[0].filename}`;
+            }, 'The deck could not be deferred')
+          : runBulk('Deferring', 'Deferred', rows, (d) => api.deferHeldDeck(d.id, reason)),
+    });
+
+  const askDiscard = async (rows: HeldDeckItem[]) => {
+    const withoutFile = rows.filter((d) => !d.quarantine_r2_key).length;
     const ok = await confirm({
-      title: `Discard "${deck.filename}"?`,
-      message: 'This marks the held deck as discarded without adding any questions to the Question Bank.',
-      confirmLabel: 'Discard deck',
+      title: rows.length === 1 ? `Discard "${rows[0].filename}"?` : `Discard ${decksWord(rows.length)}?`,
+      message: (
+        <>
+          <p>This takes {rows.length === 1 ? 'the deck' : 'them'} off the review list and adds no questions to the bank. It does not delete the record: {rows.length === 1 ? 'the deck moves' : 'the decks move'} to Discarded.</p>
+          <p className="mt-2">
+            {rows.length === 1
+              ? bringBackText(rows[0])
+              : `You can bring a deck back by downloading its file from Discarded and uploading it again.${withoutFile ? ` For ${withoutFile} of them we have no copy of the file.` : ''}`}
+          </p>
+        </>
+      ),
+      confirmLabel: rows.length === 1 ? 'Discard deck' : `Discard ${decksWord(rows.length)}`,
       cancelLabel: 'Keep',
       danger: true,
     });
     if (!ok) return;
-    setBusyId(deck.id);
-    try {
-      await api.deleteHeldDeck(deck.id, 'Discarded from Needs Review -> Decks');
-      toast.success(`Discarded ${deck.filename}`);
-      setExpandedId(null);
-      refreshDecks();
-      window.dispatchEvent(new Event('qshala:review-counts-changed'));
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Discard failed');
-    } finally {
-      setBusyId(null);
-    }
+    const discard = (d: HeldDeckItem) => api.deleteHeldDeck(d.id, 'Discarded from Needs Review');
+    if (rows.length > 1) await runBulk('Discarding', 'Discarded', rows, discard);
+    else await runOne(rows[0], async () => {
+      await discard(rows[0]);
+      return `Discarded ${rows[0].filename}. It is listed under Discarded.`;
+    }, 'Discard failed');
   };
+
+  const rerunMany = (rows: HeldDeckItem[]) => {
+    const readable = rows.filter((d) => d.quarantine_r2_key);
+    if (readable.length === 0) {
+      toast.info('No copy of these files was kept, so they cannot be re-run.');
+      return;
+    }
+    runBulk('Re-running', 'Re-ran', readable, (d) => api.rerunHeldDeck(d.id));
+  };
+
+  const canPick = isAdmin && (view === 'held' || view === 'deferred') && decks.length > 0;
+  const allPicked = decks.length > 0 && selected.length === decks.length;
 
   return (
     <NeedsReviewShell>
-      {loading ? (
-        <div className="rounded-xl border border-[#E9DFC9] bg-[#FFFCF5] p-8 text-center text-sm text-slate-500">
-          Loading held decks…
-        </div>
-      ) : decks.length === 0 ? (
-        <div className="rounded-xl border border-[#E9DFC9] bg-[#FFFCF5] p-8">
-          <EmptyState
-            pose="happy"
-            title={statusFilter === 'shadow' ? 'No shadow runs recorded' : 'Nothing held'}
-            hint={
-              statusFilter === 'shadow'
-                ? 'Shadow-mode deck observations (?status=shadow) will appear here without holding ingestion.'
-                : 'Decks that fail a check will appear here before they reach the bank.'
-            }
-          />
-        </div>
-      ) : (
-        <div className="rounded-xl border border-[#E9DFC9] bg-[#FFFCF5] divide-y divide-[#E9DFC9]">
-          {decks.map((d) => {
-            const isExpanded = expandedId === d.id;
-            const detail = detailMap[d.id];
-            const rerun = rerunMap[d.id];
-            const isBusy = busyId === d.id;
+      <div className="space-y-4">
+        <nav aria-label="Deck lists" className="flex flex-wrap items-center gap-1 border-b border-[#E9DFC9]">
+          {TABS.map((t) => (
+            <Link
+              key={t.view} href={t.href} aria-current={view === t.view ? 'page' : undefined} onClick={() => setPicked(new Set())}
+              className={`-mb-px border-b-2 px-4 py-2 text-[13.5px] ${view === t.view ? 'border-[#F8B42C] font-bold text-[#1E222D]' : 'border-transparent font-semibold text-[#686D7B] hover:text-[#1E222D]'}`}
+            >
+              {t.label}{view === t.view && !loading ? ` (${decks.length})` : ''}
+            </Link>
+          ))}
+        </nav>
 
-            return (
-              <div key={d.id} className="px-5 py-4 text-[13px] space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="font-semibold text-[#1E222D] truncate">{d.filename}</p>
-                      <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-mono font-semibold text-amber-900">
-                        {d.reason_code}
-                      </span>
-                      {d.status === 'shadow' && (
-                        <span className="inline-flex items-center rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
-                          shadow — this deck ingested normally
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[12.5px] text-slate-600 mt-0.5">
-                      {d.reason_text} · {d.slide_count} {d.slide_count === 1 ? 'slide' : 'slides'}
-                    </p>
-                  </div>
+        {!isAdmin && decks.length > 0 && (
+          <p className="text-[13px] text-[#4B5263]">You can read held decks. Only an admin can admit, salvage, re-run, defer or discard them.</p>
+        )}
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
-                      {d.candidate_count} {d.candidate_count === 1 ? 'candidate' : 'candidates'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => toggleExpand(d.id)}
-                      className="rounded-lg border border-[#D8CBB0] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#1E222D] hover:bg-[#FFF6E0] cursor-pointer"
-                    >
-                      {isExpanded ? 'Hide details' : 'Inspect'}
-                    </button>
-                    {d.status !== 'shadow' && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleDiscard(d)}
-                        className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[12px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
-                      >
-                        Discard
-                      </button>
-                    )}
-                  </div>
-                </div>
+        {canPick && (
+          <div className="flex min-h-14 flex-wrap items-center gap-3 rounded-2xl border border-[#E9DFC9] bg-[#FFFCF5] px-5 py-2.5" data-testid="bulk-bar">
+            {bulk ? (
+              <>
+                <p role="status" className="min-w-0 flex-1 truncate text-[13px] tabular-nums text-[#4B5263]">
+                  <b className="text-[#1E222D]">{bulk.label} {bulk.index + 1} of {bulk.total}</b> {bulk.name}
+                </p>
+                <Button size="sm" variant="secondary" onClick={() => { stopBulk.current = true; }}>Stop after this one</Button>
+              </>
+            ) : (
+              <>
+                <label className="flex flex-1 cursor-pointer items-center gap-2.5 text-[13px] text-[#4B5263]">
+                  <input
+                    type="checkbox" checked={allPicked} className="h-4 w-4 accent-[#1E222D]"
+                    onChange={() => setPicked(allPicked ? new Set() : new Set(decks.map((d) => d.id)))}
+                  />
+                  {selected.length > 0 ? <b className="tabular-nums text-[#1E222D]">{decksWord(selected.length)} selected</b> : 'Select all decks'}
+                </label>
+                {selected.length > 0 ? (
+                  <>
+                    <Button size="sm" variant="secondary" onClick={() => rerunMany(selected)}>Re-run</Button>
+                    <Button size="sm" variant="secondary" onClick={() => askDefer(selected)}>{view === 'deferred' ? 'Edit reason' : 'Defer'}</Button>
+                    <span className="mx-1 h-6 w-px bg-[#D8CBB0]" aria-hidden />
+                    <Button size="sm" variant="danger" onClick={() => askDiscard(selected)}>Discard</Button>
+                  </>
+                ) : view === 'deferred' ? (
+                  <Button size="sm" onClick={() => rerunMany(decks)}>Re-run all deferred</Button>
+                ) : null}
+              </>
+            )}
+          </div>
+        )}
 
-                {isExpanded && (
-                  <div className="rounded-lg border border-[#E9DFC9] bg-white p-3.5 space-y-3">
-                    {d.status !== 'shadow' && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        {d.quarantine_r2_key && (
-                          <>
-                            <a
-                              href={api.getHeldDeckSourceUrl(d.id)}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="rounded-lg border border-[#D8CBB0] bg-[#FFFCF5] px-2.5 py-1 text-[12px] font-semibold text-[#1E222D] hover:bg-[#FFF6E0]"
-                            >
-                              Download Source
-                            </a>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleRerun(d.id)}
-                              className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[12px] font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-50 cursor-pointer"
-                            >
-                              Re-run Gate
-                            </button>
-                          </>
-                        )}
-                        {detail && detail.candidates.some((c) => c.salvageable) && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleSalvageValid(d.id)}
-                            className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[12px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
-                          >
-                            Salvage Valid ({detail.candidates.filter((c) => c.salvageable).length})
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    {rerun && (
-                      <div className="rounded border border-sky-200 bg-sky-50/70 px-3 py-2 text-[12px] text-sky-900">
-                        Re-run diff ({rerun.parser_version}): {rerun.now_clean} clean · {rerun.still_failing} still failing · {rerun.newly_held} newly held · {rerun.changed_unmatched} changed
-                      </div>
-                    )}
-
-                    {!detail ? (
-                      <p className="text-[12px] text-slate-500">Loading candidate rows…</p>
-                    ) : detail.candidates.length === 0 ? (
-                      <p className="text-[12px] text-slate-500">0 extracted question candidates stored.</p>
-                    ) : (
-                      <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
-                        {detail.candidates.map((c) => (
-                          <div key={c.id} className="py-2 space-y-0.5 text-[12px]">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-slate-800">
-                                #{c.position + 1} {c.slide_range ? `(${c.slide_range})` : ''}
-                              </span>
-                              <span
-                                className={`rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
-                                  c.salvageable
-                                    ? 'bg-emerald-50 text-emerald-700'
-                                    : 'bg-rose-50 text-rose-700'
-                                }`}
-                              >
-                                {c.salvageable ? 'Salvageable' : 'Missing answer'}
-                              </span>
-                            </div>
-                            <p className="text-slate-700">{c.question_text || '(empty question)'}</p>
-                            <p className="text-slate-500">Answer: {c.answer_text || '(missing)'}</p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+        {loading ? (
+          <p className="rounded-2xl border border-[#E9DFC9] bg-[#FFFCF5] p-8 text-center text-sm text-[#686D7B]">Loading decks…</p>
+        ) : state.failed ? (
+          <div className="space-y-3 rounded-2xl border border-[#E9DFC9] bg-[#FFFCF5] p-8 text-center text-sm text-[#4B5263]">
+            <p>The list could not be loaded.</p>
+            <Button size="sm" variant="secondary" onClick={() => setReload((n) => n + 1)}>Try again</Button>
+          </div>
+        ) : decks.length === 0 ? (
+          <div className="rounded-2xl border border-[#E9DFC9] bg-[#FFFCF5] p-8">
+            <EmptyState pose="happy" title={EMPTY[view].title} hint={EMPTY[view].hint} />
+          </div>
+        ) : (
+          decks.map((d) => (
+            <HeldDeckCard
+              key={d.id}
+              deck={d}
+              view={view}
+              detail={details[d.id]}
+              isAdmin={isAdmin}
+              busy={busy.has(d.id)}
+              picked={picked.has(d.id)}
+              onPick={(on) => setPicked((prev) => {
+                const next = new Set(prev);
+                if (on) next.add(d.id);
+                else next.delete(d.id);
+                return next;
+              })}
+              onAction={onAction}
+              onRetry={() => loadDetail(d.id)}
+            />
+          ))
+        )}
+      </div>
+      {dialog && <ReasonDialog key={dialog.key} request={dialog} onClose={() => setDialog(null)} />}
     </NeedsReviewShell>
   );
 }
 
 export default function ReviewDecksPage() {
   return (
-    <Suspense
-      fallback={
-        <NeedsReviewShell>
-          <div className="rounded-xl border border-[#E9DFC9] bg-[#FFFCF5] p-8 text-center text-sm text-slate-500">
-            Loading held decks…
-          </div>
-        </NeedsReviewShell>
-      }
-    >
+    <Suspense fallback={<NeedsReviewShell><p className="p-8 text-center text-sm text-[#686D7B]">Loading decks…</p></NeedsReviewShell>}>
       <ReviewDecksContent />
     </Suspense>
   );

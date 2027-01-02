@@ -1,115 +1,94 @@
 'use client';
 
-import React from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Loader2, CheckCircle2, AlertCircle, X, ArrowRight } from 'lucide-react';
+import { AlertCircle, ArrowRight, CheckCircle2, Loader2, ShieldAlert, X } from 'lucide-react';
 import { useUpload } from '../context/UploadContext';
-import { batchBoxState, canDismissBatch } from '../lib/uploadBatchState';
+import {
+  BATCH_BOX_CLOSE_AFTER_MS, batchBoxState, batchPercent, canDismissBatch, closesByItself,
+} from '../lib/uploadBatchState';
 
+const TONE = {
+  working: { Icon: Loader2, icon: 'text-blue-700 animate-spin', bar: 'bg-blue-600' },
+  held: { Icon: ShieldAlert, icon: 'text-amber-700', bar: 'bg-[#F8B42C]' },
+  done: { Icon: CheckCircle2, icon: 'text-emerald-700', bar: 'bg-emerald-600' },
+  failed: { Icon: AlertCircle, icon: 'text-rose-700', bar: 'bg-rose-600' },
+  stopped: { Icon: AlertCircle, icon: 'text-amber-700', bar: 'bg-amber-500' },
+} as const;
+
+/** Slim bar under the top bar while an upload runs. It sits in the page flow, so it can never cover anything. */
 export default function UploadProgressWidget() {
   const pathname = usePathname();
-  const {
-    activeBatchId,
-    items,
-    summary,
-    pipelineProgress,
-    activeFileName,
-    dismissProgress,
-  } = useUpload();
-
-  // If user is already on the uploads page, don't show the floating widget
-  if (pathname === '/uploads') return null;
+  const { activeBatchId, items, summary, pipelineProgress, activeFileName, progressHidden, hideProgress } = useUpload();
+  const [reading, setReading] = useState(false);
 
   const hasBatch = Boolean(activeBatchId && items.length > 0);
-  if (!hasBatch && !pipelineProgress) return null;
+  const autoClose = hasBatch && !progressHidden && closesByItself(items);
 
-  const completedCount = items.filter((it) => it.phase === 'COMPLETED').length;
+  // Closes after a while, but never under the pointer or while a link in it has focus. Runs on the uploads page too, so a
+  // batch that finished there does not pop up on the next page.
+  useEffect(() => {
+    if (!autoClose || reading) return;
+    const timer = setTimeout(hideProgress, BATCH_BOX_CLOSE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [autoClose, reading, hideProgress]);
+
+  if (pathname === '/uploads' || progressHidden || (!hasBatch && !pipelineProgress)) return null;
+
   const state = hasBatch ? batchBoxState(items) : 'working';
-  const isAllBatchDone = state !== 'working';
-  // The box can be closed whenever this tab is not still sending files. Files already on the server keep processing.
-  const canClose = hasBatch ? canDismissBatch(items) : false;
-
-  const pct =
-    hasBatch && items.length > 0
-      ? Math.round((completedCount / items.length) * 100)
-      : pipelineProgress?.percentage || 0;
-
-  const tone = {
-    working: { border: 'border-slate-200/90 shadow-slate-900/10', text: 'text-blue-600', bar: 'bg-blue-600' },
-    done: { border: 'border-emerald-200 shadow-emerald-500/10', text: 'text-emerald-600', bar: 'bg-emerald-600' },
-    failed: { border: 'border-rose-200 shadow-rose-500/10', text: 'text-rose-600', bar: 'bg-rose-600' },
-    stopped: { border: 'border-amber-200 shadow-amber-500/10', text: 'text-amber-600', bar: 'bg-amber-500' },
-  }[state];
-
-  const title = hasBatch ? (state === 'stopped' ? 'Upload stopped' : 'Batch Ingestion') : activeFileName || 'Slide Deck';
-  const subtitle = hasBatch
+  const held = hasBatch ? items.filter((it) => it.phase === 'HELD').length : 0;
+  const finished = state !== 'working';
+  const { Icon, icon, bar } = TONE[state === 'done' && held > 0 ? 'held' : state];
+  const percent = hasBatch ? batchPercent(items) : pipelineProgress?.percentage || 0;
+  const title = { working: 'Importing decks', done: 'Import finished', failed: 'Import finished with errors', stopped: 'Upload stopped' }[state];
+  const text = hasBatch
     ? state === 'stopped'
       ? 'The files were not sent. Add them again from the uploads page.'
       : summary
-    : pipelineProgress?.step || 'Processing...';
+    : `${activeFileName || 'Slide deck'}: ${pipelineProgress?.step || 'processing'}`;
+  const link = finished && held > 0
+    ? { href: '/review/decks', label: held === 1 ? 'Review the held deck' : `Review ${held} held decks` }
+    : { href: '/uploads', label: 'View uploads' };
 
   return (
-    <div className="fixed bottom-5 right-5 z-50 w-96 max-w-[calc(100vw-2rem)] animate-in fade-in slide-in-from-bottom-4 duration-300">
-      <div className={`rounded-2xl border bg-white/95 p-4 shadow-xl backdrop-blur-md transition-all ${tone.border}`}>
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-start gap-2.5 min-w-0">
-            <div className="mt-0.5 shrink-0">
-              {state === 'working' ? (
-                <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
-              ) : state === 'done' ? (
-                <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-              ) : (
-                <AlertCircle className={`h-5 w-5 ${state === 'failed' ? 'text-rose-600' : 'text-amber-600'}`} />
-              )}
-            </div>
-            <div className="min-w-0">
-              <h4 className="text-[13px] font-semibold text-slate-900 truncate">{title}</h4>
-              <p className="text-[11.5px] text-slate-500 mt-0.5 line-clamp-2">{subtitle}</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <span className={`text-[13px] font-bold tabular-nums ${tone.text}`}>{pct}%</span>
-
-            {canClose && (
-              <button
-                type="button"
-                onClick={dismissProgress}
-                className="rounded-md p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
-                title={isAllBatchDone ? 'Dismiss' : 'Hide (files already uploaded keep processing)'}
-                aria-label={isAllBatchDone ? 'Dismiss' : 'Hide'}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Progress bar */}
-        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-          <div
-            className={`h-full transition-all duration-300 ${tone.bar}`}
-            style={{ width: `${Math.max(pct, 5)}%` }}
-          />
-        </div>
-
-        {/* Link to view uploads queue */}
-        <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-[11.5px]">
-          <Link
-            href="/uploads"
-            className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:text-blue-700 transition-colors"
+    <section
+      role="status"
+      aria-label="Upload progress"
+      data-testid="upload-progress"
+      onMouseEnter={() => setReading(true)}
+      onMouseLeave={() => setReading(false)}
+      onFocus={() => setReading(true)}
+      onBlur={() => setReading(false)}
+      className="border-b border-[#E9DFC9] bg-[#FFFCF5]"
+    >
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-6 py-2.5">
+        <Icon className={`h-5 w-5 shrink-0 ${icon}`} aria-hidden />
+        <p className="min-w-0 flex-1 text-[13px] text-[#4B5263]">
+          <span className="font-bold text-[#1E222D]">{title}</span>
+          <span className="mx-2" aria-hidden>·</span>
+          <span className="tabular-nums">{text}</span>
+        </p>
+        {!finished && <span className="text-[13px] font-bold tabular-nums text-[#1E222D]">{percent}%</span>}
+        <Link href={link.href} className="inline-flex items-center gap-1 text-[13px] font-bold text-[#1F6F96] hover:underline">
+          {link.label}
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+        </Link>
+        {(!hasBatch || canDismissBatch(items)) && (
+          <button
+            type="button"
+            onClick={hideProgress}
+            title={finished ? 'Close' : 'Hide. Files already uploaded keep processing.'}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#1E222D] bg-[#FFFCF5] px-3 text-[12.5px] font-bold text-[#1E222D] hover:bg-[#FFF0C7]"
           >
-            <span>View batch queue</span>
-            <ArrowRight className="h-3 w-3" />
-          </Link>
-          {hasBatch && (
-            <span className="text-slate-400">
-              {completedCount} of {items.length} completed
-            </span>
-          )}
-        </div>
+            <X className="h-4 w-4" aria-hidden />
+            {finished ? 'Close' : 'Hide'}
+          </button>
+        )}
       </div>
-    </div>
+      <div className="h-1 w-full bg-[#E9DFC9]">
+        <div className={`h-full transition-all duration-300 ${bar}`} style={{ width: `${finished ? 100 : Math.max(percent, 3)}%` }} />
+      </div>
+    </section>
   );
 }

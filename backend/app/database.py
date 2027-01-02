@@ -265,6 +265,9 @@ _ensured_schema_keys: set[tuple[int, str]] = set()
 def _expected_extra_columns(eng_is_postgres: bool) -> dict[str, list[tuple[str, str]]]:
     """Column additions introduced after initial table creation."""
     return {
+        "held_decks": [
+            ("last_rerun", "JSONB" if eng_is_postgres else "TEXT"),
+        ],
         "questions": [
             ("content_hash", "VARCHAR(64)"),
             ("topics", "TEXT"),
@@ -474,6 +477,54 @@ def startup_maintenance_mode(target_engine=None) -> str:
     return "off" if eng is not None and eng.dialect.name == "postgresql" else "sync"
 
 
+def _widen_held_deck_statuses(eng) -> None:
+    """A table keeps the status list it was created with, so new statuses need the constraint replaced.
+
+    Postgres: one statement, so the table is never without its check. SQLite (local files) cannot alter a constraint:
+    the table is rebuilt in one transaction, with foreign keys off so dropping the old copy does not delete candidates.
+    """
+    from backend.app.models.held_deck import HELD_DECK_STATUSES, HELD_DECK_STATUS_CHECK, HeldDeck
+    is_pg = eng.dialect.name == "postgresql"
+    with eng.connect() as conn:
+        current = conn.exec_driver_sql(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conname = 'ck_held_decks_status' AND conrelid = 'held_decks'::regclass;" if is_pg else
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'held_decks';").scalar()
+    if current and all(f"'{s}'" in current for s in HELD_DECK_STATUSES):
+        return
+    if is_pg:
+        _run_ddl_isolated(eng, "ALTER TABLE held_decks DROP CONSTRAINT IF EXISTS ck_held_decks_status, "
+                               f"ADD CONSTRAINT ck_held_decks_status CHECK ({HELD_DECK_STATUS_CHECK});", True)
+        return
+    from sqlalchemy.schema import CreateIndex, CreateTable
+    table = HeldDeck.__table__
+    create = str(CreateTable(table).compile(eng)).replace("CREATE TABLE held_decks", "CREATE TABLE held_decks_new", 1)
+    raw = eng.raw_connection()
+    try:
+        raw.rollback()
+        cur = raw.cursor()
+        fk_on = cur.execute("PRAGMA foreign_keys").fetchone()[0]
+        old_cols = [r[1] for r in cur.execute("PRAGMA table_info(held_decks)").fetchall()]
+        cols = ", ".join(c.name for c in table.columns if c.name in old_cols)
+        cur.execute("PRAGMA foreign_keys=OFF")
+        try:
+            cur.execute("BEGIN IMMEDIATE")
+            cur.execute(create)
+            cur.execute(f"INSERT INTO held_decks_new ({cols}) SELECT {cols} FROM held_decks")
+            cur.execute("DROP TABLE held_decks")
+            cur.execute("ALTER TABLE held_decks_new RENAME TO held_decks")
+            for index in table.indexes:
+                cur.execute(str(CreateIndex(index).compile(eng)))
+            raw.commit()
+        except Exception:
+            raw.rollback()
+            raise
+        finally:
+            cur.execute(f"PRAGMA foreign_keys={'ON' if fk_on else 'OFF'}")
+    finally:
+        raw.close()
+
+
 def schema_is_ensured(target_engine=None) -> bool:
     eng = target_engine or engine
     return eng is not None and (id(eng), str(eng.url)) in _ensured_schema_keys
@@ -658,6 +709,12 @@ def ensure_schema_columns(
                         _run_ddl_isolated(eng, stmt, eng_is_postgres)
                     except Exception:
                         pass  # column added concurrently or table altered concurrently
+
+            if "held_decks" in existing_tables:
+                try:
+                    _widen_held_deck_statuses(eng)
+                except Exception as e:
+                    logger.error("held_decks status list not updated, Defer and Admit will fail: %s", type(e).__name__)
 
             # One-time backfill and deck auto-repair (whole-vault scans). Skipped on serverless request paths, and
             # deferred to a background thread on Cloud Run (see startup_maintenance_mode), so they never block startup.

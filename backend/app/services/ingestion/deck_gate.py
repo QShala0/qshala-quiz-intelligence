@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
-from backend.app.models.held_deck import HeldDeck, HeldDeckCandidate
+from backend.app.models.held_deck import OPEN_HELD_DECK_STATUSES, HeldDeck, HeldDeckCandidate
 from backend.app.services.ingestion.canonical_gate import GUARD_VERSION
 from backend.app.services.ingestion.deck_check import DECK_REASON
 
@@ -240,6 +240,47 @@ def evaluate_deck_gate(
     )
 
 
+_REASON_SPLIT_RE = re.compile(r"(?:^|; )\[([A-Z_]+)\] ")
+
+
+def _hold_facts(code: str, text: str) -> Dict[str, Any]:
+    """The numbers inside a stored reason text, plus the limits they were compared with. Reads the texts written by
+    evaluate_deck_gate and the pre-parser, so decks held before this existed are explained too."""
+    if code in ("NEAR_ZERO_YIELD", "ZERO_QUESTIONS"):
+        m = re.search(r"(\d+) questions? extracted from (\d+) slides", text)
+        return {"found": int(m[1]), "slides": int(m[2]),
+                "minimum": NEAR_ZERO_YIELD_MAX_QUESTIONS + 1 if code == "NEAR_ZERO_YIELD" else 1,
+                "from_slides": NEAR_ZERO_YIELD_MIN_SLIDES} if m else {}
+    if code == "YIELD_GAP":
+        m = re.search(r"\((\d+)/(\d+) QUESTION slides\)", text)
+        if not m:
+            return {}
+        found, q_slides = int(m[1]), int(m[2])
+        passing = [n for n in range(2 * q_slides + 1) if YIELD_GAP_LOW_RATIO < n / q_slides < YIELD_GAP_HIGH_RATIO]
+        return {"found": found, "question_slides": q_slides, "minimum": passing[0], "maximum": passing[-1]} if passing else {}
+    if code == "BULK_FAULT":
+        counts = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", text)}
+        if counts:
+            return {"found": counts.get("questions", 0), "without_answer": counts.get("without_answer", 0),
+                    "unpaired_answers": counts.get("unpaired_markers", 0), "flagged": counts.get("held", 0)}
+        m = re.search(r"None of the (\d+) extracted", text)
+        n = int(m[1]) if m else 0
+        return {"found": n, "without_answer": n, "unpaired_answers": 0, "flagged": n} if m else {}
+    if code == "SECRET_IN_DECK":
+        return {"slides_with_login": re.findall(r"\d+", text.partition("slide(s):")[2])}
+    if code in ("PREFLIGHT_NON_QUIZ_PDF", "CORRUPT_OR_EMPTY"):
+        m = re.search(r"\(([^()]+)\)\s*$", text)
+        return {"detail": m[1]} if m else {}
+    return {}
+
+
+def hold_reasons(reason_code: str, reason_text: str) -> List[Dict[str, Any]]:
+    """Split a stored hold into its rules: [{code, text, facts}], the deciding rule first."""
+    parts = _REASON_SPLIT_RE.split(reason_text or "")
+    pairs = list(zip(parts[1::2], parts[2::2])) or [(reason_code or "", reason_text or "")]
+    return [{"code": code, "text": text, "facts": _hold_facts(code, text)} for code, text in pairs]
+
+
 def _safe_candidate_payload(q: Dict[str, Any]) -> Dict[str, Any]:
     fmt = q.get("question_format") or q.get("question_type") or "STANDARD_QA"
     return {
@@ -269,6 +310,20 @@ def _safe_candidate_payload(q: Dict[str, Any]) -> Dict[str, Any]:
         "video_transcript": q.get("video_transcript"),
         "raw_media_refs": list(q.get("raw_media_refs") or []),
         "anomalies": list(q.get("anomalies_json") or q.get("anomalies") or []),
+    }
+
+
+def candidate_values(q: Dict[str, Any], position: int) -> Dict[str, Any]:
+    """Column values of the candidate row for one extracted question (used when holding and when re-running)."""
+    ans = (q.get("answer") or "").strip()
+    return {
+        "position": position,
+        "slide_range": q.get("source_slide_range") or None,
+        "question_text": q.get("question_text") or "",
+        "answer_text": ans,
+        "payload": _safe_candidate_payload(q),
+        "fault_codes": [str(c) for c in (q.get("anomalies_json") or [])],
+        "salvageable": bool(ans),
     }
 
 
@@ -354,7 +409,7 @@ def record_held_deck(
     if clean_status == "held":
         prior_holds = (
             db.query(HeldDeck)
-            .filter(HeldDeck.source_sha256 == sha, HeldDeck.status == "held")
+            .filter(HeldDeck.source_sha256 == sha, HeldDeck.status.in_(OPEN_HELD_DECK_STATUSES))
             .all()
         )
         for prior in prior_holds:
@@ -385,20 +440,7 @@ def record_held_deck(
     db.flush()
 
     for idx, q in enumerate(extracted_questions):
-        ans = (q.get("answer") or "").strip()
-        faults = [str(c) for c in (q.get("anomalies_json") or [])]
-        db.add(
-            HeldDeckCandidate(
-                held_deck_id=held_deck.id,
-                position=idx,
-                slide_range=(q.get("source_slide_range") or None),
-                question_text=q.get("question_text") or "",
-                answer_text=ans,
-                payload=_safe_candidate_payload(q),
-                fault_codes=faults,
-                salvageable=bool(ans),
-            )
-        )
+        db.add(HeldDeckCandidate(held_deck_id=held_deck.id, **candidate_values(q, idx)))
 
     db.flush()
     return held_deck

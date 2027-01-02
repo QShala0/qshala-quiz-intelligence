@@ -5,7 +5,6 @@ import AppShell from '../components/AppShell';
 import { AuthProvider } from '../context/AuthContext';
 import { SidebarProvider } from '../context/SidebarContext';
 import { UploadProvider } from '../context/UploadContext';
-import UploadProgressWidget from '../components/UploadProgressWidget';
 import { FeedbackProvider } from '../components/ui';
 
 const plusJakartaSans = Plus_Jakarta_Sans({
@@ -37,7 +36,6 @@ export default function RootLayout({
             <UploadProvider>
               <SidebarProvider>
                 <AppShell>{children}</AppShell>
-                <UploadProgressWidget />
               </SidebarProvider>
             </UploadProvider>
           </FeedbackProvider>
