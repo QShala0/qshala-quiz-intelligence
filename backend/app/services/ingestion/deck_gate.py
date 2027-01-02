@@ -267,21 +267,34 @@ def record_shadow_hold(
     sha = _resolve_sha256(doc, source_path, source_sha256)
 
     quarantine_key: Optional[str] = None
-    if source_path and os.path.exists(source_path):
+    doc_id = getattr(doc, "id", None)
+    has_local_file = bool(source_path and os.path.exists(source_path))
+    if has_local_file or doc_id:
         try:
             from backend.app.services.held_decks_service import pin_deck_to_quarantine
             from backend.app.services.storage.r2_storage import get_r2_service
 
             svc = r2 if r2 is not None else get_r2_service()
             if svc is not None and getattr(svc, "is_configured", False):
-                quarantine_key = pin_deck_to_quarantine(
-                    sha,
-                    filename,
-                    file_path=source_path,
-                    r2=svc,
-                )
+                if has_local_file:
+                    quarantine_key = pin_deck_to_quarantine(
+                        sha,
+                        filename,
+                        file_path=source_path,
+                        r2=svc,
+                    )
+                elif doc_id:
+                    ext = os.path.splitext(filename or "")[1].lower() or ".pptx"
+                    fallback_raw_key = f"raw-uploads/{doc_id}{ext}"
+                    if svc.object_exists(fallback_raw_key):
+                        quarantine_key = pin_deck_to_quarantine(
+                            sha,
+                            filename,
+                            source_r2_key=fallback_raw_key,
+                            r2=svc,
+                        )
         except Exception as pin_err:
-            logger.warning("shadow gate could not pin quarantine source for doc=%s: %s", getattr(doc, "id", None), type(pin_err).__name__)
+            logger.warning("shadow gate could not pin quarantine source for doc=%s: %s", doc_id, type(pin_err).__name__)
 
     now = datetime.now(timezone.utc)
     held_deck = HeldDeck(

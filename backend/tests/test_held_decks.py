@@ -53,6 +53,7 @@ class _FakeR2Service:
         *,
         file_path=None,
         data=None,
+        source_r2_key=None,
     ) -> str:
         key = self.quarantine_key(source_sha256, filename)
         if key not in self.objects:
@@ -60,8 +61,13 @@ class _FakeR2Service:
                 self.objects[key] = Path(file_path).read_bytes()
             elif data is not None:
                 self.objects[key] = bytes(data)
+            elif source_r2_key:
+                clean_src = source_r2_key.lstrip("/").replace("\\", "/")
+                if clean_src not in self.objects:
+                    raise FileNotFoundError(clean_src)
+                self.objects[key] = self.objects[clean_src]
             else:
-                raise ValueError("file_path or data required")
+                raise ValueError("file_path, data, or source_r2_key required")
         return key
 
     def download(self, key_or_url: str) -> bytes:
@@ -295,6 +301,49 @@ def test_pin_source_to_quarantine_prefix_by_sha256():
     assert key1.startswith(f"quarantine/{sha}/")
     assert ".." not in key1
     assert fake_r2.objects[key1] == payload
+
+
+def test_pin_quarantine_source_copies_from_r2_key_when_no_local_file():
+    from backend.app.services.storage.r2_storage import CloudflareR2Service
+
+    payload = b"worker-raw-upload-bytes"
+    sha = hashlib.sha256(payload).hexdigest()
+    raw_key = "raw-uploads/doc-worker-1.pptx"
+
+    fake_r2 = _FakeR2Service()
+    fake_r2.objects[raw_key] = payload
+    pinned = pin_deck_to_quarantine(sha, "Worker Deck.pptx", source_r2_key=raw_key, r2=fake_r2)
+    assert pinned == f"quarantine/{sha}/Worker_Deck.pptx"
+    assert fake_r2.objects[pinned] == payload
+
+    class _FakeBotoClient:
+        def __init__(self):
+            self.existing = {raw_key}
+            self.copied = []
+
+        def head_object(self, *, Bucket, Key):
+            if Key not in self.existing:
+                raise RuntimeError("NoSuchKey")
+            return {"ContentLength": len(payload)}
+
+        def copy_object(self, *, Bucket, CopySource, Key):
+            self.copied.append((Bucket, CopySource, Key))
+            self.existing.add(Key)
+
+    svc = CloudflareR2Service.__new__(CloudflareR2Service)
+    svc.bucket_name = "test-bucket"
+    svc.is_configured = True
+    svc._client = _FakeBotoClient()
+
+    copied_key = svc.pin_quarantine_source(sha, "Worker Deck.pptx", source_r2_key=raw_key)
+    assert copied_key == f"quarantine/{sha}/Worker_Deck.pptx"
+    assert svc._client.copied == [
+        (
+            "test-bucket",
+            {"Bucket": "test-bucket", "Key": raw_key},
+            f"quarantine/{sha}/Worker_Deck.pptx",
+        )
+    ]
 
 
 def test_held_decks_auth_and_list_filter_order():

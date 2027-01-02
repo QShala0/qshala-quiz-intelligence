@@ -51,6 +51,7 @@ def pin_deck_to_quarantine(
     *,
     file_path: Optional[str] = None,
     data: Optional[bytes] = None,
+    source_r2_key: Optional[str] = None,
     r2: Optional[CloudflareR2Service] = None,
 ) -> str:
     """Copy a deck file to R2 under `quarantine/<source_sha256>/...`."""
@@ -62,6 +63,7 @@ def pin_deck_to_quarantine(
         filename,
         file_path=file_path,
         data=data,
+        source_r2_key=source_r2_key,
     )
 
 

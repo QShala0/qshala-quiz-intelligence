@@ -16,7 +16,7 @@ import {
 import { useSidebar } from '../context/SidebarContext';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../lib/api';
-import { Logo, QT, useToast } from './ui';
+import { Logo, useToast } from './ui';
 import Confetti from './ui/Confetti';
 
 // QT's one-liners: shown when you click the logo while already on the dashboard.
