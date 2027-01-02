@@ -11,7 +11,7 @@ import React, {
 } from 'react';
 import { getClientId } from '../lib/clientId';
 import { useToast } from '../components/ui';
-import { api, isAbortError, UPLOAD_CHUNK_SIZE, VERCEL_SAFE_CHUNK_SIZE, UploadProgressInfo } from '../lib/api';
+import { api, isAbortError, shouldUseDirectUpload, UPLOAD_CHUNK_SIZE, VERCEL_SAFE_CHUNK_SIZE, UploadProgressInfo } from '../lib/api';
 import { clearVaultCache } from '../hooks/useVaultQuestions';
 import { hasLocalUploadWork, shouldAdoptRestoredBatch } from '../lib/uploadBatchState';
 import {
@@ -503,7 +503,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       const isLocalhost =
         typeof window !== 'undefined' &&
         (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-      const hasDirectUpload = Boolean(process.env.NEXT_PUBLIC_UPLOAD_API_URL);
+      const hasDirectUpload = shouldUseDirectUpload();
       const effectiveChunkSize = isLocalhost || hasDirectUpload ? UPLOAD_CHUNK_SIZE : VERCEL_SAFE_CHUNK_SIZE;
       const directUploadLimit = isLocalhost ? 100 * 1024 * 1024 : VERCEL_SAFE_CHUNK_SIZE;
 

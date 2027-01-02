@@ -131,14 +131,17 @@ const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<
   throw lastError;
 };
 
+function isDeployedBrowserHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return Boolean(host) && host !== 'localhost' && host !== '127.0.0.1';
+}
+
 export function getApiBase(): string {
   // In the browser on any deployed host (Vercel *.vercel.app or custom domain like library.qshala.com),
   // always use same-origin /api/v1 via Next.js rewrites so session cookies and CORS work cleanly.
-  if (typeof window !== 'undefined') {
-    const host = window.location.hostname;
-    if (host !== 'localhost' && host !== '127.0.0.1') {
-      return '/api/v1';
-    }
+  if (isDeployedBrowserHost()) {
+    return '/api/v1';
   }
   if (process.env.NEXT_PUBLIC_API_URL) {
     return process.env.NEXT_PUBLIC_API_URL;
@@ -180,11 +183,19 @@ export function getFallbackMediaUrl(currentUrl: string): string | null {
   return null;
 }
 
-// Vercel rejects any request body over ~4.5 MB with a 413 before it ever reaches the backend, so
-// slices cannot travel through the /api/v1 rewrite. Set NEXT_PUBLIC_UPLOAD_API_URL to the Cloud Run
-// API base (e.g. https://<service>.run.app/api/v1) to send uploads straight to the backend; the
-// backend's CORS regex already allows the Vercel origins. Unset = previous behaviour.
+// Vercel rejects any request body over ~4.5 MB with a 413 before it ever reaches the backend.
+// On deployed browser hosts (including library.qshala.com and *.vercel.app), session auth uses a
+// same-origin HttpOnly cookie, so uploads must still travel through /api/v1 with <= 3.5 MB chunks
+// rather than cross-origin to Cloud Run (which has no cookie and fails with 401).
+export function shouldUseDirectUpload(): boolean {
+  if (isDeployedBrowserHost()) return false;
+  return Boolean((process.env.NEXT_PUBLIC_UPLOAD_API_URL || '').trim());
+}
+
 export function getUploadApiBase(): string {
+  if (isDeployedBrowserHost()) {
+    return '/api/v1';
+  }
   const raw = (process.env.NEXT_PUBLIC_UPLOAD_API_URL || '').trim();
   if (!raw) return getApiBase();
   // The setting is easy to give as just the service address (https://<service>.run.app): every upload request then
@@ -254,6 +265,7 @@ function xhrPost(
     }
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url);
+    xhr.withCredentials = true;
     xhr.responseType = 'text';
 
     const onAbort = () => xhr.abort();
@@ -538,14 +550,12 @@ export const api = {
     description?: string,
     onProgress?: (pct: number, currentChunk: number, totalChunks: number) => void
   ): Promise<CustomPptTemplate> => {
-    // 12 MB chunks on Cloud Run / localhost for fast streaming, or 3.5 MB on Vercel
-    const isVercel = typeof window !== 'undefined' && window.location.hostname.includes('vercel.app');
-    const chunkSize = isVercel ? 3.5 * 1024 * 1024 : 12 * 1024 * 1024;
+    // 12 MB chunks locally for fast streaming, or 3.5 MB through same-origin Vercel rewrites
+    const useVercelProxyChunks = isDeployedBrowserHost() && !shouldUseDirectUpload();
+    const chunkSize = useVercelProxyChunks ? VERCEL_SAFE_CHUNK_SIZE : 12 * 1024 * 1024;
     const totalChunks = Math.max(1, Math.ceil(file.size / chunkSize));
     const uploadId = `tpl_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-    // With login enforced, a browser request straight to the Cloud Run address carries no session cookie (it belongs to the
-    // Vercel site) and gets a 401. The 3.5 MB Vercel slices fit through the same-origin /api proxy, which does carry it.
-    const uploadApiBase = isVercel ? getApiBase() : getUploadApiBase();
+    const uploadApiBase = getUploadApiBase();
 
     let lastResult: CustomPptTemplate | null = null;
 
