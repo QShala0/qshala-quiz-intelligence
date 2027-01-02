@@ -121,8 +121,7 @@ _PROMO = re.compile(
 _CONTACT = re.compile(r"[\w.+-]+@[\w-]+\.[a-z]{2,}|\+91[\s-]?\d{4}", re.IGNORECASE)
 
 # One question normally covers a few slides. These formats legitimately run long.
-# 7 is strict: intro or activity slides in front of one question also count (see the logbook, 2027-01-02).
-MERGED_SPAN = 7
+MERGED_SPAN = 9
 # An LVC round spans many slides by design (sets of clue slides, the theme and the reveal), like these.
 _LONG_FORMATS = {"THREE_CLUE", "IMAGE_REVEAL", "LIST_IT", "ARRANGE_ORDER", "LVC"}
 _CONNECT_MAX_CHARS = 600
