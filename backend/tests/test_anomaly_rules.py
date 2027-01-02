@@ -200,3 +200,15 @@ def test_deck_guard_marks_the_repeats():
     assert apply_deck_guard(questions) == 2
     assert questions[0]["_ingest"] == {"needs_review": True, "review_reasons": ["REPEATED_IN_DECK"]}
     assert "_ingest" not in questions[2]
+
+
+def test_merged_span_holds_from_seven_slides():
+    assert "SLIDES_MERGED" not in anomaly_codes(row(source_slide_range="Slide 10-15"))  # 6 slides
+    assert anomaly_codes(row(source_slide_range="Slide 10-16"))["SLIDES_MERGED"] == HIGH  # 7 slides
+    assert anomaly_codes(row(source_slide_range="Slide 10-17"))["SLIDES_MERGED"] == HIGH  # 8 slides
+
+
+def test_merged_span_still_exempts_long_formats():
+    for fmt in ("THREE_CLUE", "IMAGE_REVEAL", "LIST_IT", "ARRANGE_ORDER", "LVC"):
+        codes = anomaly_codes(row(question_format=fmt, source_slide_range="Slide 10-16", format_payload=GOOD_EXTRACTION))
+        assert "SLIDES_MERGED" not in codes, fmt
