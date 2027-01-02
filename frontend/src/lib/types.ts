@@ -1153,6 +1153,7 @@ export interface CostRefreshStatusResponse {
 export interface NeedsReviewCounts {
   questions_count: number;
   held_decks_count: number;
+  deferred_decks_count?: number;
 }
 
 export type HeldDeckStatus =
@@ -1162,7 +1163,7 @@ export type HeldDeckStatus =
   | 'resolved_fixed'
   | 'resolved_salvaged'
   | 'resolved_deleted'
-  | 'archived';
+  | 'archived' | 'deferred' | 'resolved_admitted';
 
 export interface HeldDeckCandidate {
   id: string;
@@ -1194,6 +1195,36 @@ export interface HeldDeckItem {
   resolved_at?: string | null;
   resolved_by?: string | null;
   resolution?: string | null;
+  reasons?: HoldReason[];
+  last_rerun?: HeldDeckLastRerun | null;
+}
+
+/** One rule that held the deck, with the numbers it measured and the limits (backend: deck_gate._hold_facts). */
+export interface HoldReason {
+  code: string;
+  text: string;
+  facts: Record<string, number | string | string[] | undefined>;
+}
+
+export interface HeldDeckLastRerun {
+  at: string;
+  parser_version: string;
+  passes_gate: boolean;
+  now_clean: number;
+  still_failing: number;
+  newly_held: number;
+  newly_found: number;
+  changed_unmatched: number;
+}
+
+export interface HeldDeckAdmitResponse {
+  held_deck_id: string;
+  document_id: string;
+  status: string;
+  admitted_count: number;
+  already_in_bank: number;
+  needs_review_count: number;
+  question_ids: string[];
 }
 
 export interface HeldDeckDetail extends HeldDeckItem {
@@ -1201,7 +1232,7 @@ export interface HeldDeckDetail extends HeldDeckItem {
 }
 
 export interface HeldDeckRerunDiffItem {
-  bucket: 'now_clean' | 'still_failing' | 'newly_held' | 'changed_unmatched';
+  bucket: 'now_clean' | 'still_failing' | 'newly_held' | 'newly_found' | 'changed_unmatched';
   candidate_id?: string | null;
   slide_range?: string | null;
   question_text: string;
@@ -1219,6 +1250,11 @@ export interface HeldDeckRerunResponse {
   still_failing: number;
   newly_held: number;
   changed_unmatched: number;
+  newly_found: number;
+  passes_gate: boolean;
+  reason_code: string;
+  reason_text: string;
+  candidate_count: number;
   items: HeldDeckRerunDiffItem[];
 }
 

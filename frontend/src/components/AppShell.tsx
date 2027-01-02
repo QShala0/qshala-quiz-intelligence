@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useSidebar } from '../context/SidebarContext';
 import Sidebar from './Sidebar';
 import Topbar from './Topbar';
+import UploadProgressWidget from './UploadProgressWidget';
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const { isCollapsed } = useSidebar();
@@ -29,6 +30,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         }`}
       >
         <Topbar />
+        {/* In the page flow, so it pushes content down and never covers it */}
+        <UploadProgressWidget />
         <main className="flex-1">{children}</main>
       </div>
     </div>

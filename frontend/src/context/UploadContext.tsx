@@ -13,7 +13,7 @@ import { getClientId } from '../lib/clientId';
 import { useToast } from '../components/ui';
 import { api, isAbortError, shouldUseDirectUpload, UPLOAD_CHUNK_SIZE, VERCEL_SAFE_CHUNK_SIZE, UploadProgressInfo } from '../lib/api';
 import { clearVaultCache } from '../hooks/useVaultQuestions';
-import { hasLocalUploadWork, shouldAdoptRestoredBatch } from '../lib/uploadBatchState';
+import { allTerminal, batchSummary, hasLocalUploadWork, shouldAdoptRestoredBatch } from '../lib/uploadBatchState';
 import {
   DocumentItem,
   BatchLocalItem,
@@ -77,6 +77,9 @@ interface UploadContextType {
   handleCancelPending: () => Promise<void>;
   handleCancel: () => Promise<void>;
   dismissProgress: () => void;
+  /** The progress bar was closed for the current upload. The uploads page keeps its own list. */
+  progressHidden: boolean;
+  hideProgress: () => void;
   fmtMB: (bytes: number) => string;
   fmtDuration: (ms: number) => string;
 }
@@ -110,6 +113,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   const [pipelineProgress, setPipelineProgress] = useState<PipelineProgress | null>(null);
   const [uploadDetail, setUploadDetail] = useState<UploadProgressInfo | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [hiddenProgressKey, setHiddenProgressKey] = useState<string | null>(null);
   const [showLog, setShowLog] = useState(false);
   const [version, setVersion] = useState(0);
 
@@ -181,29 +185,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
   // Clear, accurate summary string:
   // e.g. "3 of 18 done · 1 processing · 4 queued · 1 uploading · 9 waiting to upload"
-  const summary = useMemo(() => {
-    const total = items.length;
-    if (total === 0) return 'No active batch';
-    const completed = items.filter((it) => it.phase === 'COMPLETED').length;
-    const held = items.filter((it) => it.phase === 'HELD').length;
-    const processing = items.filter((it) => it.phase === 'PROCESSING').length;
-    const queued = items.filter((it) => it.phase === 'QUEUED').length;
-    const uploadingCount = items.filter((it) => it.phase === 'UPLOADING').length;
-    const waitingCount = items.filter((it) => it.phase === 'WAITING').length;
-    const failed = items.filter((it) => it.phase === 'FAILED').length;
-    const cancelled = items.filter((it) => it.phase === 'CANCELLED').length;
-
-    const parts = [`${completed} of ${total} done`];
-    if (held > 0) parts.push(`${held} held`);
-    if (processing > 0) parts.push(`${processing} processing`);
-    if (queued > 0) parts.push(`${queued} queued`);
-    if (uploadingCount > 0) parts.push(`${uploadingCount} uploading bytes`);
-    if (waitingCount > 0) parts.push(`${waitingCount} waiting to upload`);
-    if (failed > 0) parts.push(`${failed} failed`);
-    if (cancelled > 0) parts.push(`${cancelled} cancelled`);
-
-    return parts.join(' · ');
-  }, [items]);
+  const summary = useMemo(() => batchSummary(items), [items]);
 
   // Auto-reconnect to any active batch on initial load or reload
   useEffect(() => {
@@ -293,12 +275,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
     const pollBatch = async () => {
       const currentItems = itemsRef.current;
-      const isAllTerminal =
-        currentItems.length > 0 &&
-        currentItems.every(
-          (it) => it.phase === 'COMPLETED' || it.phase === 'FAILED' || it.phase === 'CANCELLED'
-        );
-      if (isAllTerminal) return;
+      if (allTerminal(currentItems)) return;      // held decks included, or the page would poll for ever
 
       // A hidden tab does not need live progress; check again later instead of sending requests nobody sees.
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
@@ -912,6 +889,18 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  // Remembered per upload, so closing the bar holds on every page until another upload starts.
+  const progressKey = activeBatchId ?? (activeFileName ? `file:${activeFileName}` : null);
+  const progressHidden = progressKey !== null && hiddenProgressKey === progressKey;
+  const hideProgress = useCallback(() => {
+    setHiddenProgressKey(progressKey);
+    try {
+      if (activeBatchId) localStorage.setItem(STORAGE_DISMISSED_KEY, activeBatchId);
+    } catch {
+      // ignore
+    }
+  }, [progressKey, activeBatchId]);
+
   const dismissProgress = () => {
     try {
       if (activeBatchId) localStorage.setItem(STORAGE_DISMISSED_KEY, activeBatchId);
@@ -962,6 +951,8 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         handleCancelPending,
         handleCancel,
         dismissProgress,
+        progressHidden,
+        hideProgress,
         fmtMB,
         fmtDuration,
       }}

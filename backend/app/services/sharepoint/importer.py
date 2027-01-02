@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.config import settings
 from backend.app.models.document import Document
-from backend.app.models.held_deck import HeldDeck
+from backend.app.models.held_deck import OPEN_HELD_DECK_STATUSES, HeldDeck
 from backend.app.models.sharepoint import SharePointFile, SharePointAllowedFolder
 from backend.app.services.deck_names import normalize_deck_name, existing_deck_names, find_deck_in_index
 from backend.app.services.storage import r2_storage
@@ -329,7 +329,7 @@ def classify(db: Session, cands: List[Dict[str, Any]]) -> None:
     held_doc_ids = [d.id for d in latest_doc.values() if d.processing_status == "HELD"]
     for part in _chunks(held_doc_ids):
         active_holds.update(r[0] for r in db.query(HeldDeck.document_id)
-                            .filter(HeldDeck.document_id.in_(part), HeldDeck.status == "held").all())
+                            .filter(HeldDeck.document_id.in_(part), HeldDeck.status.in_(OPEN_HELD_DECK_STATUSES)).all())
 
     for c in cands:
         t = tracked.get(c["id"])

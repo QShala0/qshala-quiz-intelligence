@@ -10,12 +10,14 @@ from sqlalchemy.orm import Session, joinedload
 
 from backend.app.database import get_db
 from backend.app.models.auth import AuthUser
-from backend.app.models.held_deck import HELD_DECK_STATUSES, HeldDeck
+from backend.app.models.held_deck import HELD_DECK_STATUSES, OPEN_HELD_DECK_STATUSES, HeldDeck
 from backend.app.models.question import Question
 from backend.app.schemas.held_deck import (
+    HeldDeckAdmitResponse,
     HeldDeckDeleteResponse,
     HeldDeckDetailResponse,
     HeldDeckListItem,
+    HeldDeckReasonRequest,
     HeldDeckRerunResponse,
     HeldDeckSalvageRequest,
     HeldDeckSalvageResponse,
@@ -23,6 +25,8 @@ from backend.app.schemas.held_deck import (
 )
 from backend.app.services.auth.dependencies import get_current_user, require_admin
 from backend.app.services.held_decks_service import (
+    admit_held_deck,
+    defer_held_deck,
     rerun_held_deck,
     salvage_held_candidates,
     soft_delete_held_deck,
@@ -55,15 +59,16 @@ def get_review_counts(
         .scalar()
         or 0
     )
-    held_decks_count = (
-        db.query(func.count(HeldDeck.id))
-        .filter(HeldDeck.status == "held")
-        .scalar()
-        or 0
+    by_status = dict(
+        db.query(HeldDeck.status, func.count(HeldDeck.id))
+        .filter(HeldDeck.status.in_(OPEN_HELD_DECK_STATUSES))
+        .group_by(HeldDeck.status)
+        .all()
     )
     return NeedsReviewCountsResponse(
         questions_count=int(questions_count),
-        held_decks_count=int(held_decks_count),
+        held_decks_count=int(by_status.get("held", 0)),
+        deferred_decks_count=int(by_status.get("deferred", 0)),
     )
 
 
@@ -133,7 +138,7 @@ def rerun_held_deck_endpoint(
     _admin: AuthUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    """Re-run extraction and gate rules on the pinned quarantine source and return a diff."""
+    """Read the pinned source again with today's code, save what it finds on the hold, and return a diff. Never releases."""
     deck = _get_deck_or_404(db, deck_id, with_candidates=True)
     return rerun_held_deck(db, deck)
 
@@ -148,6 +153,28 @@ def salvage_held_deck_endpoint(
     """Salvage selected candidates into `questions` (`format_needs_review=True`)."""
     deck = _get_deck_or_404(db, deck_id, with_candidates=True)
     return salvage_held_candidates(db, deck, body.candidate_ids, body.reason, admin)
+
+
+@router.post("/{deck_id}/admit", response_model=HeldDeckAdmitResponse)
+def admit_held_deck_endpoint(
+    deck_id: str,
+    body: HeldDeckReasonRequest,
+    admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """A person checked the deck and the gate was wrong: import every candidate without `format_needs_review`."""
+    return admit_held_deck(db, _get_deck_or_404(db, deck_id, with_candidates=True), body.reason, admin)
+
+
+@router.post("/{deck_id}/defer", response_model=HeldDeckListItem)
+def defer_held_deck_endpoint(
+    deck_id: str,
+    body: HeldDeckReasonRequest,
+    admin: AuthUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Park a deck the parser cannot read yet: out of the review queue, kept for a later re-run."""
+    return defer_held_deck(db, _get_deck_or_404(db, deck_id), body.reason, admin)
 
 
 @router.delete("/{deck_id}", response_model=HeldDeckDeleteResponse)
