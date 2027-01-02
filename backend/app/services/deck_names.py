@@ -60,7 +60,7 @@ def existing_deck_names(db: Session) -> Dict[str, DeckEntry]:
     Executes a single query selecting only the necessary columns (Document.id,
     Document.filename, Document.title, Document.processing_status, plus
     sharepoint_file_id and uploaded_at for ordering).
-    Skips FAILED and CANCELLED documents so they can be re-uploaded.
+    Skips FAILED, CANCELLED, and HELD documents so they can be re-uploaded.
     Keeps the newest document when two share a normalised name.
     """
     rows = (
@@ -72,7 +72,7 @@ def existing_deck_names(db: Session) -> Dict[str, DeckEntry]:
             Document.sharepoint_file_id,
             Document.uploaded_at,
         )
-        .filter(Document.processing_status.notin_(["FAILED", "CANCELLED"]))
+        .filter(Document.processing_status.notin_(["FAILED", "CANCELLED", "HELD"]))
         .order_by(Document.uploaded_at.desc(), Document.id.desc())
         .all()
     )

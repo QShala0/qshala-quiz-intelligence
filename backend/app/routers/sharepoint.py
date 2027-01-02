@@ -101,7 +101,7 @@ def list_sharepoint_files(
     if sync_status:
         query = query.filter(SharePointFile.sync_status == sync_status)
     elif imported_only:
-        query = query.filter(SharePointFile.sync_status.in_(["QUEUED", "TRANSFERRING", "COMPLETED", "FAILED"]))
+        query = query.filter(SharePointFile.sync_status.in_(["QUEUED", "TRANSFERRING", "COMPLETED", "HELD", "FAILED"]))
 
     total = query.count()
     timeline_col = sqla_func.coalesce(
@@ -153,7 +153,7 @@ async def backfill_sharepoint_created_dates(
         db.query(SharePointFile)
         .filter(
             SharePointFile.sp_created_at.is_(None),
-            SharePointFile.sync_status.in_(["QUEUED", "TRANSFERRING", "COMPLETED", "FAILED"]),
+            SharePointFile.sync_status.in_(["QUEUED", "TRANSFERRING", "COMPLETED", "HELD", "FAILED"]),
         )
         .order_by(timeline_col.desc().nullslast())
         .limit(limit)
@@ -210,7 +210,7 @@ async def backfill_sharepoint_created_dates(
         db.query(SharePointFile)
         .filter(
             SharePointFile.sp_created_at.is_(None),
-            SharePointFile.sync_status.in_(["QUEUED", "TRANSFERRING", "COMPLETED", "FAILED"]),
+            SharePointFile.sync_status.in_(["QUEUED", "TRANSFERRING", "COMPLETED", "HELD", "FAILED"]),
         )
         .count()
     )

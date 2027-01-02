@@ -6,7 +6,7 @@ export interface BatchItemLike {
   file?: unknown;
 }
 
-const TERMINAL = new Set(['COMPLETED', 'FAILED', 'CANCELLED']);
+const TERMINAL = new Set(['COMPLETED', 'HELD', 'FAILED', 'CANCELLED']);
 
 export const isTerminalPhase = (phase: string): boolean => TERMINAL.has(phase);
 
@@ -34,5 +34,5 @@ export type BatchBoxState = 'working' | 'done' | 'failed' | 'stopped';
 export function batchBoxState(items: BatchItemLike[]): BatchBoxState {
   if (!allTerminal(items)) return 'working';
   if (items.some((it) => it.phase === 'FAILED')) return 'failed';
-  return items.some((it) => it.phase === 'COMPLETED') ? 'done' : 'stopped';
+  return items.some((it) => it.phase === 'COMPLETED' || it.phase === 'HELD') ? 'done' : 'stopped';
 }

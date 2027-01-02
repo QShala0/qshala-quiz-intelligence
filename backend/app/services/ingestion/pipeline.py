@@ -389,6 +389,96 @@ class IngestionPipeline:
                 except Exception:
                     pass
 
+            def _finalize_held_document(held_deck, slide_cnt: int, stage_label: str) -> None:
+                if delete_raw_deck_after_parse() and doc.storage_path:
+                    try:
+                        os.remove(doc.storage_path)
+                    except OSError:
+                        pass
+                doc.slide_count = slide_cnt
+                doc.question_count = 0
+                doc.processing_status = "HELD"
+                doc.processing_error = f"Held [{held_deck.reason_code}]: {held_deck.reason_text}"
+                db.commit()
+                INGESTION_STATUS_REGISTRY[document_id].update({
+                    "progress_percentage": 100,
+                    "status": "HELD",
+                    "current_step": f"{stage_label}: held ({held_deck.reason_code})",
+                    "slides_processed": slide_cnt,
+                    "questions_extracted": 0,
+                    "detail": held_deck.reason_text,
+                    "error": doc.processing_error,
+                    "_ts": time.time(),
+                })
+                progress.event(
+                    INGESTION_STATUS_REGISTRY[document_id],
+                    f"Quarantined deck [{held_deck.reason_code}]: {held_deck.reason_text} — open Needs Review → Decks to inspect or discard.",
+                )
+
+            # Stage 0: Pre-Parser Preflight (₹0 AI cost, runs before media extraction & Slide DB commit)
+            from backend.app.services.ingestion.deck_gate import redact_secret_slides, run_deck_gate
+            from backend.app.services.ingestion.pre_parser import run_pre_parser
+
+            INGESTION_STATUS_REGISTRY[document_id].update({
+                "progress_percentage": 12,
+                "current_step": "1. Pre-parser check: validating deck structure & safety",
+            })
+            progress.event(
+                INGESTION_STATUS_REGISTRY[document_id],
+                "Pre-parser: scanning container readability, quiz structure & credentials",
+            )
+
+            _gate_mode = (getattr(settings, "DECK_GATE_MODE", "hold") or "hold").strip().lower()
+            raw_slides = None
+            parser = None
+
+            if file_ext in [".pptx", ".ppt"]:
+                pre_res = await asyncio.to_thread(
+                    run_pre_parser,
+                    file_path=doc.storage_path,
+                    file_ext=file_ext,
+                    filename=doc.filename or "",
+                )
+            elif file_ext == ".pdf":
+                parser = PDFParser(doc.storage_path, doc.id)
+                raw_slides = await asyncio.to_thread(parser.parse)
+                pre_res = run_pre_parser(
+                    file_path=doc.storage_path,
+                    file_ext=file_ext,
+                    filename=doc.filename or "",
+                    pdf_slides=raw_slides,
+                )
+            else:
+                raise ValueError(f"Unsupported file format: {file_ext}")
+
+            if not pre_res.passed:
+                progress.event(
+                    INGESTION_STATUS_REGISTRY[document_id],
+                    f"Pre-parser flagged [{pre_res.reason_code}]: {pre_res.reason_text}",
+                )
+                held_pre = run_deck_gate(
+                    db,
+                    doc=doc,
+                    slides=pre_res.slides,
+                    extracted_questions=[],
+                    evaluation=pre_res.to_gate_evaluation(),
+                    source_path=doc.storage_path,
+                    source_sha256=doc.file_sha256,
+                )
+                if held_pre is not None:
+                    _finalize_held_document(held_pre, pre_res.slide_count, "Pre-parser")
+                    return
+                if pre_res.reason_code == "PREFLIGHT_NON_QUIZ_PDF":
+                    logger.warning("[PREFLIGHT] Rejected non-quiz PDF doc=%s (%s): %s", doc.id, doc.filename, pre_res.reason_text)
+                    raise ValueError(pre_res.reason_text)
+                if pre_res.reason_code == "CORRUPT_OR_EMPTY" and pre_res.slide_count == 0:
+                    raise ValueError(pre_res.reason_text)
+            else:
+                progress.event(
+                    INGESTION_STATUS_REGISTRY[document_id],
+                    f"Pre-parser passed ({pre_res.slide_count} slides checked cleanly)",
+                )
+
             # Step 1 & 2: Extracting and Processing Slides
             INGESTION_STATUS_REGISTRY[document_id].update({
                 "progress_percentage": 20,
@@ -413,16 +503,6 @@ class IngestionPipeline:
                 # Parse in a worker thread: it is blocking, and on a big deck it would otherwise
                 # freeze the event loop so a Cancel request couldn't even be received.
                 raw_slides = await asyncio.to_thread(parser.parse)
-            elif file_ext == ".pdf":
-                from backend.app.services.ingestion.pdf_parser import is_non_quiz_pdf
-                parser = PDFParser(doc.storage_path, doc.id)
-                raw_slides = await asyncio.to_thread(parser.parse)
-                pdf_reject = is_non_quiz_pdf(raw_slides, doc.filename or "")
-                if pdf_reject:
-                    logger.warning("[PREFLIGHT] Rejected non-quiz PDF doc=%s (%s): %s", doc.id, doc.filename, pdf_reject)
-                    raise ValueError(f"Preflight rejected non-quiz PDF ({pdf_reject})")
-            else:
-                raise ValueError(f"Unsupported file format: {file_ext}")
 
             if delete_raw_deck_after_parse() and doc.storage_path:
                 # Everything the later stages need is now in raw_slides, the database and R2. Free the deck's disk
@@ -438,17 +518,27 @@ class IngestionPipeline:
             raise_if_cancelled(document_id)
             progress.event(INGESTION_STATUS_REGISTRY[document_id], f"Read {len(raw_slides)} slides and saved their pictures")
 
+            # Login details never go further than this point, in any gate mode (shadow and off carry on with the deck).
+            _redacted = redact_secret_slides(raw_slides, pre_res.secret_slides)
+            if _redacted:
+                progress.event(INGESTION_STATUS_REGISTRY[document_id],
+                               f"Removed the content of {len(_redacted)} slide(s) with login details: "
+                               f"{', '.join(str(n) for n in _redacted[:10])}")
+
             # Classify each slide using 2-pass contextual deck classifier
             classified_slides = []
             slide_models = []
             deck_types = self.classifier.classify_deck(raw_slides)
 
             for s, slide_type in zip(raw_slides, deck_types):
+                slide_id = generate_uuid()
                 s["slide_type"] = slide_type
+                s["id"] = slide_id
                 classified_slides.append(s)
 
                 layout_json = build_layout_json(s, slide_type)
                 slide_obj = Slide(
+                    id=slide_id,
                     document_id=doc.id,
                     slide_number=s["slide_number"],
                     slide_type=slide_type,
@@ -460,10 +550,8 @@ class IngestionPipeline:
                     metadata_json=s["metadata_json"],
                     layout_json=layout_json,
                 )
-                db.add(slide_obj)
                 slide_models.append(slide_obj)
 
-            db.flush()  # Assign slide IDs
             _kinds: Dict[str, int] = {}
             for _t in deck_types:
                 _kinds[_t] = _kinds.get(_t, 0) + 1
@@ -471,19 +559,12 @@ class IngestionPipeline:
             progress.event(INGESTION_STATUS_REGISTRY[document_id],
                            f"Sorted slides: {_kinds.get('QUESTION', 0)} question, {_kinds.get('ANSWER', 0)} answer, "
                            f"{_other} other (titles, rounds, scoreboards: not sent to the AI)")
-            doc.slide_count = len(slide_models)
 
             INGESTION_STATUS_REGISTRY[document_id].update({
                 "progress_percentage": 45,
                 "slides_processed": len(slide_models),
                 "current_step": "3. Detecting questions and quiz patterns"
             })
-
-            # Map slide objects back to classified slides with IDs, then CLOSE phase A:
-            # slides are durable and no transaction stays open into the slow AI stages below.
-            for i, s_model in enumerate(slide_models):
-                classified_slides[i]["id"] = s_model.id
-            db.commit()
             t0 = _stage_log(document_id, "A:parse+slides", t0)
 
             # Step 3, 4, 5: Question Extraction & Classification
@@ -531,8 +612,7 @@ class IngestionPipeline:
             deck_year = deck_row.deck_year or doc.year
             doc_title = doc.title
 
-            from backend.app.services.ingestion.deck_gate import run_shadow_gate
-            run_shadow_gate(
+            held_deck = run_deck_gate(
                 db,
                 doc=doc,
                 slides=classified_slides,
@@ -542,6 +622,13 @@ class IngestionPipeline:
                 source_path=doc.storage_path,
                 source_sha256=doc.file_sha256,
             )
+            if held_deck is not None:
+                _finalize_held_document(held_deck, len(slide_models), "Deck gate")
+                return
+
+            # Deck passed the gate (or is in shadow mode): persist slides now before AI stages.
+            db.add_all(slide_models)
+            doc.slide_count = len(slide_models)
 
             # CLOSE phase A/B DB work: the vision + embedding stages below touch no DB, so no
             # transaction is held while they run (minutes). This is the fix for the recurring

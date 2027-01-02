@@ -23,7 +23,7 @@ from backend.app.services.ingestion.deck_check import DECK_REASON
 
 logger = logging.getLogger(__name__)
 
-GATE_VERSION = "shadow-v1"
+GATE_VERSION = "gate-v1"
 
 NEAR_ZERO_YIELD_MAX_QUESTIONS = 2
 NEAR_ZERO_YIELD_MIN_SLIDES = 12
@@ -34,6 +34,7 @@ YIELD_GAP_HIGH_RATIO = 1.5
 # Priority order when multiple rules trigger on the same deck.
 RULE_PRIORITY = (
     "SECRET_IN_DECK",
+    "ZERO_QUESTIONS",
     "NEAR_ZERO_YIELD",
     "BULK_FAULT",
     "YIELD_GAP",
@@ -56,6 +57,10 @@ _CRED_LABEL_RE = re.compile(
 )
 _CREDENTIALS_HEADER_RE = re.compile(r"\bcredentials?\s*[:=\-]", re.IGNORECASE)
 _LOGIN_WORD_RE = re.compile(r"\b(?:login|sign[\s\-]*in)\b", re.IGNORECASE)
+
+
+class DeckGateError(RuntimeError):
+    """Hold mode could not check the deck or save its hold, so the deck must not be ingested."""
 
 
 @dataclass(frozen=True)
@@ -83,7 +88,9 @@ def _slide_text_blob(slide: Dict[str, Any]) -> str:
 
 
 def slide_has_secret(slide: Dict[str, Any]) -> bool:
-    """Return True if raw text on a single slide looks like embedded login credentials."""
+    """Return True if raw text on a single slide looks like embedded login credentials, or did before redaction."""
+    if slide.get("credentials_redacted"):
+        return True
     blob = _slide_text_blob(slide)
     if not blob:
         return False
@@ -94,6 +101,38 @@ def slide_has_secret(slide: Dict[str, Any]) -> bool:
     if _CREDENTIALS_HEADER_RE.search(blob) and _LOGIN_WORD_RE.search(blob):
         return True
     return False
+
+
+def redact_secret_slides(slides: Sequence[Dict[str, Any]], known: Sequence[Any] = ()) -> List[int]:
+    """Blank every slide that carries login credentials, in place, and return their numbers.
+
+    Runs in every gate mode, before anything is stored, logged or sent to an AI model: whether a deck is blocked must
+    not decide whether its passwords are kept. The whole slide goes (text, notes, shapes, pictures), because a
+    credential can sit in any of them. `known` adds slides found by the pre-parser. The flag left on the slide keeps
+    SECRET_IN_DECK firing afterwards.
+    """
+    flagged = {str(n) for n in known}
+    numbers: List[int] = []
+    for idx, slide in enumerate(slides):
+        number = slide.get("slide_number") if slide.get("slide_number") is not None else idx + 1
+        if str(number) not in flagged and not slide_has_secret(slide):
+            continue
+        for key, value in list(slide.items()):
+            if key in ("slide_number", "hidden", "metadata_json"):
+                continue
+            if isinstance(value, bool):
+                slide[key] = False
+            elif isinstance(value, str):
+                slide[key] = ""
+            elif isinstance(value, (list, tuple)):
+                slide[key] = []
+            elif isinstance(value, dict):
+                slide[key] = {}
+        slide["title"] = f"Slide {number}"
+        slide["credentials_redacted"] = True
+        slide["metadata_json"] = {**(slide.get("metadata_json") or {}), "image_count": 0, "credentials_redacted": True}
+        numbers.append(number)
+    return numbers
 
 
 def evaluate_deck_gate(
@@ -133,7 +172,12 @@ def evaluate_deck_gate(
             f"Credential pattern detected on slide(s): {', '.join(secret_slides[:10])}"
         )
 
-    if extracted_count <= NEAR_ZERO_YIELD_MAX_QUESTIONS and slide_count >= NEAR_ZERO_YIELD_MIN_SLIDES:
+    if extracted_count == 0 and slide_count >= 1:
+        if slide_count >= NEAR_ZERO_YIELD_MIN_SLIDES:
+            by_code["NEAR_ZERO_YIELD"] = f"0 questions extracted from {slide_count} slides"
+        else:
+            by_code["ZERO_QUESTIONS"] = f"0 questions extracted from {slide_count} slides"
+    elif extracted_count <= NEAR_ZERO_YIELD_MAX_QUESTIONS and slide_count >= NEAR_ZERO_YIELD_MIN_SLIDES:
         q_word = "question" if extracted_count == 1 else "questions"
         by_code["NEAR_ZERO_YIELD"] = (
             f"{extracted_count} {q_word} extracted from {slide_count} slides"
@@ -147,6 +191,10 @@ def evaluate_deck_gate(
             f"unpaired_markers={len(deck_check.get('answer_slides_without_question') or [])}, "
             f"held={deck_check.get('held', 0)})"
         )
+    elif extracted_count and not any((q.get("answer") or "").strip() for q in extracted_questions):
+        # deck_check needs two questions before it judges a whole deck; a deck whose only question has no answer
+        # has nothing usable in it either.
+        by_code["BULK_FAULT"] = f"None of the {extracted_count} extracted question(s) has an answer"
 
     yield_ratio: Optional[float] = (extracted_count / q_slides) if q_slides > 0 else None
     if q_slides >= YIELD_GAP_MIN_Q_SLIDES and yield_ratio is not None:
@@ -248,21 +296,27 @@ def _resolve_sha256(doc: Any, source_path: Optional[str], explicit_sha: Optional
     return hashlib.sha256(doc_id.encode("utf-8")).hexdigest()[:64]
 
 
-def record_shadow_hold(
+def record_held_deck(
     db: Session,
     *,
     doc: Any,
     slides: Sequence[Dict[str, Any]],
     extracted_questions: Sequence[Dict[str, Any]],
     evaluation: GateEvaluation,
+    status: str = "held",
     source_path: Optional[str] = None,
     source_sha256: Optional[str] = None,
     r2: Any = None,
 ) -> Optional[HeldDeck]:
-    """Persist a `status='shadow'` row in `held_decks` + `held_deck_candidates`."""
+    """Persist a `held_decks` + `held_deck_candidates` record with `status` (`'held'` or `'shadow'`)."""
     if not evaluation.triggered or not evaluation.reason_code:
         return None
 
+    clean_status = "shadow" if status == "shadow" else "held"
+    if any(code == "SECRET_IN_DECK" for code, _ in evaluation.reasons) or evaluation.reason_code == "SECRET_IN_DECK":
+        # A candidate can carry the credential in any text field, so a deck with a secret stores none of them
+        # (the pre-parser path has none either). The pinned source deck stays available for review.
+        extracted_questions = []
     filename = str(getattr(doc, "filename", None) or "deck.pptx")[:255]
     sha = _resolve_sha256(doc, source_path, source_sha256)
 
@@ -294,9 +348,25 @@ def record_shadow_hold(
                             r2=svc,
                         )
         except Exception as pin_err:
-            logger.warning("shadow gate could not pin quarantine source for doc=%s: %s", doc_id, type(pin_err).__name__)
+            logger.warning("deck gate could not pin quarantine source for doc=%s: %s", doc_id, type(pin_err).__name__)
 
     now = datetime.now(timezone.utc)
+    if clean_status == "held":
+        prior_holds = (
+            db.query(HeldDeck)
+            .filter(HeldDeck.source_sha256 == sha, HeldDeck.status == "held")
+            .all()
+        )
+        for prior in prior_holds:
+            prior.status = "resolved_deleted"
+            prior.resolved_at = now
+            prior.resolution = "Superseded by newer upload of same file"
+
+    elif doc_id:
+        # Shadow mode carries on after the pre-parser, so the deck gate can record the same deck again: keep the latest.
+        for earlier in db.query(HeldDeck).filter(HeldDeck.document_id == doc_id, HeldDeck.status == "shadow").all():
+            db.delete(earlier)
+
     held_deck = HeldDeck(
         filename=filename,
         source_sha256=sha,
@@ -307,7 +377,7 @@ def record_shadow_hold(
         reason_text=evaluation.reason_text,
         slide_count=len(slides),
         candidate_count=len(extracted_questions),
-        status="shadow",
+        status=clean_status,
         document_id=getattr(doc, "id", None),
         held_at=now,
     )
@@ -334,6 +404,98 @@ def record_shadow_hold(
     return held_deck
 
 
+def record_shadow_hold(
+    db: Session,
+    *,
+    doc: Any,
+    slides: Sequence[Dict[str, Any]],
+    extracted_questions: Sequence[Dict[str, Any]],
+    evaluation: GateEvaluation,
+    source_path: Optional[str] = None,
+    source_sha256: Optional[str] = None,
+    r2: Any = None,
+) -> Optional[HeldDeck]:
+    """Backwards-compatible wrapper that records a `status='shadow'` held deck row."""
+    return record_held_deck(
+        db,
+        doc=doc,
+        slides=slides,
+        extracted_questions=extracted_questions,
+        evaluation=evaluation,
+        status="shadow",
+        source_path=source_path,
+        source_sha256=source_sha256,
+        r2=r2,
+    )
+
+
+def run_deck_gate(
+    db: Session,
+    *,
+    doc: Any,
+    slides: Sequence[Dict[str, Any]],
+    extracted_questions: Sequence[Dict[str, Any]],
+    deck_check: Optional[Dict[str, Any]] = None,
+    analysis: Any = None,
+    evaluation: Optional[GateEvaluation] = None,
+    source_path: Optional[str] = None,
+    source_sha256: Optional[str] = None,
+    r2: Any = None,
+    mode: Optional[str] = None,
+) -> Optional[HeldDeck]:
+    """Evaluate and apply the deck gate (`hold` | `shadow` | `off`).
+
+    Returns the persisted `HeldDeck` when `mode == 'hold'` and triggered; returns `None` when
+    clean, in `'shadow'` mode (recorded in a savepoint), or when `'off'`.
+
+    Raises `DeckGateError` in hold mode when the check or the save fails: ingesting a deck that should have been
+    held (possibly with credentials in it) is worse than a failed upload, which can be retried.
+    """
+    from backend.app.config import settings
+
+    effective_mode = (mode or getattr(settings, "DECK_GATE_MODE", "hold") or "hold").strip().lower()
+    if effective_mode == "off":
+        return None
+    if effective_mode not in ("hold", "shadow"):
+        effective_mode = "hold"
+
+    try:
+        ev = evaluation or evaluate_deck_gate(
+            filename=str(getattr(doc, "filename", None) or ""),
+            slides=slides,
+            extracted_questions=extracted_questions,
+            deck_check=deck_check,
+            analysis=analysis,
+        )
+        if not ev.triggered:
+            return None
+        with db.begin_nested():
+            held = record_held_deck(
+                db,
+                doc=doc,
+                slides=slides,
+                extracted_questions=extracted_questions,
+                evaluation=ev,
+                status=effective_mode,
+                source_path=source_path,
+                source_sha256=source_sha256,
+                r2=r2,
+            )
+        return held if effective_mode == "hold" else None
+    except Exception as exc:
+        if effective_mode == "hold":
+            logger.error("deck gate failed for doc=%s, deck not ingested: %s", getattr(doc, "id", None), type(exc).__name__)
+            # `from None`: a database error quotes its parameters, which can hold slide text.
+            raise DeckGateError("The deck safety check could not be completed, so nothing was imported. Please retry.") from None
+        logger.warning(
+            "deck gate skipped safely for doc=%s mode=%s: %s",
+            getattr(doc, "id", None),
+            effective_mode,
+            type(exc).__name__,
+        )
+        return None
+
+
 def run_shadow_gate(
     db: Session,
     *,
@@ -346,36 +508,17 @@ def run_shadow_gate(
     source_sha256: Optional[str] = None,
     r2: Any = None,
 ) -> None:
-    """Evaluate and record a shadow hold without affecting or returning to the caller.
-
-    Runs inside a nested savepoint so any storage or schema issue rolls back only
-    the shadow write and never interferes with normal deck ingestion.
-    """
-    try:
-        evaluation = evaluate_deck_gate(
-            filename=str(getattr(doc, "filename", None) or ""),
-            slides=slides,
-            extracted_questions=extracted_questions,
-            deck_check=deck_check,
-            analysis=analysis,
-        )
-        if not evaluation.triggered:
-            return None
-        with db.begin_nested():
-            record_shadow_hold(
-                db,
-                doc=doc,
-                slides=slides,
-                extracted_questions=extracted_questions,
-                evaluation=evaluation,
-                source_path=source_path,
-                source_sha256=source_sha256,
-                r2=r2,
-            )
-    except Exception as exc:
-        logger.warning(
-            "shadow deck gate skipped safely for doc=%s: %s",
-            getattr(doc, "id", None),
-            type(exc).__name__,
-        )
+    """Explicit shadow-mode entry point (records `status='shadow'`, always returns None)."""
+    run_deck_gate(
+        db,
+        doc=doc,
+        slides=slides,
+        extracted_questions=extracted_questions,
+        deck_check=deck_check,
+        analysis=analysis,
+        source_path=source_path,
+        source_sha256=source_sha256,
+        r2=r2,
+        mode="shadow",
+    )
     return None

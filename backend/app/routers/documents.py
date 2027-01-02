@@ -963,6 +963,8 @@ def cancel_ingestion(document_id: str, db: Session = Depends(get_db)):
         return {"status": "CANCELLED", "detail": "Document already removed."}
     if doc.processing_status == "COMPLETED":
         raise HTTPException(status_code=409, detail="Ingestion already completed; delete the document instead.")
+    if doc.processing_status == "HELD":
+        raise HTTPException(status_code=409, detail="This deck is held for review; discard it in Needs Review instead.")
 
     request_doc_cancel(document_id)
     # Also set the DB flag: if ingestion is running in a separate worker process (Cloud Run Job
@@ -1059,6 +1061,7 @@ def list_document_sources(db: Session = Depends(get_db)):
             Document.processing_status,
             Document.created_at,
         )
+        .filter(Document.processing_status != "HELD")
         .order_by(Document.created_at.desc())
         .all()
     )
@@ -1117,10 +1120,14 @@ def get_ingestion_status(document_id: str, db: Session = Depends(get_db)):
         "document_id": doc.id,
         "status": doc.processing_status,
         "progress_percentage": pd.get(
-            "progress_percentage", 100 if doc.processing_status == "COMPLETED" else 0
+            "progress_percentage", 100 if doc.processing_status in ("COMPLETED", "HELD") else 0
         ),
         "current_step": pd.get("current_step") or (
-            "Completed" if doc.processing_status == "COMPLETED" else doc.processing_status
+            "Completed"
+            if doc.processing_status == "COMPLETED"
+            else "Held for review"
+            if doc.processing_status == "HELD"
+            else doc.processing_status
         ),
         "slides_processed": doc.slide_count,
         "questions_extracted": doc.question_count,

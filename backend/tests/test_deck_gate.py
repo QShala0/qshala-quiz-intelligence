@@ -328,9 +328,12 @@ def test_no_answer_layer_overlaps_pr114_so_pr114_wins():
 # ------------------------------------------------------------------ Shadow persistence + non-interference
 
 def test_shadow_gate_writes_shadow_row_without_modifying_pipeline(monkeypatch):
-    """Run IngestionPipeline on a deck that triggers NEAR_ZERO_YIELD shadow hold and verify
-    Questions ingest normally while HeldDeck is recorded cleanly as status='shadow'."""
+    """Run IngestionPipeline in explicit shadow mode on a NEAR_ZERO_YIELD deck and verify
+    Document completes normally while HeldDeck is recorded cleanly as status='shadow'."""
+    from backend.app.config import settings
     from backend.app.services.ingestion.pipeline import IngestionPipeline
+
+    monkeypatch.setattr(settings, "DECK_GATE_MODE", "shadow")
 
     prs = Presentation()
     blank = prs.slide_layouts[1]
@@ -483,3 +486,122 @@ def test_shadow_gate_falls_back_to_raw_uploads_r2_when_storage_path_deleted():
         assert fake_r2.objects[expected_key] == payload
     finally:
         verify.close()
+
+
+def test_zero_questions_and_small_bulk_fault_edge_cases():
+    # Short 5-slide 0-question deck must trigger ZERO_QUESTIONS (previously escaped >=12 floor)
+    slides_5 = _make_slides(other=5)
+    ev_5 = evaluate_deck_gate(filename="short_empty.pptx", slides=slides_5, extracted_questions=[])
+    assert ev_5.triggered is True
+    assert ev_5.reason_code == "ZERO_QUESTIONS"
+    assert ev_5.reason_text == "0 questions extracted from 5 slides"
+
+    # Small 2-question deck with 100% unanswered must trigger whole_deck_held -> BULK_FAULT
+    from backend.app.services.ingestion.deck_check import check_deck
+    unanswered_2 = [
+        {"question_text": "Synthetic question A?", "answer": "", "source_slide_range": "1-2"},
+        {"question_text": "Synthetic question B?", "answer": "", "source_slide_range": "3-4"},
+    ]
+    fake_analysis = type("A", (), {"roles": {}, "units": []})()
+    dc2 = check_deck(fake_analysis, unanswered_2, [])
+    assert dc2 is not None and dc2["whole_deck_held"] is True
+    ev_small_bulk = evaluate_deck_gate(
+        filename="two_unanswered.pptx",
+        slides=_make_slides(question=2),
+        extracted_questions=unanswered_2,
+        deck_check=dc2,
+    )
+    assert ev_small_bulk.triggered is True
+    assert ev_small_bulk.reason_code == "BULK_FAULT"
+
+
+def test_blocking_hold_mode_stops_deck_before_questions_and_allows_reupload(monkeypatch):
+    """When DECK_GATE_MODE='hold', a failing deck is held before creating Question/Slide rows,
+    sets Document/IngestionJob status to HELD, and can be re-uploaded under the same filename."""
+    from backend.app.config import settings
+    from backend.app.models.document import Slide
+    from backend.app.models.job import IngestionJob
+    from backend.app.services.deck_names import existing_deck_names, find_deck_in_index
+    from backend.app.services.ingestion.pipeline import INGESTION_STATUS_REGISTRY, IngestionPipeline
+    from backend.worker import _write_terminal_job_status
+
+    monkeypatch.setattr(settings, "DECK_GATE_MODE", "hold")
+    monkeypatch.setattr("backend.app.services.ingestion.pipeline.USE_QSHALA_TAGGER", False)
+
+    prs = Presentation()
+    blank = prs.slide_layouts[1]
+    for i in range(14):
+        s = prs.slides.add_slide(blank)
+        s.shapes.title.text = f"Briefing Topic {i + 1}"
+        s.placeholders[1].text = f"Overview agenda item {i + 1} without questions."
+
+    with tempfile.TemporaryDirectory(prefix="qshala_hold_mode_") as tmpdir:
+        deck_path = Path(tmpdir) / "briefing_hold_mode.pptx"
+        prs.save(str(deck_path))
+        sha = hashlib.sha256(deck_path.read_bytes()).hexdigest()
+
+        def _upload_and_run():
+            doc_id = generate_uuid()
+            job_id = generate_uuid()
+            db = SessionLocal()
+            try:
+                db.add(
+                    Document(
+                        id=doc_id,
+                        filename="briefing_hold_mode.pptx",
+                        title="Briefing Hold Mode",
+                        file_type="pptx",
+                        storage_path=str(deck_path),
+                        file_sha256=sha,
+                    )
+                )
+                db.add(
+                    IngestionJob(
+                        id=job_id,
+                        source_type="MANUAL_UPLOAD",
+                        filename="briefing_hold_mode.pptx",
+                        status="PROCESSING",
+                        document_id=doc_id,
+                    )
+                )
+                db.commit()
+            finally:
+                db.close()
+
+            asyncio.run(IngestionPipeline().run(doc_id))
+            _write_terminal_job_status(doc_id, job_id=job_id)
+            return doc_id, job_id
+
+        doc_id_1, job_id_1 = _upload_and_run()
+        reg1 = INGESTION_STATUS_REGISTRY.get(doc_id_1) or {}
+        assert reg1.get("status") == "HELD"
+        assert any("Pre-parser" in e.get("msg", "") for e in reg1.get("events") or [])
+
+        verify = SessionLocal()
+        try:
+            doc1 = verify.get(Document, doc_id_1)
+            job1 = verify.get(IngestionJob, job_id_1)
+            assert doc1 is not None and doc1.processing_status == "HELD"
+            assert doc1.question_count == 0
+            assert job1 is not None and job1.status == "HELD"
+            assert verify.query(Slide).filter(Slide.document_id == doc_id_1).count() == 0
+            assert verify.query(Question).filter(Question.document_id == doc_id_1).count() == 0
+            held_rows = verify.query(HeldDeck).filter(HeldDeck.source_sha256 == sha, HeldDeck.status == "held").all()
+            assert len(held_rows) == 1
+            assert held_rows[0].reason_code == "NEAR_ZERO_YIELD"
+            # Held document must NOT block re-uploading a file with the same filename
+            assert find_deck_in_index(existing_deck_names(verify), "briefing_hold_mode.pptx") is None
+        finally:
+            verify.close()
+
+        # Re-uploading same SHA must supersede the first open hold instead of duplicating it
+        doc_id_2, _ = _upload_and_run()
+        verify2 = SessionLocal()
+        try:
+            active_holds = verify2.query(HeldDeck).filter(HeldDeck.source_sha256 == sha, HeldDeck.status == "held").all()
+            superseded = verify2.query(HeldDeck).filter(HeldDeck.document_id == doc_id_1).one()
+            assert len(active_holds) == 1
+            assert active_holds[0].document_id == doc_id_2
+            assert superseded.status == "resolved_deleted"
+        finally:
+            verify2.close()

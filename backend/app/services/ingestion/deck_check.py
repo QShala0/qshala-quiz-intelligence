@@ -111,7 +111,13 @@ def check_deck(analysis: Any, questions: List[Dict[str, Any]], unused_slides: Li
     no_answer = sum(1 for q in questions if not _norm(q.get("answer")))
     left_out = sum(1 for u in unused_slides if u.get("looks_like_question"))
     total = len(questions) + len(unpaired) + left_out
-    whole = len(questions) >= DECK_MIN_QUESTIONS and (len(unpaired) + no_answer + left_out) / total > DECK_BAD_SHARE
+    all_held = len(questions) >= 2 and all(is_held(q) for q in questions)
+    all_unanswered = len(questions) >= 2 and no_answer == len(questions)
+    whole = (
+        all_unanswered
+        or all_held
+        or (len(questions) >= DECK_MIN_QUESTIONS and (len(unpaired) + no_answer + left_out) / total > DECK_BAD_SHARE)
+    )
     if whole:
         for q in questions:
             if not is_held(q):

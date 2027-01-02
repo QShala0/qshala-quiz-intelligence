@@ -39,6 +39,9 @@ import {
   NeedsReviewCounts,
   HeldDeckItem,
   HeldDeckDetail,
+  HeldDeckRerunResponse,
+  HeldDeckSalvageResponse,
+  HeldDeckDeleteResponse,
   CostsSimpleResponse,
   CostsSummaryResponse,
   DocumentsCostResponse,
@@ -1036,6 +1039,40 @@ export const api = {
       signal,
     });
     return handleResponse<HeldDeckDetail>(res);
+  },
+
+  getHeldDeckSourceUrl: (id: string): string =>
+    `${getApiBase()}/held-decks/${encodeURIComponent(id)}/source`,
+
+  rerunHeldDeck: async (id: string): Promise<HeldDeckRerunResponse> => {
+    const res = await fetch(`${getApiBase()}/held-decks/${encodeURIComponent(id)}/rerun`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    return handleResponse<HeldDeckRerunResponse>(res);
+  },
+
+  salvageHeldDeck: async (
+    id: string,
+    candidateIds: string[],
+    reason: string
+  ): Promise<HeldDeckSalvageResponse> => {
+    const res = await fetch(`${getApiBase()}/held-decks/${encodeURIComponent(id)}/salvage`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ candidate_ids: candidateIds, reason }),
+    });
+    return handleResponse<HeldDeckSalvageResponse>(res);
+  },
+
+  deleteHeldDeck: async (id: string, reason?: string): Promise<HeldDeckDeleteResponse> => {
+    const qs = reason ? `?reason=${encodeURIComponent(reason)}` : '';
+    const res = await fetch(`${getApiBase()}/held-decks/${encodeURIComponent(id)}${qs}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    return handleResponse<HeldDeckDeleteResponse>(res);
   },
 
   // Arrange the Order: enter (or, with [], clear) the correct order—and optionally items/prompt/direction.

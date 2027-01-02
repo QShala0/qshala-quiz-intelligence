@@ -247,6 +247,11 @@ def _write_terminal_job_status(document_id: str, error: "str | None" = None, job
                 job.status = "COMPLETED"
                 job.current_step = "DONE"
                 job.completed_at = now
+            elif doc_status == "HELD":
+                job.status = "HELD"
+                job.current_step = "HELD"
+                job.completed_at = now
+                job.error_message = doc.processing_error
             elif doc_status == "CANCELLED" or (doc and doc.cancel_requested):
                 job.status = "CANCELLED"
                 job.current_step = "CANCELLED"

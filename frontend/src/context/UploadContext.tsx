@@ -185,6 +185,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     const total = items.length;
     if (total === 0) return 'No active batch';
     const completed = items.filter((it) => it.phase === 'COMPLETED').length;
+    const held = items.filter((it) => it.phase === 'HELD').length;
     const processing = items.filter((it) => it.phase === 'PROCESSING').length;
     const queued = items.filter((it) => it.phase === 'QUEUED').length;
     const uploadingCount = items.filter((it) => it.phase === 'UPLOADING').length;
@@ -193,6 +194,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     const cancelled = items.filter((it) => it.phase === 'CANCELLED').length;
 
     const parts = [`${completed} of ${total} done`];
+    if (held > 0) parts.push(`${held} held`);
     if (processing > 0) parts.push(`${processing} processing`);
     if (queued > 0) parts.push(`${queued} queued`);
     if (uploadingCount > 0) parts.push(`${uploadingCount} uploading bytes`);
@@ -342,7 +344,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               percentage:
                 server.status === 'PROCESSING'
                   ? Math.max(local.percentage, server.percentage || 0)
-                  : server.status === 'COMPLETED'
+                  : server.status === 'COMPLETED' || server.status === 'HELD'
                   ? 100
                   : server.percentage || 0,
               error: server.error || local.error,
@@ -350,8 +352,17 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           });
         });
 
+        const hasHeldItem = batchStatus.items.some((it) => it.status === 'HELD');
+        if (hasHeldItem && typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('qshala:review-counts-changed'));
+        }
+
         const allDone = batchStatus.items.every(
-          (it) => it.status === 'COMPLETED' || it.status === 'FAILED' || it.status === 'CANCELLED'
+          (it) =>
+            it.status === 'COMPLETED' ||
+            it.status === 'HELD' ||
+            it.status === 'FAILED' ||
+            it.status === 'CANCELLED'
         );
 
         const proc = batchStatus.items.find((it) => it.status === 'PROCESSING');
@@ -428,6 +439,8 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                   phase:
                     status.status === 'COMPLETED'
                       ? ('COMPLETED' as BatchItemPhase)
+                      : status.status === 'HELD'
+                      ? ('HELD' as BatchItemPhase)
                       : status.status === 'FAILED'
                       ? ('FAILED' as BatchItemPhase)
                       : status.status === 'CANCELLED'
@@ -456,7 +469,15 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           }));
         }
 
-        if (status.status === 'COMPLETED' || status.status === 'FAILED' || status.status === 'CANCELLED') {
+        if (
+          status.status === 'COMPLETED' ||
+          status.status === 'HELD' ||
+          status.status === 'FAILED' ||
+          status.status === 'CANCELLED'
+        ) {
+          if (status.status === 'HELD' && typeof window !== 'undefined') {
+            window.dispatchEvent(new Event('qshala:review-counts-changed'));
+          }
           clearVaultCache();   // the question bank must not show a remembered list from before this deck
           setActiveDocId(null);
           setVersion((v) => v + 1);

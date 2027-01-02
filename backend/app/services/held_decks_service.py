@@ -82,6 +82,9 @@ def _extract_candidates_from_file(file_path: Path, deck_id: str, filename: str) 
     else:
         raise HTTPException(status_code=422, detail=f"Unsupported quarantined deck extension: {ext or '(none)'}")
 
+    from backend.app.services.ingestion.deck_gate import redact_secret_slides
+    redact_secret_slides(raw_slides)      # a re-run sends its rows to the browser
+
     deck_types = SlideClassifier().classify_deck(raw_slides)
     for slide, stype in zip(raw_slides, deck_types):
         slide["slide_type"] = stype
@@ -239,10 +242,16 @@ def _resolve_or_create_salvage_document(
     held_deck: HeldDeck,
     actor_user: Any,
 ) -> Document:
-    """Reuse an existing Document only on a non-null `file_sha256` match; otherwise create one at salvage time."""
+    """Use the held upload's own Document, else a non-null `file_sha256` match, else create one at salvage time."""
     sha = (held_deck.source_sha256 or "").strip()
     doc: Optional[Document] = None
-    if sha:
+    if held_deck.document_id:
+        doc = (
+            db.query(Document)
+            .filter(Document.id == held_deck.document_id, Document.processing_status == "HELD")
+            .first()
+        )
+    if doc is None and sha:
         doc = (
             db.query(Document)
             .filter(Document.file_sha256.isnot(None), Document.file_sha256 == sha)
@@ -268,6 +277,11 @@ def _resolve_or_create_salvage_document(
         )
         db.add(doc)
         db.flush()
+
+    if doc.processing_status == "HELD":
+        # Its questions are in the bank from now on. Left as HELD, search, the quiz builder and the deck list skip them.
+        doc.processing_status = "COMPLETED"
+        doc.processing_error = None
 
     held_deck.document_id = doc.id
     return doc
@@ -441,6 +455,15 @@ def soft_delete_held_deck(
     held_deck.resolved_at = _utcnow()
     held_deck.resolved_by = _actor_name(actor_user)
     held_deck.resolution = (reason or "").strip() or "Deleted from held decks queue"
+
+    # Remove the un-ingested HELD upload stub if zero questions belong to it so Recent Uploads stays tidy.
+    if held_deck.document_id:
+        stub_doc = db.query(Document).filter(Document.id == held_deck.document_id).first()
+        if stub_doc and stub_doc.processing_status == "HELD":
+            has_q = db.query(Question.id).filter(Question.document_id == stub_doc.id).first()
+            if has_q is None:
+                db.delete(stub_doc)
+
     db.commit()
     db.refresh(held_deck)
     return held_deck
