@@ -50,6 +50,8 @@ def _format_rule_line(code: str, m: Dict[str, object], deck_check: dict | None) 
     if code == "NEAR_ZERO_YIELD":
         q_word = "question" if extracted == 1 else "questions"
         return f"NEAR_ZERO_YIELD: {extracted} {q_word} extracted from {total} slides"
+    if code == "ZERO_QUESTIONS":
+        return f"ZERO_QUESTIONS: 0 questions extracted from {total} slides"
     if code == "SECRET_IN_DECK":
         return "SECRET_IN_DECK: credential pattern detected (slide text redacted)"
     if code == "BULK_FAULT":

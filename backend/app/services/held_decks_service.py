@@ -441,6 +441,15 @@ def soft_delete_held_deck(
     held_deck.resolved_at = _utcnow()
     held_deck.resolved_by = _actor_name(actor_user)
     held_deck.resolution = (reason or "").strip() or "Deleted from held decks queue"
+
+    # Remove the un-ingested HELD upload stub if zero questions belong to it so Recent Uploads stays tidy.
+    if held_deck.document_id:
+        stub_doc = db.query(Document).filter(Document.id == held_deck.document_id).first()
+        if stub_doc and stub_doc.processing_status == "HELD":
+            has_q = db.query(Question.id).filter(Question.document_id == stub_doc.id).first()
+            if has_q is None:
+                db.delete(stub_doc)
+
     db.commit()
     db.refresh(held_deck)
     return held_deck

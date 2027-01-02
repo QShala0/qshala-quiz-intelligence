@@ -22,7 +22,7 @@ export interface DocumentItem {
   slide_count: number;
   question_count: number;
   held_candidate_count?: number | null;
-  processing_status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
+  processing_status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'HELD' | 'FAILED' | 'CANCELLED';
   processing_error?: string | null;
   uploaded_by_user_id?: string | null;
   uploaded_by_name?: string | null;
@@ -690,6 +690,7 @@ export interface ActiveBatchResponse {
 export interface BatchTotals {
   total: number;
   completed: number;
+  held?: number;
   processing: number;
   queued: number;
   waiting: number;
@@ -703,13 +704,14 @@ export type BatchItemPhase =
   | 'QUEUED'
   | 'PROCESSING'
   | 'COMPLETED'
+  | 'HELD'
   | 'FAILED'
   | 'CANCELLED';
 
 export interface BatchItemStatus {
   client_item_id: string;
   filename: string;
-  status: 'WAITING' | 'QUEUED' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'CANCELLING';
+  status: 'WAITING' | 'QUEUED' | 'PROCESSING' | 'COMPLETED' | 'HELD' | 'FAILED' | 'CANCELLED' | 'CANCELLING';
   document_id: string | null;
   job_id: string | null;
   queue_position: number | null;
@@ -957,6 +959,7 @@ export interface CustomPptTemplate {
 
 export const cleanSteps = [
   'Uploading',
+  'Pre-parser',
   'Extracting slides',
   'Identifying questions',
   'Indexing knowledge',
@@ -964,7 +967,7 @@ export const cleanSteps = [
 ] as const;
 
 export function getActiveStageIndex(percentage: number, stepText?: string): number {
-  if (percentage >= 100) return 4;
+  if (percentage >= 100) return 5;
   const s = (stepText || '').toLowerCase();
   if (
     s.includes('upload') ||
@@ -975,15 +978,17 @@ export function getActiveStageIndex(percentage: number, stepText?: string): numb
   ) {
     return 0;
   }
+  if (s.includes('pre-parser') || s.includes('preparser') || s.includes('1. pre-parser')) {
+    return 1;
+  }
   if (
     s.includes('extract') ||
     s.includes('slide') ||
     s.includes('visual asset') ||
     s.includes('ocr') ||
-    s.includes('1.') ||
     s.includes('2.')
   ) {
-    return 1;
+    return 2;
   }
   if (
     s.includes('detect') ||
@@ -993,7 +998,7 @@ export function getActiveStageIndex(percentage: number, stepText?: string): numb
     s.includes('3.') ||
     s.includes('4.')
   ) {
-    return 2;
+    return 3;
   }
   if (
     s.includes('tag') ||
@@ -1007,12 +1012,12 @@ export function getActiveStageIndex(percentage: number, stepText?: string): numb
     s.includes('7.') ||
     s.includes('8.')
   ) {
-    return 3;
-  }
-  if (s.includes('storing') || s.includes('ready') || s.includes('complet')) {
     return 4;
   }
-  return Math.min(4, Math.floor((Math.max(0, percentage) / 100) * 5));
+  if (s.includes('storing') || s.includes('ready') || s.includes('complet') || s.includes('held')) {
+    return 5;
+  }
+  return Math.min(5, Math.floor((Math.max(0, percentage) / 100) * 6));
 }
 
 // GET /questions/anomalies/summary (backend/app/services/ingestion/anomaly_scan.py)
@@ -1193,5 +1198,46 @@ export interface HeldDeckItem {
 
 export interface HeldDeckDetail extends HeldDeckItem {
   candidates: HeldDeckCandidate[];
+}
+
+export interface HeldDeckRerunDiffItem {
+  bucket: 'now_clean' | 'still_failing' | 'newly_held' | 'changed_unmatched';
+  candidate_id?: string | null;
+  slide_range?: string | null;
+  question_text: string;
+  answer_text: string;
+  old_fault_codes: string[];
+  new_fault_codes: string[];
+  salvageable: boolean;
+}
+
+export interface HeldDeckRerunResponse {
+  held_deck_id: string;
+  status: string;
+  parser_version: string;
+  now_clean: number;
+  still_failing: number;
+  newly_held: number;
+  changed_unmatched: number;
+  items: HeldDeckRerunDiffItem[];
+}
+
+export interface HeldDeckSalvageResponse {
+  held_deck_id: string;
+  document_id: string;
+  status: string;
+  salvaged_count: number;
+  question_ids: string[];
+  document_question_count: number;
+  held_candidate_count: number;
+}
+
+export interface HeldDeckDeleteResponse {
+  id: string;
+  status: string;
+  quarantine_r2_key?: string | null;
+  resolved_at?: string | null;
+  resolved_by?: string | null;
+  resolution?: string | null;
 }
 

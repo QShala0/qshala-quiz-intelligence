@@ -210,6 +210,7 @@ def get_upload_batch_status(batch_id: str, db: Session = Depends(get_db)):
     totals = {
         "total": len(registered_items),
         "completed": 0,
+        "held": 0,
         "processing": 0,
         "cancelling": 0,
         "queued": 0,
@@ -232,6 +233,8 @@ def get_upload_batch_status(batch_id: str, db: Session = Depends(get_db)):
                     st = "PROCESSING"
             elif job.status == "COMPLETED":
                 st = "COMPLETED"
+            elif job.status == "HELD":
+                st = "HELD"
             elif job.status == "CANCELLED":
                 st = "CANCELLED"
             else:
@@ -240,6 +243,8 @@ def get_upload_batch_status(batch_id: str, db: Session = Depends(get_db)):
             if doc:
                 if doc.processing_status == "CANCELLED":
                     st = "CANCELLED"
+                elif doc.processing_status == "HELD":
+                    st = "HELD"
                 elif doc.processing_status == "FAILED":
                     st = "FAILED"
 
@@ -257,8 +262,10 @@ def get_upload_batch_status(batch_id: str, db: Session = Depends(get_db)):
                         or doc.progress_detail.get("step")
                         or job.current_step
                     )
-            elif st == "COMPLETED":
+            elif st in ("COMPLETED", "HELD"):
                 pct = 100
+                if st == "HELD" and doc and doc.progress_detail:
+                    step_text = doc.progress_detail.get("current_step") or step_text
 
             err = job.error_message or (doc.processing_error if doc else None)
 

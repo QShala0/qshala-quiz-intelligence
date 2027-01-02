@@ -11,7 +11,7 @@ import {
   RotateCcw,
   Clock,
   X,
-  Cloud,
+  ShieldAlert,
 } from 'lucide-react';
 import Link from 'next/link';
 import { api } from '../../lib/api';
@@ -106,14 +106,17 @@ export default function UploadPage() {
   const [uploadSource, setUploadSource] = useState<'local' | 'sharepoint'>('sharepoint');
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('tab') === 'local' || window.location.hash === '#local') {
-        setUploadSource('local');
-      } else if (params.get('tab') === 'sharepoint' || window.location.hash === '#sharepoint') {
-        setUploadSource('sharepoint');
-      }
-    }
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const nextTab: 'local' | 'sharepoint' | null =
+      params.get('tab') === 'local' || window.location.hash === '#local'
+        ? 'local'
+        : params.get('tab') === 'sharepoint' || window.location.hash === '#sharepoint'
+        ? 'sharepoint'
+        : null;
+    if (!nextTab) return;
+    const id = window.requestAnimationFrame(() => setUploadSource(nextTab));
+    return () => window.cancelAnimationFrame(id);
   }, []);
 
   const {
@@ -152,9 +155,9 @@ export default function UploadPage() {
     activeStatusesRef.current = activeStatuses;
   }, [activeStatuses]);
 
-  // P1-2: Load documents on initial mount, and on version bump only when an upload newly completes
+  // Load documents on initial mount, and on version bump only when an upload newly finishes
   const prevItemsRef = useRef(items);
-  const isInitialMount = useRef(true);
+  const hasLoadedOnceRef = useRef(false);
 
   useEffect(() => {
     let ignore = false;
@@ -162,6 +165,7 @@ export default function UploadPage() {
       try {
         const data = await api.listDocuments();
         if (!ignore) {
+          hasLoadedOnceRef.current = true;
           setDocuments(data);
           setLoadError(null);
           const found = await findNewReports(data, new Set(items.map((i) => i.docId).filter(Boolean) as string[]));
@@ -175,17 +179,20 @@ export default function UploadPage() {
       }
     }
 
-    if (isInitialMount.current) {
-      isInitialMount.current = false;
+    if (!hasLoadedOnceRef.current) {
       loadDocs();
       return () => {
         ignore = true;
       };
     }
 
-    // Only refetch when an item in the upload queue newly transitions to 'COMPLETED'
+    // Only refetch when an item in the upload queue newly transitions to 'COMPLETED' or 'HELD'
     const hasNewlyCompleted = items.some(
-      (item) => item.phase === 'COMPLETED' && !prevItemsRef.current.some((p) => p.clientItemId === item.clientItemId && p.phase === 'COMPLETED')
+      (item) =>
+        (item.phase === 'COMPLETED' || item.phase === 'HELD') &&
+        !prevItemsRef.current.some(
+          (p) => p.clientItemId === item.clientItemId && (p.phase === 'COMPLETED' || p.phase === 'HELD')
+        )
     );
     prevItemsRef.current = items;
 
@@ -216,7 +223,9 @@ export default function UploadPage() {
       try {
         const docs = await api.listDocuments();
         if (stop) return;
+        hasLoadedOnceRef.current = true;
         setDocuments(docs);
+        setLoading(false);
         const active = docs.filter(isActive).slice(0, 10);
         const entries = await Promise.all(
           active.map(async (d) => {
@@ -439,7 +448,11 @@ export default function UploadPage() {
   const isAllBatchDone =
     items.length > 0 &&
     items.every(
-      (it) => it.phase === 'COMPLETED' || it.phase === 'FAILED' || it.phase === 'CANCELLED'
+      (it) =>
+        it.phase === 'COMPLETED' ||
+        it.phase === 'HELD' ||
+        it.phase === 'FAILED' ||
+        it.phase === 'CANCELLED'
     );
 
   if (IMPORTS_PAUSED) {
@@ -628,6 +641,7 @@ export default function UploadPage() {
           <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-100 bg-slate-50/50">
             {items.map((item, idx) => {
               const isItemCompleted = item.phase === 'COMPLETED';
+              const isItemHeld = item.phase === 'HELD';
               const isItemProcessing = item.phase === 'PROCESSING';
               const isItemUploading = item.phase === 'UPLOADING';
               const isItemQueued = item.phase === 'QUEUED';
@@ -645,6 +659,8 @@ export default function UploadPage() {
                     <div className="mt-0.5 shrink-0">
                       {isItemCompleted ? (
                         <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                      ) : isItemHeld ? (
+                        <ShieldAlert className="h-5 w-5 text-amber-600" />
                       ) : isItemFailed ? (
                         <AlertCircle className="h-5 w-5 text-rose-600" />
                       ) : isItemCancelled ? (
@@ -676,6 +692,8 @@ export default function UploadPage() {
                               ? 'bg-amber-50 text-amber-800 border border-amber-200'
                               : isItemCompleted
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : isItemHeld
+                              ? 'bg-amber-50 text-amber-900 border border-amber-300'
                               : isItemProcessing
                               ? 'bg-blue-50 text-blue-700 border border-blue-200 animate-pulse'
                               : isItemUploading
@@ -703,6 +721,8 @@ export default function UploadPage() {
                             ? 'Processing on server'
                             : isItemCompleted
                             ? 'Complete'
+                            : isItemHeld
+                            ? 'Held for Review'
                             : isItemFailed
                             ? 'Failed'
                             : isItemCancelled
@@ -717,6 +737,8 @@ export default function UploadPage() {
                           ? 'Already in QShala — duplicate deck skipped'
                           : isItemCompleted
                           ? `✓ Ingestion complete — ${item.slides || 0} slides processed · ${item.questions || 0} questions extracted & indexed`
+                          : isItemHeld
+                          ? item.error || item.step || 'Deck stopped before bank — review in Needs Review -> Decks'
                           : isItemFailed
                           ? `Error: ${item.error || 'Ingestion encountered an error'}`
                           : isItemProcessing
@@ -739,6 +761,15 @@ export default function UploadPage() {
                           ? 'Cancelled by user'
                           : `Waiting in browser queue — next to upload (${fmtMB(item.size)} MB)`}
                       </p>
+
+                      {isItemHeld && (
+                        <Link
+                          href="/review/decks"
+                          className="mt-1 inline-flex items-center gap-1 text-[12px] font-semibold text-amber-800 hover:text-amber-950 hover:underline"
+                        >
+                          Review in Needs Review → Decks →
+                        </Link>
+                      )}
 
                       {/* The questions are already stored while AI tagging runs: let the uploader open them now */}
                       {isItemProcessing && item.docId && (item.savedQuestions ?? 0) > 0 && (
@@ -909,12 +940,14 @@ export default function UploadPage() {
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
               <div
                 className={`h-full transition-all duration-300 ${
-                  effectiveProgress.status === 'COMPLETED' || effectiveProgress.percentage >= 100
+                  effectiveProgress.status === 'COMPLETED'
                     ? 'bg-emerald-600'
+                    : effectiveProgress.status === 'HELD' || effectiveProgress.status === 'CANCELLED'
+                    ? 'bg-amber-500'
                     : effectiveProgress.status === 'FAILED'
                     ? 'bg-rose-600'
-                    : effectiveProgress.status === 'CANCELLED'
-                    ? 'bg-amber-500'
+                    : effectiveProgress.percentage >= 100
+                    ? 'bg-emerald-600'
                     : 'bg-blue-600'
                 }`}
                 style={{ width: `${effectiveProgress.percentage}%` }}
@@ -1019,9 +1052,9 @@ export default function UploadPage() {
               </div>
             )}
 
-          {/* 5 Clean Steps for EVERY STAGE */}
+          {/* 6 Clean Steps including Pre-parser */}
           <div
-            className={`grid grid-cols-5 gap-2 pt-2 text-center text-xs ${
+            className={`grid grid-cols-6 gap-2 pt-2 text-center text-xs ${
               effectiveProgress.status === 'CANCELLED' ? 'hidden' : ''
             }`}
           >
@@ -1120,8 +1153,8 @@ export default function UploadPage() {
                               </span>
                             </div>
 
-                            {/* 5 Clean Steps Bar for every stage */}
-                            <div className="grid grid-cols-5 gap-1.5 pt-0.5">
+                            {/* 6 Clean Steps Bar including Pre-parser */}
+                            <div className="grid grid-cols-6 gap-1.5 pt-0.5">
                               {cleanSteps.map((stepName, sIdx) => {
                                 const pct = progressById[doc.id]?.pct ?? 0;
                                 const stText = progressById[doc.id]?.step ?? '';
@@ -1176,19 +1209,34 @@ export default function UploadPage() {
                         className={`h-2 w-2 rounded-full ${
                           doc.processing_status === 'COMPLETED'
                             ? 'bg-emerald-500'
+                            : doc.processing_status === 'HELD'
+                            ? 'bg-amber-500'
                             : doc.processing_status === 'FAILED'
                             ? 'bg-red-500'
                             : 'bg-blue-500 animate-pulse'
                         }`}
                       />
                       <span className="text-[12px] font-medium text-slate-600">
-                        {doc.processing_status === 'COMPLETED' ? 'Completed' : doc.processing_status}
+                        {doc.processing_status === 'COMPLETED'
+                          ? 'Completed'
+                          : doc.processing_status === 'HELD'
+                          ? 'Held'
+                          : doc.processing_status}
                       </span>
                     </div>
                   </td>
 
                   <td className="py-4 px-6 text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-3">
+                      {doc.processing_status === 'HELD' && (
+                        <Link
+                          href="/review/decks"
+                          className="text-[12px] font-semibold text-amber-800 hover:text-amber-950 hover:underline"
+                          title={doc.processing_error || 'Review held deck'}
+                        >
+                          Review in Decks →
+                        </Link>
+                      )}
                       {doc.processing_status === 'COMPLETED' && (
                         <button
                           onClick={() => handleViewUploadReport(doc)}

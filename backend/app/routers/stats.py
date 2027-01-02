@@ -38,7 +38,7 @@ def get_stats(db: Session = Depends(get_db)):
     # 1. Combined scalar counts (1 query)
     live_trusted = [trusted_question_clause(), or_(Question.slot == "LIVE", Question.slot.is_(None))]
     counts_stmt = select(
-        select(func.count(Document.id)).scalar_subquery().label("doc_count"),
+        select(func.count(Document.id)).where(Document.processing_status != "HELD").scalar_subquery().label("doc_count"),
         select(func.count(Slide.id)).scalar_subquery().label("slide_count"),
         select(func.count(Question.id)).scalar_subquery().label("question_count"),
         select(func.count(Question.id)).where(*live_trusted).scalar_subquery().label("trusted_count"),
@@ -68,7 +68,7 @@ def get_stats(db: Session = Depends(get_db)):
         held_cand_sub.label("col_int3"),
         cast(literal(None), Integer).label("col_int4"),
         Document.created_at.label("created_at"),
-    ).order_by(Document.created_at.desc()).limit(5).subquery()
+    ).where(Document.processing_status != "HELD").order_by(Document.created_at.desc()).limit(5).subquery()
 
     quiz_sub = select(
         literal("quiz").label("kind"),

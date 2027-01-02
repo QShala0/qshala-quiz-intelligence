@@ -203,6 +203,10 @@ def _reclaim_stale(db: Session) -> None:
                     job.status = "FAILED"
                     job.current_step = "FAILED"
                     job.error_message = doc.processing_error or "Worker reported failure"
+                elif doc is not None and doc.processing_status == "HELD":
+                    job.status = "HELD"
+                    job.current_step = "HELD"
+                    job.error_message = doc.processing_error
                 else:
                     job.status = "COMPLETED"
                     job.current_step = "DONE"
@@ -249,7 +253,7 @@ def _reclaim_stale(db: Session) -> None:
             job.completed_at = _now()
             job.updated_at = _now()
             doc = db.query(Document).filter(Document.id == job.document_id).first()
-            if doc is not None and doc.processing_status not in ("COMPLETED",):
+            if doc is not None and doc.processing_status not in ("COMPLETED", "HELD"):
                 doc.processing_status = job.status
                 doc.processing_error = job.error_message
             if job.document_id:
@@ -341,15 +345,18 @@ async def _run_job(job_id: str, document_id: str) -> None:
     try:
         job = db.query(IngestionJob).filter(IngestionJob.id == job_id).first()
         doc = db.query(Document).filter(Document.id == document_id).first()
-        doc_ok = bool(doc) and doc.processing_status == "COMPLETED"
+        doc_status = doc.processing_status if doc else None
         if job:
-            if ok and doc_ok:
+            if ok and doc_status == "COMPLETED":
                 job.status, job.current_step, job.completed_at = "COMPLETED", "DONE", _now()
                 if job.source_file_id:
                     from backend.app.models.sharepoint import SharePointFile
                     sp_file = db.query(SharePointFile).filter(SharePointFile.id == job.source_file_id).first()
                     if sp_file:
                         sp_file.sync_status = "COMPLETED"
+            elif ok and doc_status == "HELD":
+                job.status, job.current_step, job.completed_at = "HELD", "HELD", _now()
+                job.error_message = doc.processing_error if doc else None
             else:
                 job.status = "FAILED"
                 job.error_message = err or (doc.processing_error if doc else None) or "ingestion did not complete"
@@ -529,7 +536,7 @@ def reconcile_on_startup(db: Session) -> None:
                              "Retry it to re-process from a clean slate.")
         job.updated_at = _now()
         doc = db.query(Document).filter(Document.id == job.document_id).first()
-        if doc is not None and doc.processing_status not in ("COMPLETED",):
+        if doc is not None and doc.processing_status not in ("COMPLETED", "HELD"):
             doc.processing_status = "FAILED"
             doc.processing_error = job.error_message
     if stuck:

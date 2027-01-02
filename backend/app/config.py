@@ -254,6 +254,18 @@ class Settings(BaseSettings):
     # GCP_PROJECT_ID, GCP_REGION and INGESTION_JOB_NAME to also be set, and the API service's
     # service account needs run.jobs.run on that job (see deployment docs).
     INGESTION_MAX_CONCURRENCY: int = 1
+
+    # Deck quarantine gate enforcement mode:
+    #   "hold"   (default): failing decks stop before persisting questions & appear in Needs Review -> Decks.
+    #   "shadow"           : record status='shadow' audit rows without blocking ingestion.
+    #   "off"              : skip deck gate completely.
+    DECK_GATE_MODE: str = "hold"
+
+    @field_validator("DECK_GATE_MODE", mode="before")
+    @classmethod
+    def parse_deck_gate_mode(cls, v):
+        clean = str(v or "").strip().lower()
+        return clean if clean in ("hold", "shadow", "off") else "hold"
     INGESTION_MODE: str = "cloud_run_job" if is_cloud_run else "in_process"
     GCP_PROJECT_ID: Optional[str] = "qshala-quiz" if is_cloud_run else None
     GCP_REGION: Optional[str] = "asia-southeast1" if is_cloud_run else None

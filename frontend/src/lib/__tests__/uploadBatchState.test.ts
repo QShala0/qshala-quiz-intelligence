@@ -3,11 +3,13 @@ import {
   allTerminal, batchBoxState, canDismissBatch, hasLocalUploadWork, isTerminalPhase, shouldAdoptRestoredBatch,
 } from '../uploadBatchState';
 
+import { cleanSteps, getActiveStageIndex } from '../types';
+
 const file = {} as unknown;
 
 describe('upload batch box rules', () => {
   it('knows the finished phases', () => {
-    expect(['COMPLETED', 'FAILED', 'CANCELLED'].every(isTerminalPhase)).toBe(true);
+    expect(['COMPLETED', 'HELD', 'FAILED', 'CANCELLED'].every(isTerminalPhase)).toBe(true);
     expect(['WAITING', 'UPLOADING', 'QUEUED', 'PROCESSING'].some(isTerminalPhase)).toBe(false);
   });
 
@@ -39,5 +41,12 @@ describe('upload batch box rules', () => {
     expect(batchBoxState([{ phase: 'COMPLETED' }, { phase: 'FAILED' }])).toBe('failed');
     expect(batchBoxState([{ phase: 'CANCELLED' }])).toBe('stopped');
     expect(batchBoxState([{ phase: 'COMPLETED' }, { phase: 'CANCELLED' }])).toBe('done');
+    expect(batchBoxState([{ phase: 'HELD' }])).toBe('done');
+  });
+
+  it('includes Pre-parser in cleanSteps and maps pre-parser progress to stage 1', () => {
+    expect(cleanSteps).toContain('Pre-parser');
+    expect(getActiveStageIndex(12, '1. Pre-parser check: validating deck structure & safety')).toBe(1);
+    expect(getActiveStageIndex(100, 'Deck gate: held (NEAR_ZERO_YIELD)')).toBe(5);
   });
 });
