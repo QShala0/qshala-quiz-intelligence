@@ -52,18 +52,18 @@ describe('held deck card', () => {
 
   it('ticks everything that can be salvaged and never an unanswered question', () => {
     const { html, text } = render(deck({ candidate_count: 3 }), [cand(0), cand(1), cand(2, { answer_text: '', salvageable: false })]);
-    expect(text).toContain('Salvage 2 ticked');
+    expect(text).toContain('Keep 2 questions');
     expect(text).toContain('Select all');
     const third = html.match(/<input[^>]*aria-label="Question 3"[^>]*>/)![0];
     expect(third).toContain('disabled');
     expect(third).not.toContain('checked');
   });
 
-  it('has one action group, each with a line of help, and Discard apart from it', () => {
+  it('has one action group, each with a line of help, and Remove apart from it', () => {
     const { html, text } = render(deck(), [cand(0)]);
-    for (const label of ['Admit deck', 'Salvage 1 ticked', 'Re-run', 'Defer', 'Download', 'Discard']) expect(button(html, label)).toBeTruthy();
-    expect(text).toContain('Import only the ticked ones, into Needs Review.');
-    expect(text).toContain('Remove from this list. The file is kept.');
+    for (const label of ['Admit deck', 'Keep 1 question', 'Try again', 'Defer', 'Download', 'Remove deck']) expect(button(html, label)).toBeTruthy();
+    expect(text).toContain('Import only the ticked ones, to check later in Needs Review.');
+    expect(text).toContain('Nothing enters the bank. The file is kept.');
     expect(html.match(/aria-label="Actions"/g)).toHaveLength(1);
   });
 
@@ -72,13 +72,13 @@ describe('held deck card', () => {
       reasons: [{ code: 'SECRET_IN_DECK', text: '', facts: { slides_with_login: ['9'] } }] }), undefined);
     expect(text).toContain('written on slide 9');
     expect(button(html, 'Admit deck')).toContain('disabled');
-    expect(button(html, 'Salvage 0 ticked')).toContain('disabled');
+    expect(button(html, 'Keep 0 questions')).toContain('disabled');
     expect(text).not.toContain('Loading questions');
   });
 
   it('locks every decision for someone who is not an admin', () => {
     const { html } = render(deck(), [cand(0)], 'held', false);
-    for (const label of ['Admit deck', 'Salvage 1 ticked', 'Re-run', 'Defer', 'Discard']) expect(button(html, label)).toContain('disabled');
+    for (const label of ['Admit deck', 'Keep 1 question', 'Try again', 'Defer', 'Remove deck']) expect(button(html, label)).toContain('disabled');
     expect(button(html, 'Download')).not.toContain('disabled');
   });
 

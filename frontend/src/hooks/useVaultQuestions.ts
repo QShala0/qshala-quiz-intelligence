@@ -429,6 +429,21 @@ export function useVaultQuestions(
     }
   };
 
+  // Needs Review: these were accepted or removed, one or many at once.
+  const handleReviewCleared = (ids: string[]) => {
+    clearVaultCache();
+    setQuestions((prev) => prev.filter((q) => !ids.includes(q.id)));
+    setTotal((prev) => (prev !== null ? Math.max(0, prev - ids.length) : null));
+    window.dispatchEvent(new CustomEvent('qshala:review-counts-changed'));
+    api.getReviewCounts()
+      .then((counts) => {
+        setReviewCount(counts.count);
+        setReviewFormatCount(counts.format_count);
+        setReviewTagCount(counts.tag_count);
+      })
+      .catch(() => { /* best-effort */ });
+  };
+
   return {
     activeTab, setActiveTab,
     reviewKind, setReviewKind,
@@ -453,7 +468,7 @@ export function useVaultQuestions(
     total, hasMore, loadingMore, loadMoreError, loadMore,
     fetchQuestions, retryLoad, handleSearch,
     handleQuestionTagsSaved, handleAcceptReview, handleResolveDuplicate,
-    handleQuestionUpdated, handleConfirmFormat, handleQuestionDeleted,
+    handleQuestionUpdated, handleConfirmFormat, handleQuestionDeleted, handleReviewCleared,
   };
 }
 

@@ -36,6 +36,10 @@ export interface QuestionRowProps {
   setTagFilter: (v: string) => void;
   highlight?: string;
   showReasonColumn?: boolean;
+  /** Needs Review only: the row the keys act on, and actions that can be undone. */
+  isCurrent?: boolean;
+  onRemove?: (id: string) => void;
+  onSkip?: (id: string) => void;
 }
 
 function QuestionRow({
@@ -58,6 +62,9 @@ function QuestionRow({
   setTagFilter,
   highlight,
   showReasonColumn = false,
+  isCurrent = false,
+  onRemove,
+  onSkip,
 }: QuestionRowProps) {
   const confirm = useConfirm();
   const toast = useToast();
@@ -96,6 +103,10 @@ function QuestionRow({
   };
 
   const handleDelete = async () => {
+    if (onRemove) {
+      onRemove(q.id);
+      return;
+    }
     const confirmed = await confirm({
       title: 'Delete this question?',
       message: 'This question will be permanently removed from the question bank. This cannot be undone.',
@@ -136,7 +147,11 @@ function QuestionRow({
         : 'hover:bg-amber-50/20';
 
   return (
-    <tr className={`${rowAccentClass} transition-colors group`}>
+    <tr
+      id={onSkip ? `review-${q.id}` : undefined}
+      aria-current={isCurrent || undefined}
+      className={`${rowAccentClass} transition-colors group ${isCurrent ? 'bg-[#FFF6E0] outline-2 -outline-offset-2 outline-[#F2C265]' : ''}`}
+    >
       <td className="py-3.5 px-4">
         {/* Duplicate Alert Banner */}
         {q.duplicate_status === 'POSSIBLE_DUPLICATE' && (
@@ -526,6 +541,16 @@ function QuestionRow({
                 <span>Accept</span>
               </button>
             )}
+            {onSkip && (
+              <button
+                type="button"
+                onClick={() => onSkip(q.id)}
+                className="inline-flex items-center rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-amber-50 transition-colors cursor-pointer"
+                title="Decide later: moves it to the end of the list"
+              >
+                Skip
+              </button>
+            )}
             <button
               type="button"
               onClick={startEditingText}
@@ -561,7 +586,7 @@ function QuestionRow({
                 aria-label="Delete question"
               >
                 <Trash2 className="h-3 w-3 text-slate-400 group-hover:text-red-600 transition-colors" />
-                <span className="text-[10px] leading-none">Delete</span>
+                <span className="text-[10px] leading-none">{onRemove ? 'Remove' : 'Delete'}</span>
               </button>
             </div>
           </>

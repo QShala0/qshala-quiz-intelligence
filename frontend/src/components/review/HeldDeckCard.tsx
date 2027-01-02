@@ -30,7 +30,6 @@ const TILE = 'flex h-9 w-full items-center justify-center whitespace-nowrap roun
 const TILE_LOOK = {
   primary: 'border-[#1E222D] bg-[#1E222D] text-[#FFF9EA] hover:bg-[#2B3040]',
   plain: 'border-[#D8CBB0] bg-[#FFFCF5] text-[#1E222D] hover:bg-[#FFF6E0]',
-  danger: 'border-[#C24138] bg-[#FFFCF5] text-[#C24138] hover:bg-[#C24138] hover:text-[#FFF9EA]',
 } as const;
 
 function ActionTile({ label, help, look = 'plain', disabled, onClick, href }: {
@@ -108,7 +107,7 @@ export default function HeldDeckCard({ deck, view, detail, isAdmin, busy, picked
         )}
         {view === 'discarded' && (
           <p className="rounded-xl border border-[#D8CBB0] bg-[#F6F0E2] px-4 py-3 text-[13px] text-[#4B5263]">
-            <span className="font-bold">Discarded{deck.resolved_at ? ` ${day(deck.resolved_at)}` : ''}{deck.resolved_by ? ` by ${deck.resolved_by}` : ''}.</span>{' '}
+            <span className="font-bold">Removed{deck.resolved_at ? ` ${day(deck.resolved_at)}` : ''}{deck.resolved_by ? ` by ${deck.resolved_by}` : ''}.</span>{' '}
             {bringBackText(deck)}
           </p>
         )}
@@ -147,7 +146,7 @@ export default function HeldDeckCard({ deck, view, detail, isAdmin, busy, picked
             data-testid="rerun-result"
             className={`rounded-xl border px-4 py-3 text-[13px] ${deck.last_rerun.passes_gate ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-[#9BD4ED] bg-[#E4F3FA] text-[#14445D]'}`}
           >
-            <span className="font-bold">Re-run {day(deck.last_rerun.at)}.</span> {rerunText(deck.last_rerun)}
+            <span className="font-bold">Tried again {day(deck.last_rerun.at)}.</span> {rerunText(deck.last_rerun)}
           </p>
         )}
 
@@ -160,13 +159,13 @@ export default function HeldDeckCard({ deck, view, detail, isAdmin, busy, picked
                 help={deck.candidate_count === 0 ? 'No questions stored, so nothing to import.' : 'The deck is fine: import every question as trusted.'}
               />
               <ActionTile
-                label={`Salvage ${ticked.length} ticked`} disabled={locked || ticked.length === 0}
+                label={`Keep ${plural(ticked.length, 'question')}`} disabled={locked || ticked.length === 0}
                 onClick={() => onAction('salvage', deck, ticked)}
-                help="Import only the ticked ones, into Needs Review."
+                help="Import only the ticked ones, to check later in Needs Review."
               />
               <ActionTile
-                label="Re-run" disabled={locked || !deck.quarantine_r2_key} onClick={() => onAction('rerun', deck, [])}
-                help={deck.quarantine_r2_key ? 'Read the file again and refresh this card.' : 'No copy of the file was kept.'}
+                label="Try again" disabled={locked || !deck.quarantine_r2_key} onClick={() => onAction('rerun', deck, [])}
+                help={deck.quarantine_r2_key ? 'Read the file again with the current pipeline.' : 'No copy of the file was kept.'}
               />
               <ActionTile
                 label={view === 'deferred' ? 'Edit reason' : 'Defer'} disabled={locked} onClick={() => onAction('defer', deck, [])}
@@ -178,7 +177,7 @@ export default function HeldDeckCard({ deck, view, detail, isAdmin, busy, picked
               />
             </div>
             <div className="border-t border-[#E9DFC9] pt-4 lg:w-40 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
-              <ActionTile label="Discard" look="danger" disabled={locked} onClick={() => onAction('discard', deck, [])} help="Remove from this list. The file is kept." />
+              <ActionTile label="Remove deck" disabled={locked} onClick={() => onAction('discard', deck, [])} help="Nothing enters the bank. The file is kept." />
             </div>
           </section>
         )}
@@ -239,8 +238,8 @@ export default function HeldDeckCard({ deck, view, detail, isAdmin, busy, picked
                           <span className="block break-words text-[#1E222D]">
                             <span className="font-bold tabular-nums">{c.position + 1}.</span> {c.question_text || '(no question text)'}
                           </span>
-                          <span className={`block break-words ${c.answer_text ? 'text-[#4B5263]' : 'font-bold text-[#C24138]'}`}>
-                            {c.answer_text ? `Answer: ${c.answer_text}` : active ? 'No answer found, so it cannot be salvaged' : 'No answer found'}
+                          <span className={`block break-words ${c.answer_text ? 'text-[#4B5263]' : 'font-bold text-[#7A5200]'}`}>
+                            {c.answer_text ? `Answer: ${c.answer_text}` : active ? 'No answer found, so it cannot be kept on its own' : 'No answer found'}
                           </span>
                         </span>
                         {c.slide_range && <span className="shrink-0 text-[12px] tabular-nums text-[#686D7B]">{c.slide_range}</span>}

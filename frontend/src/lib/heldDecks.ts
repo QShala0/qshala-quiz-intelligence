@@ -16,7 +16,7 @@ export const viewFromParam = (param: string | null): DeckView =>
 /** Can a discarded deck come back? There is no undo; uploading the same file puts it in review again. */
 export function bringBackText(deck: Pick<HeldDeckItem, 'quarantine_r2_key'>): string {
   return deck.quarantine_r2_key
-    ? 'You can bring it back: download the file from the Discarded list and upload it again.'
+    ? 'You can bring it back: download the file from the Removed list and upload it again.'
     : 'We have no copy of the file, so you can only bring it back if you still have it and upload it again.';
 }
 

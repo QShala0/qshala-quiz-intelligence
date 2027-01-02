@@ -49,7 +49,7 @@ const UNTRUSTED_SUBTOPICS = new Set([
   'hot spot',
 ]);
 
-const CODE_TO_REASON: Record<string, string> = {
+export const CODE_TO_REASON: Record<string, string> = {
   ANSWER_EMPTY: 'There is no answer.',
   ANSWER_PLACEHOLDER: 'The answer is a slide or item number, not a real answer.',
   ANSWER_SEE_MEDIA: 'The answer only says to look at a picture or clip. It needs the answer in words.',

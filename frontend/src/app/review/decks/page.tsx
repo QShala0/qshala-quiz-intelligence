@@ -17,13 +17,13 @@ const DETAIL_LOADS_AT_ONCE = 4;
 const TABS: { view: DeckView; label: string; href: string }[] = [
   { view: 'held', label: 'To review', href: '/review/decks' },
   { view: 'deferred', label: 'Deferred', href: '/review/decks?status=deferred' },
-  { view: 'discarded', label: 'Discarded', href: '/review/decks?status=discarded' },
+  { view: 'discarded', label: 'Removed', href: '/review/decks?status=discarded' },
 ];
 
 const EMPTY: Record<DeckView, { title: string; hint: string }> = {
   held: { title: 'Nothing held', hint: 'Decks that fail a check will appear here before they reach the bank.' },
-  deferred: { title: 'Nothing deferred', hint: 'Decks you park because we cannot read their format yet wait here for a re-run.' },
-  discarded: { title: 'Nothing discarded', hint: 'Discarded decks are listed here, with the file if we kept one.' },
+  deferred: { title: 'Nothing deferred', hint: 'Decks you park because we cannot read their format yet wait here for another try.' },
+  discarded: { title: 'Nothing removed', hint: 'Removed decks are listed here, with the file if we kept one.' },
   shadow: { title: 'No shadow runs recorded', hint: 'In shadow mode, decks that would have been held are recorded here and still imported.' },
 };
 
@@ -148,17 +148,17 @@ function ReviewDecksContent() {
     } else if (action === 'salvage') {
       const left = deck.candidate_count - candidateIds.length;
       const ok = await confirm({
-        title: `Salvage ${candidateIds.length} ${candidateIds.length === 1 ? 'question' : 'questions'}?`,
+        title: `Keep ${candidateIds.length} ${candidateIds.length === 1 ? 'question' : 'questions'}?`,
         message: `They go into the bank marked Needs Review. ${left > 0 ? `The other ${left} will not be imported. ` : ''}The deck then leaves this list.`,
-        confirmLabel: 'Salvage',
+        confirmLabel: 'Keep',
       });
       if (!ok) return;
       await runOne(deck, async () => {
         const r = await api.salvageHeldDeck(deck.id, candidateIds, 'Salvaged ticked questions from Needs Review');
-        return `Salvaged ${r.salvaged_count} ${r.salvaged_count === 1 ? 'question' : 'questions'} into Needs Review`;
-      }, 'Salvage failed');
+        return `Kept ${r.salvaged_count} ${r.salvaged_count === 1 ? 'question' : 'questions'} for Needs Review`;
+      }, 'The questions could not be imported');
     } else if (action === 'rerun') {
-      await runOne(deck, async () => rerunText(await api.rerunHeldDeck(deck.id)), 'Re-run failed');
+      await runOne(deck, async () => rerunText(await api.rerunHeldDeck(deck.id)), 'The file could not be read again');
     } else if (action === 'defer') {
       askDefer([deck], deck.status === 'deferred' ? deck.resolution ?? '' : '');
     } else {
@@ -169,7 +169,7 @@ function ReviewDecksContent() {
   const askDefer = (rows: HeldDeckItem[], initial = '') =>
     askReason({
       title: rows.length === 1 ? 'Defer this deck?' : `Defer ${decksWord(rows.length)}?`,
-      message: 'Deferred decks leave the review list and wait under Deferred. Nothing is imported or lost. Re-run them once the format can be read.',
+      message: 'Deferred decks leave the review list and wait under Deferred. Nothing is imported or lost. Try them again once the format can be read.',
       label: 'What are they waiting for?',
       placeholder: 'For example: LVC rounds are not read correctly yet',
       confirmLabel: 'Defer',
@@ -186,37 +186,36 @@ function ReviewDecksContent() {
   const askDiscard = async (rows: HeldDeckItem[]) => {
     const withoutFile = rows.filter((d) => !d.quarantine_r2_key).length;
     const ok = await confirm({
-      title: rows.length === 1 ? `Discard "${rows[0].filename}"?` : `Discard ${decksWord(rows.length)}?`,
+      title: rows.length === 1 ? `Remove "${rows[0].filename}"?` : `Remove ${decksWord(rows.length)}?`,
       message: (
         <>
-          <p>This takes {rows.length === 1 ? 'the deck' : 'them'} off the review list and adds no questions to the bank. It does not delete the record: {rows.length === 1 ? 'the deck moves' : 'the decks move'} to Discarded.</p>
+          <p>This takes {rows.length === 1 ? 'the deck' : 'them'} off the review list and adds no questions to the bank. It does not delete the record: {rows.length === 1 ? 'the deck moves' : 'the decks move'} to Removed.</p>
           <p className="mt-2">
             {rows.length === 1
               ? bringBackText(rows[0])
-              : `You can bring a deck back by downloading its file from Discarded and uploading it again.${withoutFile ? ` For ${withoutFile} of them we have no copy of the file.` : ''}`}
+              : `You can bring a deck back by downloading its file from Removed and uploading it again.${withoutFile ? ` For ${withoutFile} of them we have no copy of the file.` : ''}`}
           </p>
         </>
       ),
-      confirmLabel: rows.length === 1 ? 'Discard deck' : `Discard ${decksWord(rows.length)}`,
+      confirmLabel: rows.length === 1 ? 'Remove deck' : `Remove ${decksWord(rows.length)}`,
       cancelLabel: 'Keep',
-      danger: true,
     });
     if (!ok) return;
     const discard = (d: HeldDeckItem) => api.deleteHeldDeck(d.id, 'Discarded from Needs Review');
-    if (rows.length > 1) await runBulk('Discarding', 'Discarded', rows, discard);
+    if (rows.length > 1) await runBulk('Removing', 'Removed', rows, discard);
     else await runOne(rows[0], async () => {
       await discard(rows[0]);
-      return `Discarded ${rows[0].filename}. It is listed under Discarded.`;
-    }, 'Discard failed');
+      return `Removed ${rows[0].filename}. It is listed under Removed.`;
+    }, 'The deck could not be removed');
   };
 
   const rerunMany = (rows: HeldDeckItem[]) => {
     const readable = rows.filter((d) => d.quarantine_r2_key);
     if (readable.length === 0) {
-      toast.info('No copy of these files was kept, so they cannot be re-run.');
+      toast.info('No copy of these files was kept, so they cannot be read again.');
       return;
     }
-    runBulk('Re-running', 'Re-ran', readable, (d) => api.rerunHeldDeck(d.id));
+    runBulk('Trying again:', 'Tried again:', readable, (d) => api.rerunHeldDeck(d.id));
   };
 
   const canPick = isAdmin && (view === 'held' || view === 'deferred') && decks.length > 0;
@@ -237,7 +236,7 @@ function ReviewDecksContent() {
         </nav>
 
         {!isAdmin && decks.length > 0 && (
-          <p className="text-[13px] text-[#4B5263]">You can read held decks. Only an admin can admit, salvage, re-run, defer or discard them.</p>
+          <p className="text-[13px] text-[#4B5263]">You can read held decks. Only an admin can admit, keep, try again, defer or remove them.</p>
         )}
 
         {canPick && (
@@ -260,13 +259,13 @@ function ReviewDecksContent() {
                 </label>
                 {selected.length > 0 ? (
                   <>
-                    <Button size="sm" variant="secondary" onClick={() => rerunMany(selected)}>Re-run</Button>
+                    <Button size="sm" variant="secondary" onClick={() => rerunMany(selected)}>Try again</Button>
                     <Button size="sm" variant="secondary" onClick={() => askDefer(selected)}>{view === 'deferred' ? 'Edit reason' : 'Defer'}</Button>
                     <span className="mx-1 h-6 w-px bg-[#D8CBB0]" aria-hidden />
-                    <Button size="sm" variant="danger" onClick={() => askDiscard(selected)}>Discard</Button>
+                    <Button size="sm" variant="secondary" onClick={() => askDiscard(selected)}>Remove</Button>
                   </>
                 ) : view === 'deferred' ? (
-                  <Button size="sm" onClick={() => rerunMany(decks)}>Re-run all deferred</Button>
+                  <Button size="sm" onClick={() => rerunMany(decks)}>Try all again</Button>
                 ) : null}
               </>
             )}

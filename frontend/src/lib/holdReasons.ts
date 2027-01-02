@@ -41,7 +41,7 @@ const WRITERS: Record<string, Writer> = {
         gap: `${(num(f.minimum) ?? 0) - found} short`,
       },
       meaning: 'Usually a pitch, workshop or training deck and not a quiz. Sometimes a real quiz in a format the parser cannot read yet.',
-      next: 'Not a quiz: Discard. A quiz in a format we cannot read: Defer. The questions below are all there is: Admit.',
+      next: 'Not a quiz: Remove. A quiz in a format we cannot read: Defer. The questions below are all there is: Admit.',
     };
   },
   ZERO_QUESTIONS: (f, d) => {
@@ -50,7 +50,7 @@ const WRITERS: Record<string, Writer> = {
       sentence: `No questions were found in this short deck of ${plural(slides, 'slide')}.`,
       measurement: { measured: '0 questions', limit: `At least ${num(f.minimum) ?? 1}`, gap: `${num(f.minimum) ?? 1} short` },
       meaning: 'Usually a title, template or activity deck. It can also be a quiz made only of pictures.',
-      next: 'Not a quiz: Discard. Picture-only quiz: Defer. There is nothing to admit yet.',
+      next: 'Not a quiz: Remove. Picture-only quiz: Defer. There is nothing to admit yet.',
     };
   },
   YIELD_GAP: (f) => {
@@ -63,7 +63,7 @@ const WRITERS: Record<string, Writer> = {
         sentence: 'The number of questions found does not match the number of question slides.',
         measurement: null,
         meaning: 'Questions were probably missed, or read more than once.',
-        next: 'Compare the questions below with the file, then Admit, Salvage or Defer.',
+        next: 'Compare the questions below with the file, then Admit, Keep or Defer.',
       };
     }
     const low = found < min;
@@ -79,7 +79,7 @@ const WRITERS: Record<string, Writer> = {
       meaning: low
         ? 'Often a deck that spreads one question over several slides, or mixes activities with questions. Both can be fine.'
         : 'Often several questions on one slide, or answer slides read as new questions.',
-      next: 'Compare the questions below with the file. All there: Admit. Only some are right: tick those and Salvage. Badly read: Defer.',
+      next: 'Compare the questions below with the file. All there: Admit. Only some are right: tick those and Keep. Badly read: Defer.',
     };
   },
   BULK_FAULT: (f) => {
@@ -97,7 +97,7 @@ const WRITERS: Record<string, Writer> = {
         gap: all ? 'All of them affected' : `${num(f.flagged) ?? found} of ${found} need checking`,
       },
       meaning: 'The answers may be in the speaker notes, in a separate deck, or laid out in a way the parser does not know.',
-      next: 'Answers below look right: Admit. Only some do: tick those and Salvage. Answers missing: Defer, or Discard and import the version with answers.',
+      next: 'Answers below look right: Admit. Only some do: tick those and Keep. Answers missing: Defer, or Remove and import the version with answers.',
     };
   },
   SECRET_IN_DECK: (f) => {
@@ -108,20 +108,20 @@ const WRITERS: Record<string, Writer> = {
         : 'A login or password seems to be written in this deck.',
       measurement: { measured: slides.length ? plural(slides.length, 'slide') : '1 or more slides', limit: 'None allowed', gap: 'One is enough to hold the deck' },
       meaning: 'Someone left account details on a slide. Its questions are not stored here, so the login is not copied.',
-      next: 'Remove the login from the file, change that password, then Discard this copy and upload the clean file.',
+      next: 'Remove the login from the file, change that password, then remove this copy and upload the clean file.',
     };
   },
   CORRUPT_OR_EMPTY: () => ({
     sentence: 'The file could not be opened, or has no slides.',
     measurement: { measured: '0 readable slides', limit: 'At least 1', gap: '1 short' },
     meaning: 'Usually an interrupted upload, a damaged file, or an old .ppt saved with a new name.',
-    next: 'Open it in PowerPoint and save it again as .pptx. Discard this copy and upload the new one.',
+    next: 'Open it in PowerPoint and save it again as .pptx. Remove this copy and upload the new one.',
   }),
   COLLATERAL_DECK: () => ({
     sentence: 'This looks like facilitator or support material: nothing in it reads like a quiz question.',
     measurement: { measured: 'No question or answer wording', limit: 'At least one sign of a quiz', gap: 'None found' },
     meaning: 'Usually a facilitator guide, session plan or handout that was uploaded with the quizzes.',
-    next: 'Support material: Discard. Really a quiz: Defer and say what it contains.',
+    next: 'Support material: Remove. Really a quiz: Defer and say what it contains.',
   }),
   PREFLIGHT_NON_QUIZ_PDF: (f) => {
     const detail = typeof f.detail === 'string' ? f.detail : '';
@@ -135,7 +135,7 @@ const WRITERS: Record<string, Writer> = {
         gap: 'Not found',
       },
       meaning: 'Usually a worksheet, curriculum or article. Scanned pages without text also end up here.',
-      next: 'Not a quiz: Discard. A real quiz: upload the PowerPoint version, or Defer this one.',
+      next: 'Not a quiz: Remove. A real quiz: upload the PowerPoint version, or Defer this one.',
     };
   },
 };
