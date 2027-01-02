@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { HelpCircle, Layers } from 'lucide-react';
+import ImportTabsBar from '../ImportTabsBar';
 import { api } from '../../lib/api';
 import { NeedsReviewCounts } from '../../lib/types';
 
@@ -48,15 +49,23 @@ export default function NeedsReviewShell({ children }: NeedsReviewShellProps) {
   const dCount = counts?.held_decks_count ?? 0;
 
   return (
-    <div className="p-6 sm:p-8 lg:p-10 max-w-7xl mx-auto space-y-6">
+    <div className="p-6 sm:p-8 lg:p-10 max-w-6xl mx-auto space-y-6">
+      {/* Import parent header + 3-way sub-tabs */}
+      <div className="space-y-4">
+        <div>
+          <h1 className="text-[28px] sm:text-[32px] font-bold tracking-tight text-slate-900 leading-tight">
+            Upload Center
+          </h1>
+          <p className="mt-1 text-[14px] text-slate-500 font-normal leading-relaxed">
+            Upload presentation decks from your computer, import from SharePoint, or review held questions and decks.
+          </p>
+        </div>
+
+        <ImportTabsBar activeTab="review" />
+      </div>
+
       <div className="border-b border-[#E9DFC9] pb-5 space-y-4">
         <div className="flex flex-col gap-1">
-          <p className="text-[11.5px] font-semibold uppercase tracking-wider text-[#686D7B]">
-            Import &rsaquo; Needs Review
-          </p>
-          <h1 className="text-[28px] sm:text-[32px] font-bold tracking-tight text-[#1E222D] leading-tight">
-            Needs Review
-          </h1>
           <p className="text-[14px] text-[#4B5263] tabular-nums" data-testid="needs-review-summary">
             {counts
               ? `${qCount.toLocaleString()} ${qCount === 1 ? 'question' : 'questions'} · ${dCount.toLocaleString()} ${dCount === 1 ? 'deck' : 'decks'}`
