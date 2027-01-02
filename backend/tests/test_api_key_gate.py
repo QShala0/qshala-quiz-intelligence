@@ -28,7 +28,9 @@ def test_fail_closed_refuses_protected_routes_without_a_secret(monkeypatch):
 def test_wrong_and_missing_key_are_rejected_and_right_key_passes(monkeypatch):
     monkeypatch.setattr(settings, "API_KEY_SECRET", "s3cret-value")
     monkeypatch.delenv("REQUIRE_API_KEY", raising=False)
-    assert client.get(PROTECTED).status_code == 401
+    res_401 = client.get(PROTECTED, headers={"Origin": "http://localhost:3000"})
+    assert res_401.status_code == 401
+    assert res_401.headers.get("access-control-allow-origin") == "http://localhost:3000"
     assert client.get(PROTECTED, headers={"X-API-Key": "s3cret-valuf"}).status_code == 401
     assert client.get(PROTECTED, headers={"X-API-Key": "s3cret-value"}).status_code not in (401, 503)
 

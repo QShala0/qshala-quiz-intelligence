@@ -217,10 +217,8 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS setup. CORS_ORIGINS is a comma-separated allowlist (e.g. the real Vercel domain(s));
-# unset/empty falls back to localhost-only rather than "*" -- an open CORS policy combined with
-# the optional X-API-Key auth above would let any website relay authenticated requests once a
-# key is in use, so this never defaults to wildcard.
+# CORS origins allowlist (applied outermost below so early 401/403 responses from auth
+# middleware still include Access-Control-Allow-* headers for allowed origins).
 _cors_origins = (
     [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
     if settings.CORS_ORIGINS
@@ -228,15 +226,6 @@ _cors_origins = (
 )
 _cors_origin_regex = (
     r"^https://qshala[a-z0-9-]*\.vercel\.app$|^https://qshala[a-z0-9-]*\.run\.app$|^http://localhost(:\d+)?$|^http://127\.0\.0\.1(:\d+)?$"
-)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_cors_origins,
-    allow_origin_regex=_cors_origin_regex,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["X-Total-Count"],
 )
 
 # Performance backlog item 1 (QSHALA_PERFORMANCE_IDEAS.md): gzip JSON responses over 500 bytes.
@@ -376,6 +365,18 @@ async def require_api_key(request, call_next):
         return JSONResponse(status_code=401, content={"detail": "Missing or invalid X-API-Key header"})
 
     return await call_next(request)
+
+
+# Register CORSMiddleware last so it wraps outermost around require_api_key & security_headers.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_origin_regex=_cors_origin_regex,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Total-Count"],
+)
 
 class MultiDirStaticFiles(StaticFiles):
     """Static file handler that falls back to bundled repository storage when running in serverless (/tmp)."""

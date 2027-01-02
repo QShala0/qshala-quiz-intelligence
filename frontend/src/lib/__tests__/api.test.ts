@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { api, getApiBase } from '../api';
+import { api, getApiBase, getUploadApiBase, shouldUseDirectUpload } from '../api';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -49,6 +49,22 @@ describe('api error handling', () => {
       if (prevUrl === undefined) delete process.env.NEXT_PUBLIC_API_URL;
       else process.env.NEXT_PUBLIC_API_URL = prevUrl;
     }
+  });
+
+  it('uses same-origin /api/v1 and disables cross-origin direct upload on deployed hosts even when NEXT_PUBLIC_UPLOAD_API_URL is set', () => {
+    const prevUploadUrl = process.env.NEXT_PUBLIC_UPLOAD_API_URL;
+    process.env.NEXT_PUBLIC_UPLOAD_API_URL = 'https://qshala-quiz-intelligence-238470261844.asia-southeast1.run.app';
+    for (const hostname of ['library.qshala.com', 'qshala-quiz-intelligence.vercel.app']) {
+      vi.stubGlobal('window', { location: { hostname } });
+      try {
+        expect(getUploadApiBase()).toBe('/api/v1');
+        expect(shouldUseDirectUpload()).toBe(false);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+    if (prevUploadUrl === undefined) delete process.env.NEXT_PUBLIC_UPLOAD_API_URL;
+    else process.env.NEXT_PUBLIC_UPLOAD_API_URL = prevUploadUrl;
   });
 });
 
