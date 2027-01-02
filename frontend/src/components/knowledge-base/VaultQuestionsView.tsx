@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { Fragment, useState, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import { AlertTriangle, RefreshCw, X } from 'lucide-react';
@@ -15,6 +15,8 @@ import VaultFilters from './VaultFilters';
 import QuestionRow from './QuestionRow';
 const DuplicateReviewModal = dynamic(() => import('./DuplicateReviewModal'), { ssr: false });
 import { useVaultQuestions } from '../../hooks/useVaultQuestions';
+import { useReviewQueue } from '../../hooks/useReviewQueue';
+import { canAccept } from '../../lib/reviewGroups';
 import { isPlaceholderIcon } from '../../lib/placeholderIcons';
 
 interface VaultQuestionsViewProps {
@@ -67,7 +69,7 @@ export default function VaultQuestionsView({ mode }: VaultQuestionsViewProps) {
     total, hasMore, loadingMore, loadMoreError, loadMore,
     retryLoad, handleSearch,
     handleQuestionTagsSaved, handleAcceptReview, handleResolveDuplicate,
-    handleQuestionUpdated, handleConfirmFormat, handleQuestionDeleted,
+    handleQuestionUpdated, handleConfirmFormat, handleQuestionDeleted, handleReviewCleared,
   } = useVaultQuestions(
     initialTopic,
     setSelectedDuplicateForReview,
@@ -112,6 +114,44 @@ export default function VaultQuestionsView({ mode }: VaultQuestionsViewProps) {
       question: q,
     });
   }, []);
+
+  const review = useReviewQueue({
+    enabled: isReviewMode && !loading,
+    keysOff: Boolean(selectedSlide || selectedQuestionForTags || selectedQuestionForMedia || questionForImageEdit
+      || selectedDuplicateForReview || previewImage),
+    questions,
+    onCleared: handleReviewCleared,
+    onOpenSlide: handleViewSlide,
+  });
+  const reviewDone = isReviewMode && questions.length > 0 && review.groups.length === 0;
+
+  const renderRow = (q: HistoricalQuestion) => (
+    <QuestionRow
+      key={q.id}
+      q={q}
+      activeTab={activeTab}
+      getImageSrc={getImageSrc}
+      handleImgError={handleImgError}
+      setPreviewImage={setPreviewImage}
+      setSelectedQuestionForMedia={setSelectedQuestionForMedia}
+      onEditImages={setQuestionForImageEdit}
+      setSelectedQuestionForTags={setSelectedQuestionForTags}
+      setSelectedDuplicateForReview={setSelectedDuplicateForReview}
+      handleViewSlide={handleViewSlide}
+      handleAcceptReview={isReviewMode ? (id) => review.accept([id]) : handleAcceptReview}
+      handleConfirmFormat={handleConfirmFormat}
+      onQuestionUpdated={handleQuestionUpdated}
+      onQuestionDeleted={handleQuestionDeleted}
+      resolvingId={resolvingId}
+      tagFilter={tagFilter}
+      setTagFilter={setTagFilter}
+      highlight={appliedQuery}
+      showReasonColumn={showReasonColumn}
+      isCurrent={isReviewMode && q.id === review.currentId}
+      onRemove={isReviewMode ? review.remove : undefined}
+      onSkip={isReviewMode ? review.skip : undefined}
+    />
+  );
 
   return (
     <div className={isReviewMode ? 'space-y-6' : 'p-6 sm:p-8 lg:p-10 max-w-7xl mx-auto space-y-6'}>
@@ -235,6 +275,21 @@ export default function VaultQuestionsView({ mode }: VaultQuestionsViewProps) {
         </div>
       )}
 
+      {activeTab === 'review' && (questions.length > 0 || review.cleared > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-[12.5px] text-[#4B5263]" data-testid="review-progress">
+          <p className="tabular-nums">
+            <b className="text-[#1E222D]">{review.cleared} cleared by you today</b>, {reviewCount.toLocaleString()} left
+          </p>
+          <p className="flex flex-wrap gap-x-4 gap-y-1">
+            {[['J', 'next'], ['K', 'back'], ['A', 'accept'], ['X', 'remove'], ['S', 'skip'], ['O', 'open slide'], ['U', 'undo']].map(([key, what]) => (
+              <span key={key}>
+                <kbd className="rounded border border-[#D8CBB0] bg-[#FFFCF5] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#1E222D]">{key}</kbd> {what}
+              </span>
+            ))}
+          </p>
+        </div>
+      )}
+
       {/* Professional CMS Data Table */}
       <div className="rounded-xl border border-slate-200/80 bg-white shadow-sm shadow-slate-100/50 overflow-hidden">
         {loading ? (
@@ -253,7 +308,7 @@ export default function VaultQuestionsView({ mode }: VaultQuestionsViewProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {questions.length === 0 ? (
+                {questions.length === 0 || reviewDone ? (
                   <tr>
                     <td colSpan={showReasonColumn ? 4 : 3} className="py-12 text-center text-slate-500">
                       {loadError ? (
@@ -272,7 +327,7 @@ export default function VaultQuestionsView({ mode }: VaultQuestionsViewProps) {
                       ) : activeTab === 'duplicates' ? (
                         'No possible duplicates pending review!'
                       ) : activeTab === 'review' ? (
-                        'Nothing needs review — every tag is confirmed!'
+                        hasMore ? 'This page is done. Load more to go on.' : 'Nothing needs review. All done!'
                       ) : (appliedQuery || query) ? (
                         <div className="flex flex-col items-center justify-center py-6 text-center space-y-2">
                           <div className="relative inline-block">
@@ -299,30 +354,32 @@ export default function VaultQuestionsView({ mode }: VaultQuestionsViewProps) {
                     </td>
                   </tr>
                 ) : (
-                  questions.map((q) => (
-                    <QuestionRow
-                      key={q.id}
-                      q={q}
-                      activeTab={activeTab}
-                      getImageSrc={getImageSrc}
-                      handleImgError={handleImgError}
-                      setPreviewImage={setPreviewImage}
-                      setSelectedQuestionForMedia={setSelectedQuestionForMedia}
-                      onEditImages={setQuestionForImageEdit}
-                      setSelectedQuestionForTags={setSelectedQuestionForTags}
-                      setSelectedDuplicateForReview={setSelectedDuplicateForReview}
-                      handleViewSlide={handleViewSlide}
-                      handleAcceptReview={handleAcceptReview}
-                      handleConfirmFormat={handleConfirmFormat}
-                      onQuestionUpdated={handleQuestionUpdated}
-                      onQuestionDeleted={handleQuestionDeleted}
-                      resolvingId={resolvingId}
-                      tagFilter={tagFilter}
-                      setTagFilter={setTagFilter}
-                      highlight={appliedQuery}
-                      showReasonColumn={showReasonColumn}
-                    />
-                  ))
+                  isReviewMode ? review.groups.map((group) => {
+                    const ready = group.questions.filter(canAccept);
+                    return (
+                      <Fragment key={group.id}>
+                        <tr className={{ quick: 'bg-[#E2F0E6]', look: 'bg-[#FFF0C7]', later: 'bg-[#EFE9DB]' }[group.effort]} data-testid="review-group">
+                          <th scope="rowgroup" colSpan={4} className="px-4 py-2.5 text-left font-normal">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <span className="text-[13.5px] font-bold text-[#1E222D]">
+                                {group.title} <span className="tabular-nums text-[#4B5263]">({group.questions.length})</span>
+                              </span>
+                              {group.effort === 'quick' && ready.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => review.accept(ready.map((q) => q.id))}
+                                  className="rounded-lg bg-[#2D8054] px-3 py-1.5 text-[12.5px] font-bold text-[#FFFCF5] hover:bg-[#256B46] cursor-pointer"
+                                >
+                                  Accept all {ready.length}
+                                </button>
+                              )}
+                            </div>
+                          </th>
+                        </tr>
+                        {group.questions.map(renderRow)}
+                      </Fragment>
+                    );
+                  }) : questions.map(renderRow)
                 )}
               </tbody>
             </table>
@@ -355,6 +412,15 @@ export default function VaultQuestionsView({ mode }: VaultQuestionsViewProps) {
           </div>
         )}
       </div>
+
+      {review.pending && (
+        <div role="status" data-testid="undo-bar" className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-5 rounded-2xl border-2 border-[#F8B42C] bg-[#1E222D] py-2.5 pl-5 pr-3 text-[14px] font-semibold text-[#FFF9EA] shadow-xl">
+          <span>{review.pending.label}</span>
+          <button type="button" onClick={review.undo} className="rounded-lg bg-[#F8B42C] px-4 py-2 font-bold text-[#1E222D] hover:bg-[#FFC753] cursor-pointer">
+            Undo (U)
+          </button>
+        </div>
+      )}
 
       {/* Modals */}
       {selectedDuplicateForReview && (

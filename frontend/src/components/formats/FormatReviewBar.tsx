@@ -22,10 +22,10 @@ export default function FormatReviewBar({ q, busy, onConfirm }: Props) {
   const pct = ex ? Math.round(ex.confidence * 100) : null;
   const reasons = q.review_reasons?.length ? q.review_reasons : ex?.reasons ?? [];
   return (
-    <div className="mt-2 rounded-lg border border-rose-200 bg-rose-50/60 px-3 py-2 text-[12px]" data-testid="format-review-bar">
+    <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-[12px]" data-testid="format-review-bar">
       <div className="flex flex-wrap items-center gap-1.5">
-        <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
-        <span className="font-semibold text-rose-800">Held from quizzes</span>
+        <AlertTriangle className="h-3.5 w-3.5 text-amber-700" />
+        <span className="font-semibold text-amber-900">Held from quizzes</span>
         <span className={`rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${style.chip}`} data-testid="review-format">{style.label}</span>
         {pct !== null && (
           <span className={`rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${confidenceTone(ex!.confidence)}`} data-testid="review-confidence">
@@ -57,7 +57,7 @@ export default function FormatReviewBar({ q, busy, onConfirm }: Props) {
         </button>
       </div>
       {reasons.length > 0 && (
-        <ul className="mt-1 list-disc pl-5 text-[11.5px] text-rose-900/80" data-testid="review-reasons">
+        <ul className="mt-1 list-disc pl-5 text-[11.5px] text-amber-950/80" data-testid="review-reasons">
           {reasons.map((r, i) => <li key={i}>{r}</li>)}
         </ul>
       )}
