@@ -318,9 +318,11 @@ class CloudflareR2Service:
         *,
         file_path: Optional[Union[str, Path]] = None,
         data: Optional[bytes] = None,
+        source_r2_key: Optional[str] = None,
     ) -> str:
         """Idempotently pin an uploaded source deck under `quarantine/<source_sha256>/<filename>`.
-        Returns the R2 object key (never depends on SharePoint or local temp storage)."""
+        Supports local disk (`file_path`), raw bytes (`data`), or zero-RAM server-side R2 copy
+        from `source_r2_key` (e.g. `raw-uploads/<doc_id>.pptx` after Cloud Run workers free disk)."""
         if not self.is_configured or self._client is None:
             raise RuntimeError("CloudflareR2Service is not configured")
         key = self.quarantine_key(source_sha256, filename)
@@ -330,8 +332,17 @@ class CloudflareR2Service:
             self.upload_file(key, str(file_path))
         elif data is not None:
             self.upload_bytes(key, data)
+        elif source_r2_key:
+            clean_src = source_r2_key.lstrip("/").replace("\\", "/")
+            if not self.object_exists(clean_src):
+                raise FileNotFoundError(f"Source object not found in R2: {clean_src}")
+            self._client.copy_object(
+                Bucket=self.bucket_name,
+                CopySource={"Bucket": self.bucket_name, "Key": clean_src},
+                Key=key,
+            )
         else:
-            raise ValueError("Either file_path or data is required to pin a quarantine source")
+            raise ValueError("file_path, data, or source_r2_key is required to pin a quarantine source")
         return key
 
     def download(self, key_or_url: str) -> bytes:

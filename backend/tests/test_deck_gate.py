@@ -404,3 +404,82 @@ def test_run_shadow_gate_swallows_errors_and_never_aborts_caller():
         extracted_questions=qs,
     )
     assert res is None
+
+
+def test_shadow_gate_falls_back_to_raw_uploads_r2_when_storage_path_deleted():
+    """Simulate Cloud Run worker cleanup (`DELETE_RAW_DECK_AFTER_PARSE`) deleting local disk
+    before shadow gate pinning: pinning must fall back to server-side copy from `raw-uploads/<doc_id><ext>`."""
+    from backend.app.services.storage.r2_storage import CloudflareR2Service
+
+    payload = b"synthetic-worker-deck-bytes"
+    sha = hashlib.sha256(payload).hexdigest()
+    doc_id = generate_uuid()
+    raw_key = f"raw-uploads/{doc_id}.pptx"
+
+    class _FakeWorkerR2:
+        is_configured = True
+
+        def __init__(self):
+            self.objects = {raw_key: payload}
+
+        def object_exists(self, key: str) -> bool:
+            return key.lstrip("/").replace("\\", "/") in self.objects
+
+        def pin_quarantine_source(
+            self,
+            source_sha256: str,
+            filename: str,
+            *,
+            file_path=None,
+            data=None,
+            source_r2_key=None,
+        ) -> str:
+            key = CloudflareR2Service.quarantine_key(self, source_sha256, filename)
+            if key not in self.objects:
+                assert source_r2_key is not None
+                clean_src = source_r2_key.lstrip("/").replace("\\", "/")
+                self.objects[key] = self.objects[clean_src]
+            return key
+
+    fake_r2 = _FakeWorkerR2()
+    slides = _make_slides(question=10, answer=10)
+    qs = _make_questions(1)  # triggers NEAR_ZERO_YIELD (<3 extracted, >=12 slides)
+
+    db = SessionLocal()
+    try:
+        doc = Document(
+            id=doc_id,
+            filename="worker_deck.pptx",
+            title="Worker Deck",
+            file_type="pptx",
+            storage_path="/nonexistent/deleted-by-worker/worker_deck.pptx",
+            file_sha256=sha,
+        )
+        db.add(doc)
+        db.commit()
+
+        run_shadow_gate(
+            db,
+            doc=doc,
+            slides=slides,
+            extracted_questions=qs,
+            source_path=doc.storage_path,
+            source_sha256=sha,
+            r2=fake_r2,
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    verify = SessionLocal()
+    try:
+        row = (
+            verify.query(HeldDeck)
+            .filter(HeldDeck.document_id == doc_id, HeldDeck.status == "shadow")
+            .one()
+        )
+        expected_key = f"quarantine/{sha}/worker_deck.pptx"
+        assert row.quarantine_r2_key == expected_key
+        assert fake_r2.objects[expected_key] == payload
+    finally:
+        verify.close()

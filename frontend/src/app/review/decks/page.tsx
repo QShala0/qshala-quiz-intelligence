@@ -12,23 +12,23 @@ function ReviewDecksContent() {
   const statusParam = searchParams.get('status');
   const statusFilter = statusParam === 'shadow' ? 'shadow' : 'held';
 
-  const [decks, setDecks] = useState<HeldDeckItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [state, setState] = useState<{ filter: string | null; rows: HeldDeckItem[] }>({
+    filter: null,
+    rows: [],
+  });
+  const loading = state.filter !== statusFilter;
+  const decks = loading ? [] : state.rows;
 
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    setLoading(true);
     api
       .listHeldDecks(statusFilter, controller.signal)
       .then((rows) => {
-        if (active) setDecks(rows);
+        if (active) setState({ filter: statusFilter, rows });
       })
       .catch(() => {
-        if (active) setDecks([]);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        if (active) setState({ filter: statusFilter, rows: [] });
       });
     return () => {
       active = false;
@@ -38,11 +38,6 @@ function ReviewDecksContent() {
 
   return (
     <NeedsReviewShell>
-      {statusFilter === 'shadow' && (
-        <div className="mb-4 rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-[12.5px] font-medium text-slate-700">
-          shadow — this deck ingested normally
-        </div>
-      )}
       {loading ? (
         <div className="rounded-xl border border-[#E9DFC9] bg-[#FFFCF5] p-8 text-center text-sm text-slate-500">
           Loading held decks…
@@ -75,7 +70,7 @@ function ReviewDecksContent() {
                 <p className="text-[12.5px] text-slate-600 mt-0.5">{d.reason_text}</p>
               </div>
               <span className="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
-                {d.candidate_count} candidates
+                {d.candidate_count} {d.candidate_count === 1 ? 'candidate' : 'candidates'}
               </span>
             </div>
           ))}
