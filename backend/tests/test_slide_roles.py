@@ -240,3 +240,12 @@ def test_real_reserve_cases(mp):
         assert all(n not in u.content_slides for u in a.units)
     a = analyze_deck(_parse(_real("ZVQ - List It - Reserve.pptx"), mp))
     assert unit_at(a, 3).self_contained and unit_at(a, 68).self_contained
+
+
+def test_text_that_only_mentions_an_answer_is_not_a_divider():
+    """These slides can carry the question or the answer itself, so they must stay content."""
+    for text in ("Write your answer on the sheet", "What is the answer to this riddle?", "No answer was given by the team",
+                 "Answers coming up", "Answer follows....", "Theme answer!", "Overall answer?"):
+        slide = {"slide_number": 1, "extracted_text": text, "shapes": [], "hidden": False, "layout_name": "",
+                 "animations": [], "image_paths": []}
+        assert sr.classify_slide(slide, noise=set(), divider_art=set()).role != sr.ANSWER_MARKER, text
