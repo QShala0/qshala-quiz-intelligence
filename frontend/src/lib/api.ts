@@ -36,6 +36,9 @@ import {
   ActiveBatchResponse,
   CancelPendingResponse,
   AnomalySummary,
+  NeedsReviewCounts,
+  HeldDeckItem,
+  HeldDeckDetail,
   CostsSimpleResponse,
   CostsSummaryResponse,
   DocumentsCostResponse,
@@ -995,6 +998,34 @@ export const api = {
   getReviewCount: async (): Promise<number> => {
     const data = await api.getReviewCounts();
     return data.count;
+  },
+
+  getNeedsReviewCounts: async (signal?: AbortSignal): Promise<NeedsReviewCounts> => {
+    const res = await fetch(`${getApiBase()}/held-decks/counts`, {
+      cache: 'no-store',
+      credentials: 'include',
+      signal,
+    });
+    return handleResponse<NeedsReviewCounts>(res);
+  },
+
+  listHeldDecks: async (status?: string, signal?: AbortSignal): Promise<HeldDeckItem[]> => {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    const res = await fetch(`${getApiBase()}/held-decks${qs}`, {
+      cache: 'no-store',
+      credentials: 'include',
+      signal,
+    });
+    return handleResponse<HeldDeckItem[]>(res);
+  },
+
+  getHeldDeck: async (id: string, signal?: AbortSignal): Promise<HeldDeckDetail> => {
+    const res = await fetch(`${getApiBase()}/held-decks/${encodeURIComponent(id)}`, {
+      cache: 'no-store',
+      credentials: 'include',
+      signal,
+    });
+    return handleResponse<HeldDeckDetail>(res);
   },
 
   // Arrange the Order: enter (or, with [], clear) the correct order—and optionally items/prompt/direction.

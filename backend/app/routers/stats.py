@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, select, literal, union_all, cast, String, Integer, desc, or_
 from backend.app.database import get_db
 from backend.app.models.document import Document, Slide
+from backend.app.models.held_deck import HeldDeck
 from backend.app.models.question import Question
 from backend.app.models.quiz import Quiz
 from backend.app.schemas.stats import DashboardStatsResponse
@@ -46,6 +47,14 @@ def get_stats(db: Session = Depends(get_db)):
     )
     counts = db.execute(counts_stmt).first()
 
+    held_cand_sub = (
+        select(HeldDeck.candidate_count)
+        .where(HeldDeck.document_id == Document.id, HeldDeck.status == "resolved_salvaged")
+        .order_by(HeldDeck.resolved_at.desc(), HeldDeck.held_at.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+
     # 2. Combined recent documents and recent quizzes (1 query via typed union)
     doc_sub = select(
         literal("doc").label("kind"),
@@ -56,7 +65,7 @@ def get_stats(db: Session = Depends(get_db)):
         cast(literal(None), String).label("col_str3"),
         Document.slide_count.label("col_int1"),
         Document.question_count.label("col_int2"),
-        cast(literal(None), Integer).label("col_int3"),
+        held_cand_sub.label("col_int3"),
         cast(literal(None), Integer).label("col_int4"),
         Document.created_at.label("created_at"),
     ).order_by(Document.created_at.desc()).limit(5).subquery()
@@ -88,6 +97,7 @@ def get_stats(db: Session = Depends(get_db)):
             "filename": r.col_str1,
             "slide_count": r.col_int1,
             "question_count": r.col_int2,
+            "held_candidate_count": r.col_int3,
             "created_at": r.created_at.isoformat() if r.created_at else None,
             "status": r.col_str2,
         }

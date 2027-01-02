@@ -50,6 +50,7 @@ from backend.app.models.sharepoint_index import (  # noqa: F401
 from backend.app.models.custom_template import CustomPptTemplate  # noqa: F401
 from backend.app.models.auth import AuthTeam, AuthUser, AuthSession, AuthAudit  # noqa: F401
 from backend.app.models.prompt_history import PromptHistory  # noqa: F401
+from backend.app.models.held_deck import HeldDeck, HeldDeckCandidate  # noqa: F401
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -445,6 +446,10 @@ app.include_router(_costs_router.router)  # Also mount at /costs/* directly
 from backend.app.routers import auth as _auth_router
 app.include_router(_auth_router.router, prefix=settings.API_V1_STR)
 app.include_router(_auth_router.router)  # Also mount at /auth/* directly
+
+from backend.app.routers import held_decks as _held_decks_router
+app.include_router(_held_decks_router.router, prefix=settings.API_V1_STR)
+app.include_router(_held_decks_router.router)  # Also mount at /held-decks/* directly
 
 @app.get("/")
 @app.get("/api")

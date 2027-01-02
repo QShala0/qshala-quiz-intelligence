@@ -21,6 +21,7 @@ import SlideViewerModal from '../../components/SlideViewerModal';
 import TableSkeleton from '../../components/TableSkeleton';
 import UploadReportDialog from '../../components/UploadReportDialog';
 import SharePointSyncManager from '../../components/SharePointSyncManager';
+import ImportTabsBar from '../../components/ImportTabsBar';
 import { useUpload } from '../../context/UploadContext';
 import { useConfirm, useToast, QT, QTAnim } from '../../components/ui';
 
@@ -469,6 +470,12 @@ export default function UploadPage() {
             >
               Question Bank
             </Link>
+            <Link
+              href="/review"
+              className="inline-flex items-center justify-center rounded-lg border border-[#D8CBB0] bg-[#FFF0C7]/60 px-4 py-2 text-[13px] font-semibold text-[#1E222D] hover:bg-[#FFF0C7] transition-colors"
+            >
+              Needs Review
+            </Link>
           </div>
         </div>
       </div>
@@ -487,36 +494,12 @@ export default function UploadPage() {
         </p>
       </div>
 
-      {/* Source Mode Switcher: SharePoint Library vs Upload Files */}
-      <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200/80 w-fit">
-        <button
-          type="button"
-          onClick={() => setUploadSource('sharepoint')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-[13.5px] font-semibold transition-all cursor-pointer ${
-            uploadSource === 'sharepoint'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <Cloud className="h-4 w-4 text-blue-600" />
-          <span>SharePoint Library</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setUploadSource('local')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-[13.5px] font-semibold transition-all cursor-pointer ${
-            uploadSource === 'local'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <UploadCloud className="h-4 w-4 text-blue-600" />
-          <span>Upload Files</span>
-          {(hasActiveItems || hasActive) && uploadSource !== 'local' && (
-            <span className="flex h-2 w-2 rounded-full bg-blue-600 animate-pulse ml-0.5" title="Deck processing on platform" />
-          )}
-        </button>
-      </div>
+      {/* Sub-tabs: SharePoint Library vs Upload Files vs Needs Review */}
+      <ImportTabsBar
+        activeTab={uploadSource}
+        onSelectUploadTab={setUploadSource}
+        hasActiveUpload={hasActiveItems || hasActive}
+      />
 
       {uploadSource === 'local' ? (
         <>

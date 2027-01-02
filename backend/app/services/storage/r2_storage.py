@@ -287,6 +287,53 @@ class CloudflareR2Service:
         logger.info(f"[CloudflareR2Service] Deleted {removed} objects under {clean_prefix}")
         return removed
 
+    def quarantine_key(self, source_sha256: str, filename: str) -> str:
+        """Build a deterministic, traversal-safe R2 object key under `quarantine/` keyed by SHA-256."""
+        import os
+        import re
+        clean_sha = re.sub(r"[^a-zA-Z0-9_-]", "", (source_sha256 or "").strip().lower())
+        if not clean_sha:
+            raise ValueError("source_sha256 is required to pin a file in quarantine/")
+        base = os.path.basename((filename or "deck.pptx").replace("\\", "/"))
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")
+        if not safe_name:
+            safe_name = "deck.pptx"
+        return f"quarantine/{clean_sha}/{safe_name}"
+
+    def object_exists(self, key: str) -> bool:
+        """Return True if an object already exists at `key` in R2."""
+        if not self.is_configured or self._client is None or not key:
+            return False
+        clean_key = key.lstrip("/").replace("\\", "/")
+        try:
+            self._client.head_object(Bucket=self.bucket_name, Key=clean_key)
+            return True
+        except Exception:
+            return False
+
+    def pin_quarantine_source(
+        self,
+        source_sha256: str,
+        filename: str,
+        *,
+        file_path: Optional[Union[str, Path]] = None,
+        data: Optional[bytes] = None,
+    ) -> str:
+        """Idempotently pin an uploaded source deck under `quarantine/<source_sha256>/<filename>`.
+        Returns the R2 object key (never depends on SharePoint or local temp storage)."""
+        if not self.is_configured or self._client is None:
+            raise RuntimeError("CloudflareR2Service is not configured")
+        key = self.quarantine_key(source_sha256, filename)
+        if self.object_exists(key):
+            return key
+        if file_path is not None:
+            self.upload_file(key, str(file_path))
+        elif data is not None:
+            self.upload_bytes(key, data)
+        else:
+            raise ValueError("Either file_path or data is required to pin a quarantine source")
+        return key
+
     def download(self, key_or_url: str) -> bytes:
         if not self.is_configured or self._client is None:
             raise RuntimeError("CloudflareR2Service is not configured")

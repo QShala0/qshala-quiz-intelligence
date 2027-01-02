@@ -66,9 +66,10 @@ function sameList(a: HistoricalQuestion[], b: HistoricalQuestion[]): boolean {
 export function useVaultQuestions(
   initialTopic: string,
   setSelectedDuplicateForReview: (q: HistoricalQuestion | null) => void,
-  initialDeckId: string = ''
+  initialDeckId: string = '',
+  initialTab: 'all' | 'duplicates' | 'review' = 'all'
 ) {
-  const [activeTab, setActiveTab] = useState<'all' | 'duplicates' | 'review'>('all');
+  const [activeTab, setActiveTab] = useState<'all' | 'duplicates' | 'review'>(initialTab);
   const [reviewKind, setReviewKind] = useState<'all' | 'format' | 'tag'>('all');
   const [duplicateCount, setDuplicateCount] = useState<number>(() => rememberedMeta?.dups ?? 0);
   const [reviewCount, setReviewCount] = useState<number>(() => rememberedMeta?.review ?? 0);
@@ -343,6 +344,7 @@ export function useVaultQuestions(
     if (activeTab === 'review') {
       setQuestions((prev) => prev.filter((item) => item.id !== updated.id));
       setReviewCount((prev) => Math.max(0, prev - 1));
+      window.dispatchEvent(new CustomEvent('qshala:review-counts-changed'));
       return;
     }
     setQuestions((prev) =>
@@ -372,6 +374,7 @@ export function useVaultQuestions(
         setReviewCount(counts.count);
         setReviewFormatCount(counts.format_count);
         setReviewTagCount(counts.tag_count);
+        window.dispatchEvent(new CustomEvent('qshala:review-counts-changed'));
       } catch { /* best-effort */ }
     } catch (err) {
       console.error('Failed to confirm the format reading:', err);
@@ -387,6 +390,7 @@ export function useVaultQuestions(
       clearVaultCache();
       setQuestions((prev) => prev.filter((q) => q.id !== questionId));
       setReviewCount((prev) => Math.max(0, prev - 1));
+      window.dispatchEvent(new CustomEvent('qshala:review-counts-changed'));
     } catch (err) {
       console.error('Failed to accept review question:', err);
     } finally {
@@ -421,6 +425,7 @@ export function useVaultQuestions(
       setDuplicateCount((prev) => Math.max(0, prev - 1));
     } else if (activeTab === 'review') {
       setReviewCount((prev) => Math.max(0, prev - 1));
+      window.dispatchEvent(new CustomEvent('qshala:review-counts-changed'));
     }
   };
 

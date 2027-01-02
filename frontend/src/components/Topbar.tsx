@@ -11,6 +11,7 @@ import { NAV_ITEMS } from './Sidebar';
 /** Live page name for the breadcrumb (falls back to the nearest nav section). */
 function currentSection(pathname: string): string {
   if (pathname.startsWith('/design')) return 'Brand Kit';
+  if (pathname === '/review' || pathname.startsWith('/review/')) return 'Import / Needs Review';
   const hit = NAV_ITEMS.filter((n) => (n.href === '/' ? pathname === '/' : pathname.startsWith(n.href))).sort(
     (a, b) => b.href.length - a.href.length,
   )[0];

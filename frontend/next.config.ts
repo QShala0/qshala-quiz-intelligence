@@ -16,6 +16,21 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  async redirects() {
+    return [
+      {
+        source: "/knowledge-base",
+        has: [{ type: "query", key: "tab", value: "review" }],
+        destination: "/review/questions",
+        permanent: true,
+      },
+      {
+        source: "/needs-review",
+        destination: "/review/questions",
+        permanent: true,
+      },
+    ];
+  },
   async rewrites() {
     const cloudRunBackend = "https://qshala-quiz-intelligence-238470261844.asia-southeast1.run.app/api/:path*";
     const rewrites = [
