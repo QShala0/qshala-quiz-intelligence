@@ -64,75 +64,72 @@ export default function NeedsReviewShell({ children }: NeedsReviewShellProps) {
         <ImportTabsBar activeTab="review" />
       </div>
 
-      <div className="border-b border-[#E9DFC9] pb-5 space-y-4">
-        <div className="flex flex-col gap-1">
+      <div className="border-b border-[#E9DFC9] pb-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-[14px] text-[#4B5263] tabular-nums" data-testid="needs-review-summary">
             {counts
-              ? `${qCount.toLocaleString()} ${qCount === 1 ? 'question' : 'questions'} · ${dCount.toLocaleString()} ${dCount === 1 ? 'deck' : 'decks'}`
+              ? `${dCount.toLocaleString()} ${dCount === 1 ? 'deck' : 'decks'} · ${qCount.toLocaleString()} ${qCount === 1 ? 'question' : 'questions'}`
               : countsUnavailable
                 ? 'Sign in to view review counts'
                 : 'Loading review counts…'}
           </p>
-        </div>
-
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <nav
-            className="inline-flex flex-wrap items-center gap-1.5 rounded-2xl border border-[#D8CBB0] bg-[#FFFCF5] p-1.5 shadow-sm w-fit"
-            aria-label="Needs Review sections"
-          >
-            <Link
-              href="/review/questions"
-              aria-current={!isDecksTab ? 'page' : undefined}
-              className={`inline-flex items-center gap-2.5 rounded-xl border px-4 py-2 text-[14px] transition-all ${
-                !isDecksTab
-                  ? 'border-[#F8B42C] bg-[#FFF0C7] font-bold text-[#1E222D] shadow-xs'
-                  : 'border-transparent font-semibold text-[#4B5263] hover:bg-[#FFF6E0] hover:text-[#1E222D]'
-              }`}
-            >
-              <HelpCircle className="h-4 w-4 shrink-0" />
-              <span>Questions</span>
-              <span
-                className={`rounded-full px-2 py-0.5 text-[11.5px] font-bold tabular-nums leading-none ${
-                  !isDecksTab
-                    ? 'bg-[#FFFCF5] text-[#1E222D] border border-[#F8B42C]/50'
-                    : 'bg-[#E9DFC9]/70 text-[#4B5263]'
-                }`}
-              >
-                {counts ? qCount.toLocaleString() : '—'}
-              </span>
-            </Link>
-
-            <Link
-              href="/review/decks"
-              aria-current={isDecksTab ? 'page' : undefined}
-              className={`inline-flex items-center gap-2.5 rounded-xl border px-4 py-2 text-[14px] transition-all ${
-                isDecksTab
-                  ? 'border-[#F8B42C] bg-[#FFF0C7] font-bold text-[#1E222D] shadow-xs'
-                  : 'border-transparent font-semibold text-[#4B5263] hover:bg-[#FFF6E0] hover:text-[#1E222D]'
-              }`}
-            >
-              <Layers className="h-4 w-4 shrink-0" />
-              <span>Decks</span>
-              <span
-                className={`rounded-full px-2 py-0.5 text-[11.5px] font-bold tabular-nums leading-none ${
-                  isDecksTab
-                    ? 'bg-[#FFFCF5] text-[#1E222D] border border-[#F8B42C]/50'
-                    : dCount > 0
-                      ? 'bg-[#FFF0C7] text-[#1E222D] border border-[#F8B42C]/60'
-                      : 'bg-[#E9DFC9]/70 text-[#4B5263]'
-                }`}
-              >
-                {counts ? dCount.toLocaleString() : '—'}
-              </span>
-            </Link>
-          </nav>
-
           <p className="text-[12.5px] text-[#686D7B]">
             {isDecksTab
               ? 'Whole decks stopped before entering the bank.'
               : 'Individual bank questions flagged for format, answer, or media checks.'}
           </p>
         </div>
+
+        <nav
+          className="grid w-full grid-cols-2 gap-2 rounded-2xl border border-[#D8CBB0] bg-[#FFFCF5] p-1.5 shadow-sm"
+          aria-label="Needs Review sections"
+        >
+          <Link
+            href="/review/decks"
+            aria-current={isDecksTab ? 'page' : undefined}
+            className={`inline-flex w-full items-center justify-center gap-2.5 rounded-xl border px-6 py-2 text-[14px] transition-all ${
+              isDecksTab
+                ? 'border-[#F8B42C] bg-[#FFF0C7] font-bold text-[#1E222D] shadow-xs'
+                : 'border-transparent font-semibold text-[#4B5263] hover:bg-[#FFF6E0] hover:text-[#1E222D]'
+            }`}
+          >
+            <Layers className="h-4 w-4 shrink-0" />
+            <span>Decks</span>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11.5px] font-bold tabular-nums leading-none ${
+                isDecksTab
+                  ? 'bg-[#FFFCF5] text-[#1E222D] border border-[#F8B42C]/50'
+                  : dCount > 0
+                    ? 'bg-[#FFF0C7] text-[#1E222D] border border-[#F8B42C]/60'
+                    : 'bg-[#E9DFC9]/70 text-[#4B5263]'
+              }`}
+            >
+              {counts ? dCount.toLocaleString() : '—'}
+            </span>
+          </Link>
+
+          <Link
+            href="/review/questions"
+            aria-current={!isDecksTab ? 'page' : undefined}
+            className={`inline-flex w-full items-center justify-center gap-2.5 rounded-xl border px-6 py-2 text-[14px] transition-all ${
+              !isDecksTab
+                ? 'border-[#F8B42C] bg-[#FFF0C7] font-bold text-[#1E222D] shadow-xs'
+                : 'border-transparent font-semibold text-[#4B5263] hover:bg-[#FFF6E0] hover:text-[#1E222D]'
+            }`}
+          >
+            <HelpCircle className="h-4 w-4 shrink-0" />
+            <span>Questions</span>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11.5px] font-bold tabular-nums leading-none ${
+                !isDecksTab
+                  ? 'bg-[#FFFCF5] text-[#1E222D] border border-[#F8B42C]/50'
+                  : 'bg-[#E9DFC9]/70 text-[#4B5263]'
+              }`}
+            >
+              {counts ? qCount.toLocaleString() : '—'}
+            </span>
+          </Link>
+        </nav>
       </div>
 
       <div>{children}</div>
