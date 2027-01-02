@@ -19,7 +19,7 @@ import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Set, Union
 
 import httpx
 from pydantic import BaseModel, Field
@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.config import settings
 from backend.app.models.document import Document
+from backend.app.models.held_deck import HeldDeck
 from backend.app.models.sharepoint import SharePointFile, SharePointAllowedFolder
 from backend.app.services.deck_names import normalize_deck_name, existing_deck_names, find_deck_in_index
 from backend.app.services.storage import r2_storage
@@ -324,6 +325,12 @@ def classify(db: Session, cands: List[Dict[str, Any]]) -> None:
                   .order_by(Document.uploaded_at.asc()).all()):
             latest_doc[d.sharepoint_file_id] = d
 
+    active_holds: Set[str] = set()
+    held_doc_ids = [d.id for d in latest_doc.values() if d.processing_status == "HELD"]
+    for part in _chunks(held_doc_ids):
+        active_holds.update(r[0] for r in db.query(HeldDeck.document_id)
+                            .filter(HeldDeck.document_id.in_(part), HeldDeck.status == "held").all())
+
     for c in cands:
         t = tracked.get(c["id"])
         c["match_document_id"] = None
@@ -340,7 +347,7 @@ def classify(db: Session, cands: List[Dict[str, Any]]) -> None:
             if t.sync_status in ("SELECTED", "TRANSFERRING") and same:
                 c["status"] = "IN_PROGRESS"
                 continue
-            if t.sync_status in ("QUEUED", "COMPLETED"):
+            if t.sync_status in ("QUEUED", "COMPLETED", "HELD"):
                 doc = latest_doc.get(c["id"])
                 if doc is None:
                     if name_match is not None:
@@ -350,6 +357,16 @@ def classify(db: Session, cands: List[Dict[str, Any]]) -> None:
                         c["status"] = "NEW"                      # its deck was deleted: import it again
                 elif doc.processing_status in ("FAILED", "CANCELLED"):
                     c["status"] = "RETRY"
+                elif doc.processing_status == "HELD" and same:
+                    # Not RETRY: folder imports take every RETRY file, so held decks would fill each batch again.
+                    # Discarding the hold in Needs Review, or changing the file, makes it importable.
+                    if doc.id in active_holds:
+                        c["status"] = "HELD"
+                    elif name_match is not None:
+                        c["status"] = "ALREADY_IMPORTED"
+                        c["match_document_id"] = name_match.id
+                    else:
+                        c["status"] = "NEW"
                 else:
                     c["status"] = "ALREADY_IMPORTED" if same else "CHANGED"
                     if c["status"] == "ALREADY_IMPORTED":

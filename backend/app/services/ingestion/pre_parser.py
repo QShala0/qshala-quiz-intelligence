@@ -10,17 +10,22 @@ from __future__ import annotations
 
 import logging
 import os
+import posixpath
 import re
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 from backend.app.services.ingestion.deck_gate import GateEvaluation, slide_has_secret
 
 logger = logging.getLogger(__name__)
 
 PRE_PARSER_VERSION = "preparse-v1"
+
+_A_NS = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_P_NS = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+_R_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 
 _COLLATERAL_TEXT_RE = re.compile(
     r"facilitator\s*do\s*:|behavior\s+narration|behaviour\s+narration|"
@@ -65,22 +70,50 @@ class PreParserResult:
 
 
 def _extract_xml_text(xml_bytes: bytes) -> str:
-    """Extract concatenated `<a:t>` / paragraph text nodes from a PPTX slide or notes XML."""
+    """Extract slide or notes text, one line per paragraph.
+
+    PowerPoint splits a paragraph into runs wherever formatting changes, even inside a word, so runs are joined
+    without a separator: "Pass" + "word: x" must read as "Password: x" or the credential scan misses it.
+    """
     try:
         root = ET.fromstring(xml_bytes)
     except ET.ParseError:
         return ""
-    texts: List[str] = []
-    for elem in root.iter():
-        if elem.tag.endswith("}t") or elem.tag == "t":
-            if elem.text:
-                texts.append(elem.text)
-    return "\n".join(texts).strip()
+    lines: List[str] = []
+    for para in root.iter(f"{_A_NS}p"):
+        parts: List[str] = []
+        for elem in para.iter():
+            if elem.tag == f"{_A_NS}t":
+                parts.append(elem.text or "")
+            elif elem.tag == f"{_A_NS}br":
+                parts.append("\n")
+        line = "".join(parts).strip()
+        if line:
+            lines.append(line)
+    return "\n".join(lines)
 
 
 def _slide_sort_key(name: str) -> int:
     m = re.search(r"slide(\d+)\.xml$", name)
     return int(m.group(1)) if m else 0
+
+
+def _ordered_slide_names(zf: zipfile.ZipFile, names: Set[str]) -> List[str]:
+    """Slide parts in the order people see them. File numbers keep the creation order, so a moved slide would be
+    reported under the wrong number. Falls back to file order when the presentation part cannot be read."""
+    by_file = sorted((n for n in names if re.match(r"^ppt/slides/slide\d+\.xml$", n)), key=_slide_sort_key)
+    try:
+        rels = {
+            r.attrib.get("Id"): posixpath.normpath(posixpath.join("ppt", r.attrib.get("Target", ""))).lstrip("/")
+            for r in ET.fromstring(zf.read("ppt/_rels/presentation.xml.rels"))
+        }
+        root = ET.fromstring(zf.read("ppt/presentation.xml"))
+        shown = [rels.get(s.attrib.get(f"{_R_NS}id")) for s in root.iter(f"{_P_NS}sldId")]
+    except (KeyError, ET.ParseError):
+        return by_file
+    if not shown or any(n not in names for n in shown):
+        return by_file
+    return [n for n in shown if n]
 
 
 def scan_pptx_raw_slides(file_path: str) -> List[Dict[str, Any]]:
@@ -91,11 +124,8 @@ def scan_pptx_raw_slides(file_path: str) -> List[Dict[str, Any]]:
         raise ValueError("Uploaded file is 0 bytes")
 
     with zipfile.ZipFile(file_path, "r") as zf:
-        names = zf.namelist()
-        slide_names = sorted(
-            (n for n in names if re.match(r"^ppt/slides/slide\d+\.xml$", n)),
-            key=_slide_sort_key,
-        )
+        names = set(zf.namelist())
+        slide_names = _ordered_slide_names(zf, names)
         if not slide_names:
             return []
 

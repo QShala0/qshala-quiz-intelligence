@@ -963,6 +963,8 @@ def cancel_ingestion(document_id: str, db: Session = Depends(get_db)):
         return {"status": "CANCELLED", "detail": "Document already removed."}
     if doc.processing_status == "COMPLETED":
         raise HTTPException(status_code=409, detail="Ingestion already completed; delete the document instead.")
+    if doc.processing_status == "HELD":
+        raise HTTPException(status_code=409, detail="This deck is held for review; discard it in Needs Review instead.")
 
     request_doc_cancel(document_id)
     # Also set the DB flag: if ingestion is running in a separate worker process (Cloud Run Job

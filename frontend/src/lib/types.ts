@@ -799,7 +799,7 @@ export interface SpHideFolderResponse {
 }
 
 // ---- SharePoint selective importer ----
-export type SpItemStatus = 'NEW' | 'CHANGED' | 'RETRY' | 'ALREADY_IMPORTED' | 'IN_PROGRESS' | 'POSSIBLE_DUPLICATE';
+export type SpItemStatus = 'NEW' | 'CHANGED' | 'RETRY' | 'ALREADY_IMPORTED' | 'IN_PROGRESS' | 'POSSIBLE_DUPLICATE' | 'HELD';
 export interface SpConfig {
   configured: boolean;
   has_credentials: boolean;

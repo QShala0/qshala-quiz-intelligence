@@ -600,7 +600,7 @@ def cancel_job(job_id: str, db: Session = Depends(get_db)):
     if not job:
         raise HTTPException(status_code=404, detail="Ingestion job not found")
 
-    if job.status in ("COMPLETED", "FAILED", "CANCELLED", "CANCELLING"):
+    if job.status in ("COMPLETED", "HELD", "FAILED", "CANCELLED", "CANCELLING"):
         return {"message": "Job already in terminal or cancelling status", "job": to_job_dict(job)}
 
     now = datetime.now(timezone.utc)

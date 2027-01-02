@@ -59,6 +59,10 @@ _CREDENTIALS_HEADER_RE = re.compile(r"\bcredentials?\s*[:=\-]", re.IGNORECASE)
 _LOGIN_WORD_RE = re.compile(r"\b(?:login|sign[\s\-]*in)\b", re.IGNORECASE)
 
 
+class DeckGateError(RuntimeError):
+    """Hold mode could not check the deck or save its hold, so the deck must not be ingested."""
+
+
 @dataclass(frozen=True)
 class GateEvaluation:
     """Pure evaluation output of the deck gate."""
@@ -153,6 +157,10 @@ def evaluate_deck_gate(
             f"unpaired_markers={len(deck_check.get('answer_slides_without_question') or [])}, "
             f"held={deck_check.get('held', 0)})"
         )
+    elif extracted_count and not any((q.get("answer") or "").strip() for q in extracted_questions):
+        # deck_check needs two questions before it judges a whole deck; a deck whose only question has no answer
+        # has nothing usable in it either.
+        by_code["BULK_FAULT"] = f"None of the {extracted_count} extracted question(s) has an answer"
 
     yield_ratio: Optional[float] = (extracted_count / q_slides) if q_slides > 0 else None
     if q_slides >= YIELD_GAP_MIN_Q_SLIDES and yield_ratio is not None:
@@ -271,6 +279,10 @@ def record_held_deck(
         return None
 
     clean_status = "shadow" if status == "shadow" else "held"
+    if any(code == "SECRET_IN_DECK" for code, _ in evaluation.reasons) or evaluation.reason_code == "SECRET_IN_DECK":
+        # A candidate can carry the credential in any text field, so a deck with a secret stores none of them
+        # (the pre-parser path has none either). The pinned source deck stays available for review.
+        extracted_questions = []
     filename = str(getattr(doc, "filename", None) or "deck.pptx")[:255]
     sha = _resolve_sha256(doc, source_path, source_sha256)
 
@@ -315,6 +327,11 @@ def record_held_deck(
             prior.status = "resolved_deleted"
             prior.resolved_at = now
             prior.resolution = "Superseded by newer upload of same file"
+
+    elif doc_id:
+        # Shadow mode carries on after the pre-parser, so the deck gate can record the same deck again: keep the latest.
+        for earlier in db.query(HeldDeck).filter(HeldDeck.document_id == doc_id, HeldDeck.status == "shadow").all():
+            db.delete(earlier)
 
     held_deck = HeldDeck(
         filename=filename,
@@ -396,6 +413,9 @@ def run_deck_gate(
 
     Returns the persisted `HeldDeck` when `mode == 'hold'` and triggered; returns `None` when
     clean, in `'shadow'` mode (recorded in a savepoint), or when `'off'`.
+
+    Raises `DeckGateError` in hold mode when the check or the save fails: ingesting a deck that should have been
+    held (possibly with credentials in it) is worse than a failed upload, which can be retried.
     """
     from backend.app.config import settings
 
@@ -429,6 +449,10 @@ def run_deck_gate(
             )
         return held if effective_mode == "hold" else None
     except Exception as exc:
+        if effective_mode == "hold":
+            logger.error("deck gate failed for doc=%s, deck not ingested: %s", getattr(doc, "id", None), type(exc).__name__)
+            # `from None`: a database error quotes its parameters, which can hold slide text.
+            raise DeckGateError("The deck safety check could not be completed, so nothing was imported. Please retry.") from None
         logger.warning(
             "deck gate skipped safely for doc=%s mode=%s: %s",
             getattr(doc, "id", None),

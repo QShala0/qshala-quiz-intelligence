@@ -85,6 +85,11 @@ const STATUS_STYLE: Record<SpItemStatus, { label: string; cls: string; dotCls: s
     cls: 'border-amber-300 bg-amber-50 text-amber-800',
     dotCls: 'bg-amber-500'
   },
+  HELD: {
+    label: 'Held for review',
+    cls: 'border-slate-300 bg-slate-100 text-slate-700',
+    dotCls: 'bg-slate-500'
+  },
 };
 
 const mb = (bytes: number) =>

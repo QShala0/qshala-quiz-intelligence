@@ -19,12 +19,22 @@ from typing import Dict, List
 os.environ["STARTUP_MAINTENANCE_MODE"] = "off"
 os.environ["REQUIRE_POSTGRES"] = "0"
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
-for _r2_var in ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET_NAME", "R2_PUBLIC_BASE_URL"):
-    os.environ[_r2_var] = ""
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
+
+from backend.app.config import settings  # noqa: E402
+from backend.app.services.storage import r2_storage  # noqa: E402
+
+# Blank environment variables do not override .env, so R2 and Gemini are switched off on the settings object itself.
+# Without this the parser uploads a deck's pictures to the real bucket.
+for _name in ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET_NAME", "R2_PUBLIC_BASE_URL",
+              "GEMINI_API_KEY"):
+    setattr(settings, _name, None)
+r2_storage._global_r2_service = None
+if r2_storage.get_media_storage() is not None:
+    raise SystemExit("R2 is still configured; refusing to run a check that promises zero uploads.")
 
 from backend.app.services.ingestion.deck_gate import (  # noqa: E402
     YIELD_GAP_HIGH_RATIO,
