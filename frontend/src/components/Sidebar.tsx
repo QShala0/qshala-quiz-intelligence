@@ -30,13 +30,30 @@ const QUIPS = [
   'Ask me anything. Well, mostly quiz things.',
 ];
 
-export const NAV_ITEMS = [
+export interface NavSubItem {
+  label: string;
+  href: string;
+  icon: typeof Home;
+}
+
+export interface NavItem {
+  label: string;
+  href: string;
+  icon: typeof Home;
+  children?: NavSubItem[];
+}
+
+export const NAV_ITEMS: NavItem[] = [
   { label: 'Dashboard', href: '/', icon: Home },
   { label: 'Questions', href: '/knowledge-base', icon: BookOpen },
   { label: 'Create Quiz', href: '/generate', icon: Sparkles },
   { label: 'Generated Quizzes', href: '/quizzes', icon: FileText },
-  { label: 'Import', href: '/uploads', icon: UploadCloud },
-  { label: 'Needs Review', href: '/review', icon: ShieldAlert },
+  {
+    label: 'Import',
+    href: '/uploads',
+    icon: UploadCloud,
+    children: [{ label: 'Needs Review', href: '/review', icon: ShieldAlert }],
+  },
   { label: 'Settings', href: '/settings', icon: Settings },
 ];
 
@@ -132,50 +149,93 @@ export default function Sidebar() {
       <nav className={`flex-1 space-y-1 py-4 pb-4 ${isCollapsed ? 'px-2' : 'px-3'}`} aria-label="Main">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          const isActive =
+          const isDirectActive =
             item.href === '/' ? pathname === '/' : pathname === item.href || pathname.startsWith(`${item.href}/`);
+          const hasActiveChild = Boolean(
+            item.children?.some((c) => pathname === c.href || pathname.startsWith(`${c.href}/`)),
+          );
+          const isParentHighlight = isDirectActive || hasActiveChild;
 
           return (
-            <Link
-              key={item.href}
-              href={item.href}
-              title={isCollapsed ? item.label : undefined}
-              aria-current={isActive ? 'page' : undefined}
-              className={`group flex items-center rounded-xl border transition-all ${
-                isCollapsed ? 'h-10 w-full justify-center px-0' : 'gap-2.5 px-3 py-2 text-[13.5px] whitespace-nowrap'
-              } ${
-                isActive
-                  ? 'border-amber-400 bg-amber-100/70 font-bold text-slate-900 shadow-xs'
-                  : 'border-transparent font-medium text-slate-700 hover:bg-amber-50 hover:text-slate-900'
-              }`}
-            >
-              <Icon
-                className={`h-4 w-4 shrink-0 transition-transform group-hover:scale-105 ${
-                  isActive ? 'text-slate-900' : 'text-slate-500 group-hover:text-slate-900'
+            <div key={item.href} className="space-y-1">
+              <Link
+                href={item.href}
+                title={isCollapsed ? item.label : undefined}
+                aria-current={isDirectActive ? 'page' : undefined}
+                className={`group flex items-center rounded-xl border transition-all ${
+                  isCollapsed ? 'h-10 w-full justify-center px-0' : 'gap-2.5 px-3 py-2 text-[13.5px] whitespace-nowrap'
+                } ${
+                  isDirectActive
+                    ? 'border-amber-400 bg-amber-100/70 font-bold text-slate-900 shadow-xs'
+                    : hasActiveChild
+                      ? 'border-amber-200/80 bg-amber-50/70 font-semibold text-slate-900'
+                      : 'border-transparent font-medium text-slate-700 hover:bg-amber-50 hover:text-slate-900'
                 }`}
-              />
-              {!isCollapsed && (
-                <>
-                  <span className="truncate">{item.label}</span>
-                  {item.href === '/review' && badgeCount > 0 && (
-                    <span
-                      className="ml-auto rounded-full bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold leading-none text-amber-950"
-                      data-testid="nav-held-decks-badge"
-                    >
-                      {badgeCount}
-                    </span>
-                  )}
-                </>
-              )}
-              {isCollapsed && item.href === '/review' && badgeCount > 0 && (
-                <span
-                  className="sr-only"
-                  data-testid="nav-held-decks-badge"
+              >
+                <Icon
+                  className={`h-4 w-4 shrink-0 transition-transform group-hover:scale-105 ${
+                    isParentHighlight ? 'text-slate-900' : 'text-slate-500 group-hover:text-slate-900'
+                  }`}
+                />
+                {!isCollapsed && <span className="truncate">{item.label}</span>}
+              </Link>
+
+              {item.children && item.children.length > 0 && (
+                <div
+                  className={
+                    isCollapsed
+                      ? 'flex flex-col items-center gap-1'
+                      : 'ml-4 border-l-2 border-[#E9DFC9] pl-2.5 space-y-1'
+                  }
                 >
-                  {badgeCount}
-                </span>
+                  {item.children.map((sub) => {
+                    const SubIcon = sub.icon;
+                    const isSubActive = pathname === sub.href || pathname.startsWith(`${sub.href}/`);
+                    return (
+                      <Link
+                        key={sub.href}
+                        href={sub.href}
+                        title={isCollapsed ? `${item.label} — ${sub.label}` : undefined}
+                        aria-current={isSubActive ? 'page' : undefined}
+                        className={`group flex items-center rounded-lg border transition-all ${
+                          isCollapsed
+                            ? 'h-8 w-8 justify-center px-0'
+                            : 'gap-2 px-2.5 py-1.5 text-[12.5px] whitespace-nowrap'
+                        } ${
+                          isSubActive
+                            ? 'border-amber-400 bg-amber-100/70 font-bold text-slate-900 shadow-xs'
+                            : 'border-transparent font-medium text-slate-600 hover:bg-amber-50 hover:text-slate-900'
+                        }`}
+                      >
+                        <SubIcon
+                          className={`h-3.5 w-3.5 shrink-0 transition-transform group-hover:scale-105 ${
+                            isSubActive ? 'text-slate-900' : 'text-slate-500 group-hover:text-slate-900'
+                          }`}
+                        />
+                        {!isCollapsed && (
+                          <>
+                            <span className="truncate">{sub.label}</span>
+                            {sub.href === '/review' && badgeCount > 0 && (
+                              <span
+                                className="ml-auto rounded-full bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold leading-none text-amber-950"
+                                data-testid="nav-held-decks-badge"
+                              >
+                                {badgeCount}
+                              </span>
+                            )}
+                          </>
+                        )}
+                        {isCollapsed && sub.href === '/review' && badgeCount > 0 && (
+                          <span className="sr-only" data-testid="nav-held-decks-badge">
+                            {badgeCount}
+                          </span>
+                        )}
+                      </Link>
+                    );
+                  })}
+                </div>
               )}
-            </Link>
+            </div>
           );
         })}
       </nav>

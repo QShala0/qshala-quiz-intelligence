@@ -469,6 +469,12 @@ export default function UploadPage() {
             >
               Question Bank
             </Link>
+            <Link
+              href="/review"
+              className="inline-flex items-center justify-center rounded-lg border border-[#D8CBB0] bg-[#FFF0C7]/60 px-4 py-2 text-[13px] font-semibold text-[#1E222D] hover:bg-[#FFF0C7] transition-colors"
+            >
+              Needs Review
+            </Link>
           </div>
         </div>
       </div>

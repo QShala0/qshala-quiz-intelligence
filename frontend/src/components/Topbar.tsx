@@ -11,9 +11,13 @@ import { NAV_ITEMS } from './Sidebar';
 /** Live page name for the breadcrumb (falls back to the nearest nav section). */
 function currentSection(pathname: string): string {
   if (pathname.startsWith('/design')) return 'Brand Kit';
-  const hit = NAV_ITEMS.filter((n) => (n.href === '/' ? pathname === '/' : pathname.startsWith(n.href))).sort(
-    (a, b) => b.href.length - a.href.length,
-  )[0];
+  const allEntries = NAV_ITEMS.flatMap((n) => [
+    { label: n.label, href: n.href },
+    ...(n.children ?? []).map((c) => ({ label: `${n.label} / ${c.label}`, href: c.href })),
+  ]);
+  const hit = allEntries
+    .filter((n) => (n.href === '/' ? pathname === '/' : pathname.startsWith(n.href)))
+    .sort((a, b) => b.href.length - a.href.length)[0];
   return hit?.label ?? 'Workspace';
 }
 
