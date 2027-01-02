@@ -88,7 +88,9 @@ def _slide_text_blob(slide: Dict[str, Any]) -> str:
 
 
 def slide_has_secret(slide: Dict[str, Any]) -> bool:
-    """Return True if raw text on a single slide looks like embedded login credentials."""
+    """Return True if raw text on a single slide looks like embedded login credentials, or did before redaction."""
+    if slide.get("credentials_redacted"):
+        return True
     blob = _slide_text_blob(slide)
     if not blob:
         return False
@@ -99,6 +101,38 @@ def slide_has_secret(slide: Dict[str, Any]) -> bool:
     if _CREDENTIALS_HEADER_RE.search(blob) and _LOGIN_WORD_RE.search(blob):
         return True
     return False
+
+
+def redact_secret_slides(slides: Sequence[Dict[str, Any]], known: Sequence[Any] = ()) -> List[int]:
+    """Blank every slide that carries login credentials, in place, and return their numbers.
+
+    Runs in every gate mode, before anything is stored, logged or sent to an AI model: whether a deck is blocked must
+    not decide whether its passwords are kept. The whole slide goes (text, notes, shapes, pictures), because a
+    credential can sit in any of them. `known` adds slides found by the pre-parser. The flag left on the slide keeps
+    SECRET_IN_DECK firing afterwards.
+    """
+    flagged = {str(n) for n in known}
+    numbers: List[int] = []
+    for idx, slide in enumerate(slides):
+        number = slide.get("slide_number") if slide.get("slide_number") is not None else idx + 1
+        if str(number) not in flagged and not slide_has_secret(slide):
+            continue
+        for key, value in list(slide.items()):
+            if key in ("slide_number", "hidden", "metadata_json"):
+                continue
+            if isinstance(value, bool):
+                slide[key] = False
+            elif isinstance(value, str):
+                slide[key] = ""
+            elif isinstance(value, (list, tuple)):
+                slide[key] = []
+            elif isinstance(value, dict):
+                slide[key] = {}
+        slide["title"] = f"Slide {number}"
+        slide["credentials_redacted"] = True
+        slide["metadata_json"] = {**(slide.get("metadata_json") or {}), "image_count": 0, "credentials_redacted": True}
+        numbers.append(number)
+    return numbers
 
 
 def evaluate_deck_gate(

@@ -416,7 +416,7 @@ class IngestionPipeline:
                 )
 
             # Stage 0: Pre-Parser Preflight (₹0 AI cost, runs before media extraction & Slide DB commit)
-            from backend.app.services.ingestion.deck_gate import run_deck_gate
+            from backend.app.services.ingestion.deck_gate import redact_secret_slides, run_deck_gate
             from backend.app.services.ingestion.pre_parser import run_pre_parser
 
             INGESTION_STATUS_REGISTRY[document_id].update({
@@ -517,6 +517,13 @@ class IngestionPipeline:
 
             raise_if_cancelled(document_id)
             progress.event(INGESTION_STATUS_REGISTRY[document_id], f"Read {len(raw_slides)} slides and saved their pictures")
+
+            # Login details never go further than this point, in any gate mode (shadow and off carry on with the deck).
+            _redacted = redact_secret_slides(raw_slides, pre_res.secret_slides)
+            if _redacted:
+                progress.event(INGESTION_STATUS_REGISTRY[document_id],
+                               f"Removed the content of {len(_redacted)} slide(s) with login details: "
+                               f"{', '.join(str(n) for n in _redacted[:10])}")
 
             # Classify each slide using 2-pass contextual deck classifier
             classified_slides = []

@@ -2,6 +2,7 @@
 deck must behave as a finished state everywhere."""
 import asyncio
 import os
+import sqlite3
 import subprocess
 import sys
 import uuid
@@ -12,7 +13,7 @@ from fastapi.testclient import TestClient
 from pptx import Presentation
 
 from backend.app.config import settings
-from backend.app.database import SessionLocal
+from backend.app.database import SessionLocal, engine
 from backend.app.main import app
 from backend.app.models.document import Document, Slide
 from backend.app.models.held_deck import HeldDeck, HeldDeckCandidate
@@ -222,3 +223,94 @@ def test_deck_with_one_question_is_held_only_when_it_has_no_answer(answer, held)
         extracted_questions=[{"question_text": "Which planet is red?", "answer": answer}], deck_check={"whole_deck_held": False})
     assert ev.triggered is held
     assert ev.reason_code == ("BULK_FAULT" if held else None)
+
+
+def _tables_containing(needle: str):
+    """Every table with the text anywhere in it, so a new place to store slide text cannot slip past this test."""
+    con = sqlite3.connect(engine.url.database)
+    try:
+        tables = [r[0] for r in con.execute("select name from sqlite_master where type = 'table'")]
+        return [t for t in tables if any(needle in repr(row) for row in con.execute(f'select * from "{t}"'))]
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("mode", ["hold", "shadow", "off"])
+@pytest.mark.parametrize("pre_parser_sees_it", [True, False])
+def test_credentials_are_never_stored_logged_or_sent_to_ai(tmp_path, monkeypatch, made, caplog, mode, pre_parser_sees_it):
+    from backend.app.services.ai.local_provider import LocalEmbeddingProvider, LocalLLMProvider
+    from backend.app.services.ingestion import pre_parser
+    secret = f"Leak{uuid.uuid4().hex[:10]}!"
+    if not pre_parser_sees_it:
+        monkeypatch.setattr(pre_parser, "slide_has_secret", lambda slide: False)
+    sent = []
+    for cls in (LocalEmbeddingProvider, LocalLLMProvider):
+        for name in [n for n in dir(cls) if not n.startswith("_") and asyncio.iscoroutinefunction(getattr(cls, n))]:
+            def spy(original):
+                async def call(self, *a, **k):
+                    sent.append(repr((a, k)))
+                    return await original(self, *a, **k)
+                return call
+            monkeypatch.setattr(cls, name, spy(getattr(cls, name)))
+    caplog.set_level("DEBUG")
+
+    deck = _deck(tmp_path / f"{mode}.pptx", ["Which portal uses login: quiz.master@example.invalid Password: ", secret, " today?"])
+    doc_id = _ingest(monkeypatch, made, deck, mode=mode)
+
+    assert _tables_containing(secret) == []
+    assert secret not in caplog.text
+    assert secret not in str(INGESTION_STATUS_REGISTRY[doc_id])
+    assert not any(secret in call for call in sent)
+    db = SessionLocal()
+    try:
+        assert db.get(Document, doc_id).processing_status == ("HELD" if mode == "hold" else "COMPLETED")
+        held = db.query(HeldDeck).filter(HeldDeck.document_id == doc_id).all()
+        assert [(h.status, h.reason_code) for h in held] == ([] if mode == "off" else [
+            ("held" if mode == "hold" else "shadow", "SECRET_IN_DECK")])
+        if mode != "hold":                                   # only the slide with the credential is lost
+            assert db.query(Question).filter(Question.document_id == doc_id).count() == 9
+            assert db.query(Slide).filter(Slide.document_id == doc_id).count() == 20
+            assert sent, "the spy must have seen the other questions"
+    finally:
+        db.close()
+
+
+def test_redaction_blanks_the_whole_slide_and_leaves_others_alone():
+    clean = {"slide_number": 1, "title": "Q1", "extracted_text": "Which planet is red?", "shapes": [{"text": "x"}]}
+    leaky = {"slide_number": 2, "title": "T", "extracted_text": "Password: abc123", "speaker_notes": "n", "hidden": True,
+             "image_paths": ["/a.png"], "has_images": True, "shapes": [{"text": "Password: abc123"}], "metadata_json": {"image_count": 1}}
+    before = dict(clean)
+    assert deck_gate.redact_secret_slides([clean, leaky]) == [2]
+    assert clean == before
+    assert "abc123" not in str(leaky) and leaky["image_paths"] == [] and leaky["hidden"] is True
+    assert deck_gate.slide_has_secret(leaky)
+    assert deck_gate.redact_secret_slides([clean], known=["1"]) == [1]
+
+
+def test_salvaged_deck_leaves_held_so_its_questions_can_be_used(tmp_path, monkeypatch, made):
+    """Search, the quiz builder and the deck list read COMPLETED documents, so a salvaged deck must not stay HELD."""
+    from backend.app.services.held_decks_service import salvage_held_candidates
+    deck = _deck(tmp_path / "salvage.pptx", ["Which synthetic city is fifth?"])
+    monkeypatch.setattr(deck_gate, "YIELD_GAP_LOW_RATIO", 1.0)          # hold a readable deck
+    doc_id = _ingest(monkeypatch, made, deck)
+    db = SessionLocal()
+    try:
+        held = db.query(HeldDeck).filter(HeldDeck.document_id == doc_id).one()
+        assert (held.status, held.reason_code) == ("held", "YIELD_GAP")
+        ids = [c.id for c in held.candidates if c.salvageable]
+        res = salvage_held_candidates(db, held, ids, "usable", None)
+        doc = db.get(Document, doc_id)
+        assert res["document_id"] == doc_id
+        assert (doc.processing_status, doc.processing_error) == ("COMPLETED", None)
+        assert doc.question_count == len(ids) > 0
+        assert held.status == "resolved_salvaged"
+    finally:
+        db.close()
+
+
+def test_rerun_never_returns_credentials(tmp_path):
+    from backend.app.services.held_decks_service import _extract_candidates_from_file
+    deck = _deck(tmp_path / "rerun.pptx", ["Which site uses Password: ", SECRET, " today?"])
+    rows = _extract_candidates_from_file(deck, "rerun-test", deck.name)
+    assert len(rows) == 9
+    assert SECRET not in str(rows)

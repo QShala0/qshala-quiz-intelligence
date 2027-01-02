@@ -115,6 +115,9 @@ class JobQueueService:
         else:
             raise ValueError(f"Unsupported file extension: {ext}")
 
+        from backend.app.services.ingestion.deck_gate import redact_secret_slides
+        redact_secret_slides(raw_slides)
+
         deck_types = self.classifier.classify_deck(raw_slides)
         slide_records = []
 
