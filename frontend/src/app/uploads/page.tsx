@@ -26,7 +26,7 @@ import { useUpload } from '../../context/UploadContext';
 import { useConfirm, useToast, QT, QTAnim } from '../../components/ui';
 
 // Toggle to temporarily pause all uploads & SharePoint imports on /uploads without removing existing code.
-const IMPORTS_PAUSED = false;
+const IMPORTS_PAUSED: boolean = false;
 
 // Decks whose duplicate report was already shown (or that finished before this feature): never shown again.
 const SEEN_KEY = 'qshala_upload_reports_seen';

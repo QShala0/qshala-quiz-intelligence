@@ -11,6 +11,7 @@ Shape geometry is stored in the shape's OWN coordinate space plus the chain of g
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from lxml import etree
@@ -26,6 +27,7 @@ NS = {
 }
 _R_LINK = "{%s}link" % NS["r"]
 _R_EMBED = "{%s}embed" % NS["r"]
+_SVG_NS = "http://schemas.microsoft.com/office/drawing/2016/SVG/main"
 
 def _xp(el, expr):
     """XPath with the p/a/r prefixes on any element (python-pptx's own xpath() only exists on its element classes)."""
@@ -208,6 +210,35 @@ def _diagram_text(slide, shape) -> str:
     return "\n".join(lines)
 
 
+def _bold_lines(shape) -> List[str]:
+    """Paragraphs written in bold from end to end (a printed "A." may be plain), when the box also has plain ones: some decks
+    mark the right choice only like this. [] when nothing stands out."""
+    bold, plain = [], 0
+    try:
+        for p in shape.text_frame.paragraphs:
+            runs = [r for r in p.runs if r.text.strip() and not re.fullmatch(r"\s*\(?[A-Fa-f1-6][.)]\s*", r.text)]
+            if not runs:
+                continue
+            if all(r.font.bold for r in runs):
+                bold.append(_clean("".join(r.text for r in p.runs)))
+            else:
+                plain += 1
+    except Exception as e:                     # styling must never stop the text from being read
+        logger.debug("bold text unreadable: %s", e)
+        return []
+    return bold if plain else []
+
+
+def _svg_name(slide, shape) -> Optional[str]:
+    """Zip name of a picture that exists only as svg (PowerPoint normally adds a png copy; pasted web logos may lack it)."""
+    rid = next((n.get(_R_EMBED) for n in shape._element.iter("{%s}svgBlip" % _SVG_NS)), None)
+    return str(slide.part.related_part(rid).partname).lstrip("/") if rid else None
+
+
+SVG_ICON_MAX = 1.5 * 914400         # smaller ones are icons, not question pictures
+_OFFICE_ICON_RE = re.compile(r"\b(?:with solid fill|outline)\s*$", re.I)       # PowerPoint's own icons: "Video camera with solid fill"
+
+
 def _walk(slide, shapes, groups: List[Dict], path: List[str], out: List[Dict[str, Any]], md5_fn: Optional[MD5Fn],
           path_ids: Optional[List[int]] = None) -> None:
     path_ids = path_ids or []
@@ -255,9 +286,19 @@ def _walk(slide, shapes, groups: List[Dict], path: List[str], out: List[Dict[str
                 rec["media_md5"] = md5_fn(zip_name)
             if kind == "image":
                 rec["crop"] = picture_crop(s)
+            elif zip_name is None and not ext_url and min(rec["w"], rec["h"]) >= SVG_ICON_MAX \
+                    and not _OFFICE_ICON_RE.search(rec.get("alt_text") or ""):
+                try:
+                    if _svg_name(slide, s):
+                        rec["unreadable_picture"] = True      # no png to show, export or describe: the question is held
+                except Exception as e:
+                    logger.debug("svg of shape %s unreadable: %s", s.name, e)
         elif getattr(s, "has_text_frame", False) and s.has_text_frame:
             rec["type"] = "TEXT_BOX"
             rec["text"] = _clean(s.text_frame.text)
+            bold = _bold_lines(s)
+            if bold:
+                rec["bold_lines"] = bold
         elif getattr(s, "has_table", False) and s.has_table:
             rec["type"] = "TABLE"
             rec["text"] = "\n".join(" | ".join(_clean(c.text) for c in row.cells) for row in s.table.rows)

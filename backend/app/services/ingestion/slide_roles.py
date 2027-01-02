@@ -17,6 +17,8 @@ from collections import Counter
 from dataclasses import dataclass, field, asdict
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.app.services.ingestion.numbered_slides import shares_pictures, split_numbers
+
 # ----------------------------------------------------------------------------------------------- vocab
 
 ROUND_HEADER = "ROUND_HEADER"
@@ -41,9 +43,9 @@ _ANSWER_EN = r"(?:(?:the\s+)?(?:answers?|ans))"
 _ANSWER_INDIC = r"(?:ಉತ್ತರ|उत्तर)"
 _ANSWER_RE = re.compile(
     rf"^\W*(?:{_ANSWER_EN}(?:\W*{_ANSWER_INDIC})?|{_ANSWER_INDIC}(?:\W*{_ANSWER_EN})?)\W*$", re.I)
-_DIVIDER_RE = re.compile(r"^\W*(?:(question|team|q)\s*\.?\s*(\d+)|(ready)(?:\s+for\s+q\.?\s*(\d+))?)\W*$", re.I)
+_DIVIDER_RE = re.compile(r"^\W*(?:(?:questions?\s+for\s+)?(question|team|q)\s*\.?\s*(\d+)|(ready)(?:\s+for\s+q\.?\s*(\d+))?)\W*$", re.I)
 _EXAMPLE_RE = re.compile(r"^\W*(?:examples?|sample(?:\s+question)?|ಉದಾಹರಣೆ)\W*$", re.I)
-_AUDIENCE_RE = re.compile(r"^\W*(?:questions?\s+for\s+(?:the\s+)?audience|audience\s+questions?)\W*(?:\d+\W*)?$", re.I)
+_AUDIENCE_RE = re.compile(r"^\W*(?:(?:example\s+)?questions?\s+for\s+(?:the\s+)?audience|audience\s+questions?)\W*(?:\d+\W*)?$", re.I)
 _TIEBREAK_RE = re.compile(r"^\W*tie[\s\-]*breaker?s?(?:\s+questions?)?\W*(?:\d+\W*)?$", re.I)
 _BUFFER_RE = re.compile(r"^\W*buffer(?:\s+questions?)?\W*$", re.I)
 _DECOR_LINE_RE = re.compile(
@@ -76,7 +78,8 @@ _LADDER_PAIR_RE = re.compile(r"([+\-–]?\s*\d+)\s*/\s*([+\-–]?\s*\d+)")
 _CLUE_LABEL_RE = re.compile(r"(?:Q?\s*\.?\s*\d+\s*\.?\s*)?\bClue\s*[–—:#-]*\s*(\d)\b", re.I)
 # "Ready for the 2nd question?", "Let's get started!", "Any guesses?": said between questions, never a question.
 _BUMPER_RE = re.compile(
-    r"^\W*(?:(?:are\s+(?:you|we)\s+)?ready\b.*|(?:any|your)\s+guesses|let.?s\s+(?:begin|get\s+started|start|go|get\s+into)\b.*|"
+    r"^\W*(?:let(?:.?s|\s+us)\s+(?:test|check|try)\b.*\bbuzzers?|buzzer\s+check|let.?s\s+look\s+at\s+an?\s+example|"
+    r"(?:are\s+(?:you|we)\s+)?ready\b.*|(?:any|your)\s+guesses|let.?s\s+(?:begin|get\s+started|start|go|get\s+into)\b.*|"
     r"(?:one|time\s+for\s+(?:a|another|one))\s+more\s+question|here\s+we\s+go|for\s+example|exchange\s+sheets)\W*$", re.I | re.S)
 _CLEAR_ASK_RE = re.compile(r"\?|_{3,}|\b(?:identify|who am i|name (?:this|the|these)|fill in|connect)\b", re.I)
 _BADGE_RE = re.compile(r"^\d\s*\|\s*\+\d+/-?\d+$")
@@ -293,6 +296,7 @@ class Unit:
     review_reason: Optional[str] = None
     topic_label: Optional[str] = None
     summary_answer: Optional[str] = None
+    part: Optional[int] = None                # the slide asks several numbered questions; this unit is that number
     lvc: Optional[Any] = None                 # lvc.LvcRound when the unit is a whole Long Visual Connect round
 
     @property
@@ -361,6 +365,8 @@ def classify_slide(slide: Dict[str, Any], noise: set, divider_art: set) -> Slide
             kind = m.group(1).lower()
             return SlideRole(n, DIVIDER, {"kind": "team" if kind == "team" else "question", "number": int(m.group(2))})
         return SlideRole(n, DIVIDER, {"kind": "ready", "number": int(m.group(4)) if m.group(4) else None})
+    if len(lines) == 2 and _BUMPER_RE.match(lines[0]) and _AUDIENCE_RE.match(lines[1]):      # "Let's look at an example! / Audience question"
+        return SlideRole(n, SECTION_AUDIENCE)
     if len(one_line.split()) <= 12 and _BUMPER_RE.match(one_line):
         return SlideRole(n, DECOR, {"bumper": True})
     if _EXAMPLE_RE.match(one_line):
@@ -635,6 +641,29 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
                 rules_open = False
                 i = end + 1
                 continue
+            nxt = by_no[nums[i + 1]] if i + 1 < len(nums) and roles[nums[i + 1]].role == CONTENT else None
+            parts = split_numbers(by_no[nums[run[-1]]], nxt) if run else []
+            if parts:                     # Rapid Fire: "1. ... 2. ... 3. ..." on one slide, "1. 2. 3." on the answer slide
+                shared = shares_pictures(by_no[nums[run[-1]]])
+                for part in parts:
+                    u = make_unit([run[-1]], i, i + 1, False)
+                    u.part = part
+                    if shared:
+                        u.needs_review, u.review_reason = True, "several questions share the pictures of this slide: please check"
+                    units.append(u)
+                claimed.update({nums[run[-1]], n, nums[i + 1]})
+                last_boundary_idx = i + 1
+                rules_open = False
+                i += 2
+                continue
+            if len(run) == 1 and nxt is not None and _answer_comes_first(by_no[nums[run[0]]], nxt):
+                u = make_unit([i + 1], i, run[0], False)
+                units.append(u)
+                claimed.update({nums[run[0]], n, nums[i + 1]})
+                last_boundary_idx = i + 1
+                rules_open = False
+                i += 2
+                continue
             trimmed_merged = several = False
             if len(run) >= 2:
                 is_clue_series = any(_CLUE_LABEL_RE.search(by_no[nums[k]].get("extracted_text") or "") for k in run)
@@ -738,6 +767,15 @@ def analyze_deck(slides: List[Dict[str, Any]]) -> DeckAnalysis:
             last_boundary_idx = i + 3
             rules_open = False
             i += 4
+            continue
+
+        if n not in claimed and _reveal_then_answer(i, nums, by_no, roles):
+            u = make_unit([i], None, i + 1, False)            # an Image Reveal answered by the next slide, no ANSWER slide
+            units.append(u)
+            claimed.update({n, nums[i + 1]})
+            last_boundary_idx = i + 1
+            rules_open = False
+            i += 2
             continue
 
         followed_by_marker = i + 1 < len(nums) and roles[nums[i + 1]].role == ANSWER_MARKER
@@ -854,6 +892,28 @@ def _shown_run(run: List[int], nums: List[int], by_no: Dict[int, Dict[str, Any]]
             start -= 1
         return before[start:], tail
     return tail, []
+
+
+def _answer_comes_first(before: Dict[str, Any], after: Dict[str, Any]) -> bool:
+    """The deck has the two slides around "Answer" the wrong way round: a bare name first, and after it a numbered question."""
+    name, question = _norm(before.get("extracted_text")), _norm(after.get("extracted_text"))
+    if not name or len(name.split()) > 8 or _CLEAR_ASK_RE.search(name) or slide_number_label(before) is not None:
+        return False
+    if any(sh.get("type") == "MEDIA" and not is_timer_shape(sh) for sh in before.get("shapes") or []):
+        return False
+    return bool(_CLEAR_ASK_RE.search(question)) and slide_number_label(after) is not None and len(question.split()) >= 5
+
+
+def _reveal_then_answer(i: int, nums: List[int], by_no: Dict[int, Dict[str, Any]], roles: Dict[int, SlideRole]) -> bool:
+    """An Image Reveal slide whose next slide shows the same picture uncovered, with a short text: the answer."""
+    from backend.app.services.ingestion.format_extractors import is_image_reveal
+    if i + 1 >= len(nums) or roles[nums[i + 1]].role != CONTENT or (
+            i + 2 < len(nums) and roles[nums[i + 2]].role == ANSWER_MARKER):
+        return False
+    s, a = by_no[nums[i]], by_no[nums[i + 1]]
+    text = _norm(a.get("extracted_text"))
+    return bool(text) and len(text.split()) <= 12 and "?" not in text and is_image_reveal(s) and not is_image_reveal(a) \
+        and bool(_pictures(s) & _pictures(a))
 
 
 def _is_clue(slide: Dict[str, Any], number: Optional[int]) -> bool:
